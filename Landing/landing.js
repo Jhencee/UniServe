@@ -625,7 +625,7 @@ function renderServicesPreview() {
   }
   const visible = q || servicesPreviewExpanded ? list : list.slice(0, 4);
   grid.innerHTML = list.length ? visible.map(s => `
-    <a class="svc-preview-card svc-preview-link" href="../User/user.html?service=${encodeURIComponent(s.key)}" aria-label="Start a visit for ${escapeHtml(s.label)}">
+    <a class="svc-preview-card svc-preview-link" href="../User/user.html?service=${encodeURIComponent(s.key)}" aria-label="View requirements for ${escapeHtml(s.label)}">
       <div class="svc-preview-head">
         <span class="svc-preview-ic">${icon(s.icon || 'home', 22)}</span>
         <div class="svc-preview-copy"><h3>${escapeHtml(s.label)}</h3><p class="svc-preview-description">${escapeHtml(s.desc || '')}</p></div>

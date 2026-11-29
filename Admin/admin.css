@@ -3975,3 +3975,14 @@ html[data-theme="dark"] { --trend-color: var(--accent); }
  .notification-bulk-toolbar { gap:9px 12px; }
  .notification-selected-count { margin-right:0; }
 }
+/* Placeholder while a staff page retrieves its data. */
+.staff-loading { padding: 24px; }
+.staff-loading-line { display: block; height: 14px; border-radius: 5px; background: #e9ebee; animation: staff-loading-pulse 1.4s ease-in-out infinite; }
+.staff-loading-title { width: min(220px, 55%); height: 18px; }
+.staff-loading-subtitle { width: min(320px, 75%); height: 12px; margin-top: 12px; }
+.staff-loading-filters { display: flex; gap: 12px; margin: 28px 0 20px; }
+.staff-loading-filters .staff-loading-line { width: 160px; height: 36px; }
+.staff-loading-rows { display: grid; gap: 12px; }
+.staff-loading-rows .staff-loading-line { width: 100%; height: 38px; }
+@keyframes staff-loading-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .staff-loading-line { animation: none; } }

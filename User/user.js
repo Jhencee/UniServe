@@ -90,6 +90,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function fmtFileSize(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
@@ -401,7 +402,7 @@ function readFileAsDataURL(file) {
   });
 }
 async function readFilesAsAttachments(list) { return Promise.all(Array.from(list || []).map(readFileAsDataURL)); }
-function attachChip(a) { return `<a class="attach-chip" href="${a.dataUrl}" download="${escapeHtml(a.name)}" target="_blank" rel="noopener noreferrer">${icon('paperclip', 13)}<span class="fname">${escapeHtml(a.name)}</span><span class="fsize">${fmtFileSize(a.size)}</span></a>`; }
+function attachChip(a) { const size=fmtFileSize(a.size); return `<a class="attach-chip" href="${a.dataUrl}" download="${escapeHtml(a.name)}" target="_blank" rel="noopener noreferrer">${icon('paperclip', 13)}<span class="fname">${escapeHtml(a.name)}</span>${size?`<span class="fsize">${size}</span>`:''}</a>`; }
 function attachListHtml(list, emptyText) {
   if (!list || !list.length) return `<div class="no-attach">${emptyText || 'No files uploaded.'}</div>`;
   return `<div class="attach-list">${list.map(attachChip).join('')}</div>`;
@@ -418,10 +419,15 @@ function toggleRequirements(button) {
 }
 function documentsExamplesListHtml(service){
   if(!service?.examples?.length)return '';
-  return `<div class="documents-examples"><div class="req-title">Filled-out examples</div><p class="field-hint">Use these examples as a guide when filling out your form.</p><ol class="service-example-list">${service.examples.map((file,index)=>{const download=file.dataUrl?.startsWith('data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;'),action=download?'Download':'Open';return `<li class="service-example-row"><span class="service-example-number">${index+1}.</span><span class="service-example-name">${escapeHtml(file.name)}</span><button type="button" class="service-example-action" aria-label="${action} ${escapeHtml(file.name)}" title="${action}" data-service-key="${escapeHtml(service.key)}" data-example-index="${index}" onclick="openServiceExample(this.dataset.serviceKey,Number(this.dataset.exampleIndex))">${icon(download?'download':'external',16)}</button></li>`;}).join('')}</ol></div>`;
+  return `<div class="documents-examples"><div class="req-title">Filled-out examples</div><p class="field-hint">Use these examples as a guide when filling out your form.</p><ol class="service-example-list">${service.examples.map((file,index)=>{const download=file.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'||/\.docx$/i.test(file.name),action=download?'Download':'Open';return `<li class="service-example-row"><span class="service-example-number">${index+1}.</span><span class="service-example-name">${escapeHtml(file.name)}</span><button type="button" class="service-example-action" aria-label="${action} ${escapeHtml(file.name)}" title="${action}" data-service-key="${escapeHtml(service.key)}" data-example-index="${index}" onclick="openServiceExample(this.dataset.serviceKey,Number(this.dataset.exampleIndex))">${icon(download?'download':'external',16)}</button></li>`;}).join('')}</ol></div>`;
 }
-function openServiceExample(key,index){
-  const file=findService(loadDB(),key)?.examples?.[index],match=file?.dataUrl?.match(/^data:(application\/pdf|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/);
+async function openServiceExample(key,index){
+  let file=findService(loadDB(),key)?.examples?.[index];
+  if(file&&!file.dataUrl){
+    try{const result=await SharedAppointments.request('/services');const examples=result.services.find(service=>service.key===key)?.examples||[];file=examples.find(example=>example.name===file.name);}
+    catch(_){toast('Could not load this example. Check your connection and try again.','err');return;}
+  }
+  const match=file?.dataUrl?.match(/^data:(application\/pdf|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/);
   if(!match){toast('This example could not be opened.','err');return;}
   try{
     const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
@@ -684,6 +690,9 @@ function showVisitorHub() {
   visitorNavigationVersion++;
   window.historyVisitOpen=false;updateVisitorBackButton();
   captureVisitorDraft();stopTicketPolling();stopChatPolling();closeModal();hideClosedScreen();
+  if(visitorView==='visit'&&!myActiveQueueId&&visitStep!=='pass'){
+    visitEntryMethod='';visitStep=visitSelectedService?'choose':'pick';persistSession();
+  }
   setVisitorHubState(true);
   renderHubOfficeNotice();
   document.getElementById('visitorContent').innerHTML='';
@@ -714,7 +723,7 @@ function showVisitPassInstructions(kind) {
   openModal(kind==='walkin'?'Visit pass reminder':'Appointment request submitted', `<p>${text}</p>`, [{label:'Got it',cls:'btn-primary',action:closeModal}]);
   document.querySelector('#activeModal .modal')?.classList.add('visit-instructions-modal');
 }
-function navigateVisitor(key) {
+function navigateVisitor(key,serviceKey='') {
   if(key!=='chat' && visitorView==='chat')clearChatSelection();
   if(key==='history'&&typeof window!=='undefined'&&!window.visitorHistoryGateEntering){
     if(typeof window.openVerifiedVisitorHistory==='function')window.openVerifiedVisitorHistory();
@@ -737,7 +746,7 @@ function navigateVisitor(key) {
   portalWasOpen = isOfficeHours();
   if (!portalWasOpen && !visitTrackingAvailable()) { renderClosedScreen(); return; }
   hideClosedScreen();
-  ({ visit: renderVisitScreen, checkvisit: renderCheckVisitScreen, history: renderHistoryScreen, documents: openDocumentsPage, chat: renderChatScreen })[key]();
+  ({ visit: renderVisitScreen, checkvisit: renderCheckVisitScreen, history: renderHistoryScreen, documents: ()=>openDocumentsPage(serviceKey), chat: renderChatScreen })[key]();
 }
 function renderVisitorSidebar() {
   const db = loadDB();
@@ -769,9 +778,14 @@ function renderDocumentsPage() {
 }
 function openDocumentService(key){documentsServiceKey=key;renderDocumentsPage();const button=document.querySelector('#visitorSectionBar button');if(button){const label=key?'Back to all services':'Back to services';button.setAttribute('aria-label',label);button.title=label;}}
 function filterDocumentServices(value){const query=value.trim().toLowerCase(),rows=[...document.querySelectorAll('#documentsServiceList .svc-item')];rows.forEach(row=>row.hidden=!row.dataset.search.includes(query));const empty=document.getElementById('documentsServiceEmpty');if(empty){empty.hidden=rows.some(row=>!row.hidden);empty.textContent=rows.length?'No services match your search.':'No services are available.';}}
-async function openDocumentsPage() {
-  documentsServiceKey='';renderDocumentsPage();
-  try {const result=await SharedAppointments.request('/services');const db=loadDB();db.services=result.services;saveDB(db);if(!visitorHubOpen&&visitorView==='documents')renderDocumentsPage();}
+async function openDocumentsPage(serviceKey='') {
+  documentsServiceKey=serviceKey;renderDocumentsPage();
+  const navigation=visitorNavigationVersion;
+  try {
+    if(!window.SharedAppointments)await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+    if(visitorNavigationVersion!==navigation||visitorHubOpen||visitorView!=='documents')return;
+    const result=await window.SharedAppointments.request('/services');const db=loadDB();db.services=result.services;saveDB(db);if(visitorNavigationVersion===navigation&&!visitorHubOpen&&visitorView==='documents')renderDocumentsPage();
+  }
   catch(e){if(!visitorHubOpen&&visitorView==='documents')toast('Could not refresh documents. Please try again.','err');}
 }
 
@@ -1818,16 +1832,9 @@ function openHistoryVisit(ref) {
 
 const initialVisitorParams = new URLSearchParams(location.search);
 const initialServiceKey = initialVisitorParams.get('service');
-const initialService = initialServiceKey ? findService(loadDB(), initialServiceKey) : null;
 const initialVisitorFlow = initialVisitorParams.get('flow');
-if (initialService) {
-  visitSelectedService = initialService;
-  visitStep = 'choose';
-  myActiveQueueId = null;
-  scheduleAttachments = [];
-  sessionStorage.removeItem('oss_activeAppointmentId');
-  persistSession();
-  navigateVisitor('visit');
+if (initialServiceKey) {
+  navigateVisitor('documents',initialServiceKey);
 } else if (initialVisitorFlow && Object.prototype.hasOwnProperty.call(VISITOR_TITLES, initialVisitorFlow)) {
   navigateVisitor(initialVisitorFlow);
 } else if (sessionStorage.getItem('oss_activeAppointmentId')) {

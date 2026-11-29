@@ -98,7 +98,7 @@ const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); d.setHo
 const randCode = prefix => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += c[Math.floor(Math.random() * c.length)]; return `${prefix}-${s}`; };
 const slugify = s => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || uid('svc');
 function escapeHtml(s) { if (s == null) return ''; return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function fmtFileSize(b) { if (b < 1024) return b + ' B'; if (b < 1048576) return (b / 1024).toFixed(1) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
+function fmtFileSize(b) { if (typeof b !== 'number' || !Number.isFinite(b) || b < 0) return ''; if (b < 1024) return b + ' B'; if (b < 1048576) return (b / 1024).toFixed(1) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
 function fmtMinutes(m) {
  if(m==null||!Number.isFinite(Number(m))||Number(m)<0)return '&mdash;';
  const seconds=Math.round(Number(m)*60);
@@ -473,7 +473,7 @@ function logActivity(db, user, action, extra) {
 
 function readFileAsDataURL(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ name: file.name, size: file.size, type: file.type, dataUrl: r.result }); r.onerror = rej; r.readAsDataURL(file); }); }
 async function readFilesAsAttachments(list) { return Promise.all(Array.from(list || []).map(readFileAsDataURL)); }
-function attachChip(a) { return `<a class="attach-chip" href="${a.dataUrl}" download="${escapeHtml(a.name)}" target="_blank" rel="noopener noreferrer">${icon('paperclip', 13)}<span class="fname">${escapeHtml(a.name)}</span><span class="fsize">${fmtFileSize(a.size)}</span></a>`; }
+function attachChip(a) { const size=fmtFileSize(a.size); return `<a class="attach-chip" href="${a.dataUrl}" download="${escapeHtml(a.name)}" target="_blank" rel="noopener noreferrer">${icon('paperclip', 13)}<span class="fname">${escapeHtml(a.name)}</span>${size?`<span class="fsize">${size}</span>`:''}</a>`; }
 function attachListHtml(list, emptyText) { if (!list || !list.length) return `<div class="no-attach">${emptyText || 'No files uploaded.'}</div>`; return `<div class="attach-list">${list.map(attachChip).join('')}</div>`; }
 function csvEscape(v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function downloadCSV(filename, rows) {
@@ -743,7 +743,7 @@ function restoreStaffView(key) {
   if(key==='logbook')renderLogbookTable();
   if(key==='transactions')renderTxnTable();
 }
-function navigate(key) {
+async function navigate(key) {
   rememberStaffView();
   if (!TITLES[key]) key = 'dashboard';
   if (key !== 'queue') stopAdminQueuePolling();
@@ -753,8 +753,9 @@ function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
-  restoreStaffView(key);
+  document.getElementById('content').innerHTML='<div class="card staff-loading" role="status" aria-label="Loading page"><span class="staff-loading-line staff-loading-title"></span><span class="staff-loading-line staff-loading-subtitle"></span><div class="staff-loading-filters"><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span></div><div class="staff-loading-rows"><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span></div></div>';
+  await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
+  if(state_view===key)restoreStaffView(key);
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
