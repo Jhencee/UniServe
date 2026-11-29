@@ -13,7 +13,7 @@ class OfficeMail
     public static function html(string $title,string $body,?string $code=null,?string $codeNotice=null):string
     {
         $details=[];$intro=$body;$closing='';
-        if(preg_match_all('/^(Service|Date|Time|Visit ID|Request reference):[ \t]*(.+)$/m',$body,$matches,PREG_OFFSET_CAPTURE)){
+        if(preg_match_all('/^(Service|Date|Time|Visit ID|Request reference|Correction needed):[ \t]*(.+)$/m',$body,$matches,PREG_OFFSET_CAPTURE)){
             foreach($matches[1] as $index=>$label)$details[$label[0]]=trim($matches[2][$index][0]);
             $first=$matches[0][0];$last=$matches[0][count($matches[0])-1];
             $intro=trim(substr($body,0,$first[1]));

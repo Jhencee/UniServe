@@ -170,6 +170,18 @@ it('delivers document correction notices even when the associated time is past o
  $this->artisan('notifications:send')->assertSuccessful();
  expect(DB::table('notification_outbox')->where('kind','document-correction')->value('status'))->toBe('sent');
 });
+it('labels pending and confirmed correction notice identifiers correctly',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/documents/0',['status'=>'Needs correction','reason'=>'Add a signature','revision'=>0],appointmentHeaders())->assertOk();
+ $pending=DB::table('notification_outbox')->where('kind','document-correction')->first();
+ $body=\App\Support\PrivateNotification::read($pending)['body'];
+ expect($body)->toContain('Correction needed: Add a signature','Request reference: '.$a['requestReference'])->not->toContain('Visit ID:');
+ $booked=$this->patchJson('/api/appointments/'.$a['id'],['date'=>$a['date'],'time'=>$a['time'],'revision'=>1],appointmentHeaders())->assertOk()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/documents/0',['status'=>'Needs correction','reason'=>'Add a date','revision'=>2],appointmentHeaders())->assertOk();
+ $notice=DB::table('notification_outbox')->where('kind','document-correction')->orderByDesc('id')->first();
+ $body=\App\Support\PrivateNotification::read($notice)['body'];
+ expect($body)->toContain('Correction needed: Add a date','Request reference: '.$a['requestReference'],'Visit ID: '.$booked['visitId']);
+});
 function appointmentHeaders(){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','admin')->first())];}
 function appointmentInput(){
  $day=CarbonImmutable::now('Asia/Manila')->startOfDay();$slots=[];

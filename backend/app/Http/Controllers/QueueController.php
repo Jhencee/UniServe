@@ -329,7 +329,7 @@ class QueueController extends Controller
                 \App\Support\SystemAudit::record($actor,'Queue',$action,$queue['visitId'],$changes);
                 if($queue['status']==='Completed' && $stored['status']!=='Completed' && empty($queue['pickupOfVisitId']) && empty($queue['pickupTransactionId'])) {
                     \App\Support\SystemAudit::record($actor,'Feedback','Visit ready for feedback',$queue['visitId']);
-                    if(filter_var($queue['email']??'',FILTER_VALIDATE_EMAIL)) DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($queue['email'],'Feedback requested','Your visit is complete. Please open Visit History in UniServe and share your feedback about your visit. Reference: '.$queue['visitId'])+['visit_id'=>$queue['visitId'],'scheduled_at'=>now(),'send_at'=>now()->addDay(),'kind'=>'feedback-required','dedup_key'=>hash('sha256','feedback-required|'.$queue['id']),'actor_id'=>'system','created_at'=>now(),'updated_at'=>now()]);
+                    if(filter_var($queue['email']??'',FILTER_VALIDATE_EMAIL)) DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($queue['email'],'Feedback requested',"Your visit is complete. Please open Visit History in UniServe and share your feedback about your visit.\n\nVisit ID: ".$queue['visitId'])+['visit_id'=>$queue['visitId'],'scheduled_at'=>now(),'send_at'=>now()->addDay(),'kind'=>'feedback-required','dedup_key'=>hash('sha256','feedback-required|'.$queue['id']),'actor_id'=>'system','created_at'=>now(),'updated_at'=>now()]);
                 }
             }
             request()->attributes->set('system_audit_recorded',true);

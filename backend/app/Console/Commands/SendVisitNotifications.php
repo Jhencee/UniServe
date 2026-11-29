@@ -49,7 +49,7 @@ class SendVisitNotifications extends Command
                     $queue=DB::table('queues')->where('visit_id',$row->visit_id)->first();
                     $visit=$queue?\App\Support\QueueData::read($queue->portal_payload):[];
                     if(!$queue||$queue->status!=='Completed'||!empty($visit['feedback'])){DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>'superseded','updated_at'=>now()]);continue;}
-                    $message['body']='Your visit is complete. Please open Visit History in UniServe and share your feedback about your visit. Reference: '.$row->visit_id;
+                    $message['body']="Your visit is complete. Please open Visit History in UniServe and share your feedback about your visit.\n\nVisit ID: ".$row->visit_id;
                 }
                 if(in_array($row->kind,['document-ready','pickup-ready'])){
                     $queue=DB::table('queues')->where('visit_id',$row->visit_id)->first();

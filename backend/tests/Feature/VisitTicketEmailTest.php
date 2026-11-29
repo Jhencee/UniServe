@@ -33,9 +33,13 @@ it('uses a readable email brand block with the original UniServe logo',function(
  $html=OfficeMail::html('Appointment confirmation','Your appointment is confirmed.');
  expect($html)->toContain('Landing/uniserve.png','width="64" height="64"','font-size:12px;line-height:18px','color:#475467','Office of Student Services')->not->toContain('uniserve-outlined');
 });
-it('highlights the request reference in appointment request emails',function(){
+it('shows the request reference as a simple bold value in appointment request emails',function(){
  $html=OfficeMail::html('Appointment request received',"Hi Visitor,\n\nYour request is not confirmed yet.\n\nService: Test\nDate: Tomorrow\nTime: 10 AM\nRequest reference: APT-TEST1234\n\nOffice of Student Services");
- expect($html)->toContain('Request reference','APT-TEST1234','border-left:3px solid #800000','Your request is not confirmed yet.')->and(substr_count($html,'APT-TEST1234'))->toBe(1);
+ expect($html)->toContain('Request reference: <strong>APT-TEST1234</strong>','Your request is not confirmed yet.')->not->toContain('border-left:3px solid #800000')->and(substr_count($html,'APT-TEST1234'))->toBe(1);
+});
+it('highlights the correction and request reference safely',function(){
+ $html=OfficeMail::html('Document correction required',"Hi Visitor,\n\nYour document needs a correction. Open Check My Visit to upload a corrected file.\n\nCorrection needed: Add the <required> signature.\nRequest reference: APT-TEST1234\n\nOffice of Student Services");
+ expect($html)->toContain('Correction needed: <strong>Add the &lt;required&gt; signature.</strong>','Request reference: <strong>APT-TEST1234</strong>')->not->toContain('Add the <required>','border-left:3px solid #a16207','border-left:3px solid #800000');
 });
 it('formats named greetings consistently and escapes names',function(){
  foreach(['Appointment confirmation','Appointment cancelled','Document ready - choose delivery'] as $title){

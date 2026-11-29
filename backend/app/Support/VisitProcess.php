@@ -21,9 +21,18 @@ class VisitProcess
     {
         $a = json_decode(Crypt::decryptString($row->payload), true);
         if (empty($a['email'])) return;
+        if ($kind==='document-correction') {
+            $reason=trim(preg_replace('/\s+/u',' ',preg_replace('/^A document needs correction:\s*/u','',$message)));
+            $reference=$a['requestReference']??(str_starts_with($row->visit_id,'APT-')?$row->visit_id:null);
+            $identifiers=($reference?"Request reference: ".$reference."\n":'').(str_starts_with($row->visit_id,'VIS-')?"Visit ID: ".$row->visit_id."\n":'');
+            $body="Hi ".$a['name'].",\n\nYour document needs a correction. Open Check My Visit to upload a corrected file.\n\nCorrection needed: ".$reason."\n".$identifiers."\nOffice of Student Services";
+        } else {
+            $label=str_starts_with($row->visit_id,'APT-')?'Request reference':'Visit ID';
+            $body="Hi ".$a['name'].",\n\n".$message."\nOpen My Visit for the latest details and next steps.\n\n".$label.": ".$row->visit_id."\n\nOffice of Student Services";
+        }
         DB::table('notification_outbox')->insertOrIgnore(PrivateNotification::fields(
             $a['email'], 'Your OSS request: '.$message,
-            "Hi ".$a['name'].",\n\n".$message."\nOpen My Visit for the latest details and next steps.\nReference: ".$row->visit_id."\n\nOffice of Student Services"
+            $body
         ) + ['visit_id'=>$row->visit_id, 'scheduled_at'=>now(), 'send_at'=>now(), 'kind'=>$kind,
             'dedup_key'=>hash('sha256', $kind.'|'.$row->id.'|'.$row->revision), 'actor_id'=>'system', 'created_at'=>now(), 'updated_at'=>now()]);
     }
@@ -48,7 +57,8 @@ class VisitProcess
                 foreach ($tasks as $task) {
                     if (!empty($task['completed']) || ($task['dueDate']??null)!==$due) continue;
                     $taskId = (string)($task['id']??'legacy');
-                    $message = "Hello,\n\nYou have an incomplete follow-up action due tomorrow (".$due."). Open Check My Visit or Visit History in UniServe to see the action and its details.\n\nReference: ".$row->visit_id."\n\nOffice of Student Services";
+                    $label=str_starts_with($row->visit_id,'APT-')?'Request reference':'Visit ID';
+                    $message = "Hello,\n\nYou have an incomplete follow-up action due tomorrow (".$due."). Open Check My Visit or Visit History in UniServe to see the action and its details.\n\n".$label.": ".$row->visit_id."\n\nOffice of Student Services";
                     $count += DB::table('notification_outbox')->insertOrIgnore(PrivateNotification::fields($appointment['email'], 'Follow-up action reminder', $message) + [
                         'visit_id'=>$row->visit_id, 'scheduled_at'=>now(), 'send_at'=>now(), 'kind'=>'follow-up-reminder',
                         'dedup_key'=>self::followUpReminderKey($row->id,$taskId,$due), 'actor_id'=>'system', 'created_at'=>now(), 'updated_at'=>now()
