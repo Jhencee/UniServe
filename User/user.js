@@ -1212,13 +1212,27 @@ function appointmentPassHtml(appt) {
       </div>
     </div>`;
 }
+window.replacementFiles = new Map();
+window.replacementPickerVisit = null;
+function replacementFileKey(id,index) { return JSON.stringify([String(id),String(index)]); }
+function beginReplacementPicker(input) {
+  window.replacementPickerVisit=input.dataset.visitId;
+  window.addEventListener('focus',()=>setTimeout(()=>{window.replacementPickerVisit=null;},1000),{once:true});
+}
+function rememberReplacementFile(input) {
+  const file=input.files?.[0],key=replacementFileKey(input.dataset.visitId,input.dataset.index);
+  if(file)window.replacementFiles.set(key,file);
+  const name=document.getElementById('replacementName'+input.dataset.index);
+  if(name)name.textContent=window.replacementFiles.get(key)?.name||'';
+  window.replacementPickerVisit=null;
+}
 function requirementsBlockHtml(db, appt) {
   const svc = findService(db, appt.service) || { requirements: [] };
   const files = appt.attachments || [];
   const rows = files.map((file,index) => {
     const review = file.review || {}, status = review.status || 'Pending review';
     const tone = status === 'Accepted' ? 'pill-ok' : status === 'Needs correction' ? 'pill-danger' : 'pill-warn';
-    return `<li class="requirement-file"><div class="requirement-file-row">${attachChip(file)}<span class="pill ${tone}">${escapeHtml(status)}</span></div>${review.reason ? `<p class="requirement-feedback">${escapeHtml(review.reason)}</p>` : ''}${review.reviewedAt ? `<p class="requirement-reviewed">Reviewed ${escapeHtml(String(fmtDateTime(review.reviewedAt)).replace(/&middot;/g, '\u00b7'))}</p>` : ''}${status==='Needs correction'&&['Requested','Booked'].includes(appt.status)?`<div class="field requirement-replacement"><span class="requirement-replacement-label">Corrected document</span><label class="appointment-upload-button" for="replacement${index}">${icon('paperclip',13)} Choose file</label><input id="replacement${index}" class="requirement-replacement-input" type="file" accept="application/pdf,image/png,image/jpeg" onchange="document.getElementById('replacementName${index}').textContent=this.files[0]?.name||''"><span id="replacementName${index}" class="requirement-replacement-name" aria-live="polite"></span><button type="button" class="btn btn-ghost btn-sm" data-visit-id="${escapeHtml(appt.id)}" data-index="${index}" onclick="replaceVisitDocument(this)">Submit replacement</button></div>`:''}</li>`;
+    return `<li class="requirement-file"><div class="requirement-file-row">${attachChip(file)}<span class="pill ${tone}">${escapeHtml(status)}</span></div>${review.reason ? `<p class="requirement-feedback">${escapeHtml(review.reason)}</p>` : ''}${review.reviewedAt ? `<p class="requirement-reviewed">Reviewed ${escapeHtml(String(fmtDateTime(review.reviewedAt)).replace(/&middot;/g, '\u00b7'))}</p>` : ''}${status==='Needs correction'&&['Requested','Booked'].includes(appt.status)?`<div class="field requirement-replacement"><span class="requirement-replacement-label">Corrected document</span><label class="appointment-upload-button" for="replacement${index}" onclick="beginReplacementPicker(document.getElementById('replacement${index}'))">${icon('paperclip',13)} Choose file</label><input id="replacement${index}" class="requirement-replacement-input" type="file" accept="application/pdf,image/png,image/jpeg" data-visit-id="${escapeHtml(appt.id)}" data-index="${index}" onchange="rememberReplacementFile(this)" oncancel="window.replacementPickerVisit=null"><span id="replacementName${index}" class="requirement-replacement-name" aria-live="polite">${escapeHtml(window.replacementFiles.get(replacementFileKey(appt.id,index))?.name||'')}</span><button type="button" class="btn btn-ghost btn-sm" data-visit-id="${escapeHtml(appt.id)}" data-index="${index}" onclick="replaceVisitDocument(this)">Submit replacement</button></div>`:''}</li>`;
   }).join('');
   return `<section class="appointment-requirements" aria-label="Uploaded requirements"><div class="requirements-heading"><h4>Uploaded requirements</h4>${readinessPillHtml(computeReadiness(svc, files))}</div>${files.length ? `<ul class="requirement-files">${rows}</ul>` : '<p class="requirements-note">No files uploaded with this booking.</p>'}${additionalRequirementHtml(appt)}</section>`;
 }
@@ -1516,6 +1530,7 @@ async function lookupMyVisit() {
   showPassModalReadonly(appt, true);
 }
 function showPassModalReadonly(apptIn, embedded = false) {
+  if(embedded&&window.replacementPickerVisit===apptIn.id)return;
   const db = loadDB();
   const appt = db.appointments.find(x => x.id === apptIn.id) || apptIn;
   const linked = appt.queueId && ['Checked-in','Completed'].includes(appt.status) ? db.queues.find(q => q.id === appt.queueId) : null;
@@ -1663,6 +1678,7 @@ async function resendHistoryCode() {
   VisitorTurnstile.mount('historySecurity');
 }
 function clearVisitorIdentity() {
+  window.replacementFiles?.clear();window.replacementPickerVisit=null;
   window.visitorIdentityVersion=(window.visitorIdentityVersion||0)+1;
   visitorNavigationVersion++;
   stopTicketPolling();stopChatPolling();closeModal();

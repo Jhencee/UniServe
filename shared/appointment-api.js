@@ -205,11 +205,11 @@
     }catch(e){toast(escapeHtml(e.message),'err');}finally{button.disabled=false;}
   };
   window.replaceVisitDocument=async function(button){
-    const id=button.dataset.visitId,index=button.dataset.index,a=loadDB().appointments.find(a=>a.id===id),input=document.getElementById('replacement'+index),file=input.files?.[0];
+    const id=button.dataset.visitId,index=button.dataset.index,a=loadDB().appointments.find(a=>a.id===id),input=document.getElementById('replacement'+index),key=JSON.stringify([String(id),String(index)]),file=window.replacementFiles?.get(key)||input?.files?.[0];
     if(!a||!file){toast('Choose a corrected document.','err');return;}
     if(file.size>5*1024*1024){toast('Each file must be at most 5 MB.','err');return;}
     button.disabled=true;
-    try{const [attachment]=await readFilesAsAttachments([file]);const result=await visitorRequest('/appointments/'+encodeURIComponent(id)+'/documents/'+index,'PUT',{name:attachment.name,dataUrl:attachment.dataUrl,revision:a.revision});if(result){cache(result);showPassModalReadonly(result.appointment,true);toast('Replacement submitted for staff review.','ok');}}catch(e){toast(escapeHtml(e.message),'err');}finally{button.disabled=false;}
+    try{const latest=await visitorRequest('/appointments/visit/'+encodeURIComponent(id));if(!latest)return;const [attachment]=await readFilesAsAttachments([file]);const result=await visitorRequest('/appointments/'+encodeURIComponent(id)+'/documents/'+index,'PUT',{name:attachment.name,dataUrl:attachment.dataUrl,revision:latest.appointment.revision});if(result){window.replacementFiles?.delete(key);cache(result);showPassModalReadonly(result.appointment,true);toast('Replacement submitted for staff review.','ok');}}catch(e){toast(escapeHtml(e.message),'err');}finally{button.disabled=false;}
   };
   window.markDocumentReadinessUnsaved=function(form){
     const note=form.querySelector('.document-save-state'),button=form.querySelector('button[data-review-id]');

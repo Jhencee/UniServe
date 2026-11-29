@@ -3443,7 +3443,8 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 .requirement-replacement { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin:14px 0 0 22px; }
 .requirement-replacement-label { margin:0; font-size:.74rem; font-weight:600; color:var(--text); }
 .requirement-replacement .requirement-replacement-input { position:absolute; width:1px; height:1px; min-height:0; margin:0; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.requirement-replacement .appointment-upload-button { margin:0; color:var(--accent-strong); font-size:.75rem; }
+.requirement-replacement .appointment-upload-button { display:inline-flex; flex-direction:row; align-items:center; justify-content:center; gap:6px; width:auto; margin:0; color:var(--accent-strong); font-size:.75rem; line-height:1.4; white-space:nowrap; }
+.requirement-replacement .appointment-upload-button svg { display:block; flex:0 0 13px; }
 .requirement-replacement:has(.requirement-replacement-input:focus-visible) .appointment-upload-button { outline:2px solid var(--control-focus); outline-offset:2px; }
 .requirement-replacement-name { max-width:100%; color:var(--text-soft); font-size:.72rem; overflow-wrap:anywhere; }
 .requirement-replacement-name:empty { display:none; }
