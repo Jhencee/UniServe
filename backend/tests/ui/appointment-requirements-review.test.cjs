@@ -42,6 +42,7 @@ test('staff review opens PDF data in a viewer instead of creating a download lin
  vm.createContext(c);vm.runInContext(api.slice(api.indexOf('  const correctionOptions='),api.indexOf('  window.replaceVisitDocument=')),c);
  const html=c.documentReviewHtml(appointment,true);assert.match(html,/previewRequirementPdf/);assert.doesNotMatch(html,/download/);
  c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(opened,'blob:pdf');assert.equal(blob.type,'application/pdf');assert.equal(revoked,'blob:pdf');
+ for(const type of ['image/jpeg','image/png']){file.type=type;file.dataUrl='data:'+type+';base64,QUJD';assert.match(c.documentReviewHtml(appointment,true),/previewRequirementPdf/);assert.doesNotMatch(c.documentReviewHtml(appointment,true),/download/);c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(blob.type,type);}
 });
 
 test('appointment readiness uses verified counter checks without changing uploaded file decisions',()=>{

@@ -140,16 +140,16 @@
   window.previewRequirementPdf=function(button){
     const appointment=loadDB().appointments.find(record=>record.id===button.dataset.visitId);
     const file=appointment?.attachments?.[Number(button.dataset.index)];
-    const match=typeof file?.dataUrl==='string'&&file.dataUrl.match(/^data:application\/pdf;base64,([A-Za-z0-9+/=]+)$/);
-    if(!match){toast('This PDF is unavailable. Refresh the appointment and try again.','err');return;}
+    const match=typeof file?.dataUrl==='string'&&file.dataUrl.match(/^data:(application\/pdf|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/);
+    if(!match){toast('This file is unavailable. Refresh the appointment and try again.','err');return;}
     try{
-      const bytes=Uint8Array.from(atob(match[1]),character=>character.charCodeAt(0));
-      const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+      const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:match[1]}));
       const viewer=window.open('','_blank');
-      if(!viewer){URL.revokeObjectURL(url);toast('Allow pop-ups for this site to view the PDF.','warn');return;}
+      if(!viewer){URL.revokeObjectURL(url);toast('Allow pop-ups for this site to view the file.','warn');return;}
       viewer.opener=null;viewer.location.replace(url);
       setTimeout(()=>URL.revokeObjectURL(url),300000);
-    }catch(_){toast('Could not open this PDF. Please try again.','err');}
+    }catch(_){toast('Could not open this file. Please try again.','err');}
   };
   window.documentReviewHtml=function(a,editable=false){
     if(!a?.attachments?.length)return '';
@@ -158,7 +158,7 @@
     return '<section class="document-review"><h4 class="document-review-title">Uploaded requirements</h4>'+(typeof state_view!=='undefined'?documentReviewSummary(a):'')+a.attachments.map((f,i)=>{
       const review=f.review||{},status=review.status||'Pending review';
       const cls=status==='Accepted'?'pill-ok':status==='Needs correction'?'pill-danger':'pill-warn';
-      const fileLink=typeof state_view!=='undefined'&&(f.type==='application/pdf'||/^data:application\/pdf;base64,/.test(f.dataUrl||''))?'<button type="button" class="attach-chip requirement-pdf-preview" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" onclick="previewRequirementPdf(this)" title="View PDF">'+icon('paperclip',13)+'<span class="fname">'+escapeHtml(f.name)+'</span><span class="fsize">'+fmtFileSize(f.size||0)+'</span></button>':attachChip(f);
+      const fileLink=typeof state_view!=='undefined'&&(['application/pdf','image/png','image/jpeg'].includes(f.type)||/^data:(application\/pdf|image\/png|image\/jpeg);base64,/.test(f.dataUrl||''))?'<button type="button" class="attach-chip requirement-pdf-preview" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" onclick="previewRequirementPdf(this)" title="Preview file">'+icon('paperclip',13)+'<span class="fname">'+escapeHtml(f.name)+'</span><span class="fsize">'+fmtFileSize(f.size)+'</span></button>':attachChip(f);
       return '<div class="document-review-item"><div class="document-review-heading"><div class="document-review-file">'+fileLink+'</div>'+(!canEdit?'<span class="pill '+cls+'">'+escapeHtml(status)+'</span>':'')+'</div>'+
         (!canEdit&&review.requirement?'<p class="field-hint">Requirement: '+escapeHtml(review.requirement)+'</p>':'')+
         (!canEdit&&review.reason?'<p class="field-hint">'+escapeHtml(review.reason)+'</p>':'')+
