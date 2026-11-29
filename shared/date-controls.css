@@ -1,0 +1,16 @@
+/* Date fields share the neutral focus treatment used by other form controls. */
+body input[type="date"]::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; }
+html[data-theme="dark"] input[type="date"] { color-scheme: dark; }
+body input[type="date"]:not(.date-in):not(#approvalDate):focus {
+  border-color: var(--control-focus, #737b87);
+  outline: none;
+  box-shadow: none;
+}
+body .date-range:focus-within,
+body .approval-date-field:focus-within {
+  border-color: var(--control-focus, #737b87);
+  box-shadow: none;
+}
+body .approval-date-field:hover { border-color: var(--border); }
+body .approval-date-field:focus-within:hover { border-color: var(--control-focus, #737b87); }
+body .approval-date-field input:focus-visible { outline: none; box-shadow: none; }

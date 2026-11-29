@@ -47,6 +47,7 @@ Route::get('/appointment-slots', [AppointmentController::class,'slots'])->middle
 Route::get('/appointments', [AppointmentController::class,'index']);
 Route::post('/appointments', [AppointmentController::class,'store'])->middleware('throttle:10,1,api-route-15');
 Route::post('/appointments/bulk-approve', [AppointmentController::class,'bulkApprove'])->middleware('throttle:10,1,appointment-bulk');
+Route::post('/appointments/approval-preview', [AppointmentController::class,'approvalPreview'])->middleware('throttle:60,1,appointment-preview');
 Route::get('/appointments/visit/{visitId}', [AppointmentController::class,'show'])->middleware('throttle:30,1,api-route-16');
 Route::patch('/appointments/{id}/documents/{index}', [AppointmentController::class,'reviewDocument'])->middleware('throttle:30,1,document-review');
 Route::patch('/appointments/{id}', [AppointmentController::class,'update'])->middleware('throttle:30,1,api-route-17');

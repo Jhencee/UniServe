@@ -2727,13 +2727,14 @@ html[data-theme="dark"] .profile-avatar {
 }
 
 @page report-portrait {
-  size: 8.5in 13in portrait;
+  size: 8.5in 13in;
   margin: 14mm 14mm 6mm;
 }
 
 .report-portrait { page: report-portrait; }
 
 @media print {
+  body:has(.system-report-page) #printArea.report-portrait { page: report-portrait; }
   html,
   body {
     background: #fff !important;

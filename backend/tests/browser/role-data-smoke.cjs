@@ -75,6 +75,12 @@ async function page(){
     assert.ok(await p.run("loadDB().appointments.some(a=>a.restricted)"));
    }
    await p.run("navigate('reports')");await pause(450);
+   if(role==='SUPER_ADMIN'){
+    await p.run('window.fixturePrintArea=document.createElement("div");fixturePrintArea.id="printArea";fixturePrintArea.className="report-portrait";fixturePrintArea.innerHTML="<table class=rpt-table><tr><td>Test</td></tr></table>";document.body.append(fixturePrintArea)');
+    await p.send('Emulation.setEmulatedMedia',{media:'print'});
+    assert.equal(await p.run('getComputedStyle(fixturePrintArea).page'),'report-portrait');
+    await p.send('Emulation.setEmulatedMedia',{media:'screen'});await p.run('fixturePrintArea.remove()');
+   }
    await p.run("window.fixturePrinted=[]; printInjected=html=>window.fixturePrinted.push(html)");
    await p.run('printReport()');await pause(150);
    if(role==='SUPER_ADMIN'){

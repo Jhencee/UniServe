@@ -149,6 +149,20 @@ class AppointmentController extends Controller {
   if($result['emailQueued']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))\App\Jobs\DeliverAppointmentNotifications::dispatch();
   return response()->json(['appointment'=>$result['appointment']],201);
  }
+ public function approvalPreview(Request $r) {
+  StaffAuth::user($r,'ADMIN');
+  $d=$r->validate(['date'=>'required|date_format:Y-m-d','ids'=>'required|array|min:1|max:100','ids.*'=>'required|string|max:80|distinct']);
+  $results=[];
+  foreach($d['ids'] as $id){
+   try {
+    $row=DB::table('shared_appointments')->where('id',$id)->first();abort_unless($row,404);$this->access($r,$row);
+    abort_unless($row->status==='Requested'&&$row->date===$d['date'],409);
+    $slots=\App\Support\AppointmentSlots::slots($row->date,'Office of Student Services',$row->id);
+    $results[]=['id'=>$id,'time'=>in_array($row->time,$slots,true)?$row->time:($slots[0]??null)];
+   } catch (\Throwable $e) { if(!$e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface)report($e);$results[]=['id'=>$id,'unavailable'=>true]; }
+  }
+  return response()->json(['results'=>$results]);
+ }
  public function bulkApprove(Request $r) {
   StaffAuth::user($r,'ADMIN');
   $d=$r->validate(['requests'=>'required|array|min:1|max:100','requests.*.id'=>'required|string|max:80|distinct','requests.*.revision'=>'required|integer|min:0']);

@@ -980,6 +980,13 @@ it('bulk approves same-day requests and reports stale requests individually',fun
  $this->postJson('/api/appointments/bulk-approve',['requests'=>$items],appointmentHeaders())->assertOk()->assertJsonPath('results.0.approved',true)->assertJsonPath('results.1.approved',true)->assertJsonPath('results.0.appointment.status','Booked')->assertJsonPath('results.1.appointment.status','Booked');
  $this->postJson('/api/appointments/bulk-approve',['requests'=>$items],appointmentHeaders())->assertOk()->assertJsonPath('results.0.approved',false)->assertJsonPath('results.1.approved',false);
 });
+it('previews an available approval time without changing the request',function(){
+ $input=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $body=['date'=>$a['date'],'ids'=>[$a['id']]];
+ $this->postJson('/api/appointments/approval-preview',$body)->assertUnauthorized();
+ $this->postJson('/api/appointments/approval-preview',$body,appointmentHeaders())->assertOk()->assertJsonPath('results.0.id',$a['id'])->assertJsonPath('results.0.time',$a['time']);
+ expect(DB::table('shared_appointments')->where('id',$a['id'])->value('status'))->toBe('Requested');
+});
 it('rescheduling releases the previous slot and cannot take another pending request slot',function(){
  $d=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
  $next=appointmentInput();$b=$this->verifiedPostJson('/api/appointments',$next)->assertCreated()->json('appointment');

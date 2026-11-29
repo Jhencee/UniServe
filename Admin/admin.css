@@ -378,8 +378,9 @@ a {
 .approval-date-control { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .approval-date-control > label { color:var(--text); font-size:.75rem; font-weight:500; }
 .approval-date-field { box-sizing:border-box; display:flex; align-items:center; min-width:0; min-height:36px; padding:0 6px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
-.approval-date-field:focus-within { border-color:var(--control-focus,var(--accent)); }
+.approval-date-field:focus-within { border-color:var(--accent); box-shadow:var(--focus-ring); }
 .approval-date-field input { box-sizing:border-box; width:128px; min-width:0; min-height:30px; padding:4px 6px; border:0; outline:0; background:transparent; color:var(--text); font:inherit; font-size:.78rem; }
+.approval-date-field input:focus-visible { box-shadow:none; }
 html[data-theme="dark"] .approval-date-field input { color-scheme:dark; }
 .scheduled-approve-button { flex: 0 0 auto; max-width: 100%; min-height:36px; white-space: nowrap; }
 .scheduled-visits-head.approval-aligned { min-height:96px; }
@@ -2908,13 +2909,14 @@ html[data-theme="dark"] .profile-avatar {
 }
 
 @page report-portrait {
-  size: 8.5in 13in portrait;
+  size: 8.5in 13in;
   margin: 14mm 14mm 6mm;
 }
 
 .report-portrait { page: report-portrait; }
 
 @media print {
+  #printArea.report-portrait:has(table.rpt-table) { page: report-portrait; }
   html,
   body {
     background: #fff !important;

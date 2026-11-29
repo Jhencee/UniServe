@@ -67,7 +67,7 @@
     const readableDate=new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'Asia/Manila'});
     const note=document.getElementById('visitorCalendarDetails');
     note.textContent=readableDate+' · Open '+label+'.';
-    if(preferredTarget){const input=document.getElementById(preferredTarget);if(input){input.value=date;root.closeModal();}}
+    if(preferredTarget){const input=document.getElementById(preferredTarget);if(input){input.value=date;root.closeModal();input.dispatchEvent(new Event('change',{bubbles:true}));}}
   }
   async function queueNotification(appt,kind='confirmation') {
     if(!appt.email){root.toast('No email is available for this visit.','err');return;}

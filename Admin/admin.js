@@ -1266,6 +1266,7 @@ function renderAppointments(keep) {
       <div class="card-head scheduled-visits-head"><div class="scheduled-visits-title"><h3>Scheduled Visits</h3><div class="desc">Choose a date to see requests for that day.</div></div>${appointmentView === 'list' ? `<div class="scheduled-approval-controls"><div class="approval-date-control"><label for="approvalDate">Approve requests <span>Choose a date</span></label><div class="approval-date-field"><input type="date" id="approvalDate" value="${escapeHtml(approvalDate)}" onchange="setApprovalDate(this.value)"></div></div><button type="button" class="btn btn-primary btn-sm scheduled-approve-button" aria-label="Approve selected appointment requests" onclick="bulkApproveAppointments()">Approve</button></div>` : ''}</div>
       <div id="visitorSchedule" class="card-pad" ${appointmentView === 'calendar' ? '' : 'hidden'}></div>
       <div ${appointmentView === 'list' ? '' : 'hidden'}>
+      ${approvalDate&&apptFilter==='Requested'?'<p class="field-hint">Automatic times are estimates and may change when requests are approved or availability changes.</p>':''}
       <div class="filter-bar">${dateRangeHtml('appt')}${appointmentViewSwitchHtml()}<div class="search-box">${icon('search', 15)}<input id="apptSearch" placeholder="Name, code or visit ID" value="${escapeHtml(prev)}" oninput="renderApptTable()"></div></div>
       <div class="subnav tab-row">${['all', 'Requested', 'Booked', 'Needs rescheduling', 'Checked-in', 'Completed', 'Unfinished', 'No-show', 'Cancelled'].map(f => `<button class="${apptFilter === f ? 'active' : ''}" onclick="setApptFilter('${f}',this)">${f === 'all' ? 'All' : f === 'Needs rescheduling' ? 'Reschedule' : f}</button>`).join('')}</div>
       <div class="table-wrap"><table><thead><tr><th class="appointment-select-cell"><input type="checkbox" id="selectAllAppointments" aria-label="Select all eligible requests shown" title="Select all eligible requests shown" onchange="selectAllAppointments(this.checked)" hidden></th><th>Visit ID</th><th>Requestor</th><th>Service</th><th>Date</th><th>Time</th><th>Requirements</th><th>Visit status</th><th>Arrival</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="apptBody"></tbody></table></div>
@@ -1354,12 +1355,23 @@ function renderApptTable() {
     return `<tr${attentionClass ? ' class="'+attentionClass+'"' : ''}><td class="row-num appointment-select-cell">${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'&&r.date===approvalDate?`<input type="checkbox" class="bulk-appointment" data-id="${escapeHtml(r.id)}" data-revision="${Number(r.revision)}" data-date="${escapeHtml(r.date)}" aria-label="Select appointment ${escapeHtml(r.code)}" onchange="syncAppointmentSelection()">`:i+1}</td>
     <td class="mono">${escapeHtml(r.visitId || '—')}${r.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${r.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${r.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}<div class="muted" style="font-size:.68rem;">${escapeHtml(r.code)}</div></td>
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
-    <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}</td>
+    <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>
     <td><div class="appointment-status-list">${statusPill(r.status)} ${r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
     <td class="act-cell appointment-action-cell">${appointmentActionsHtml(r)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="10">${db.appointments.length?'No appointments match these filters.':'No appointments yet.'}</td></tr>`;
   syncAppointmentSelection();
+  if(approvalSelectionEnabled)previewApprovalTimes(approvalDate);
+}
+async function previewApprovalTimes(date){
+  const cells=[...document.querySelectorAll('[data-approval-preview]')];
+  for(let i=0;i<cells.length;i+=100){
+    const batch=cells.slice(i,i+100);
+    try{
+      const result=await SharedAppointments.request('/appointments/approval-preview','POST',{date,ids:batch.map(cell=>cell.dataset.approvalPreview)});
+      for(const item of result.results||[]){const cell=batch.find(node=>node.dataset.approvalPreview===item.id);if(!cell?.isConnected)continue;cell.textContent=item.unavailable?'Time unavailable':item.time?'Auto: '+UniServeUX.timeLabel(item.time)+' (estimate)':'No time available';}
+    }catch(_){batch.forEach(cell=>{if(cell.isConnected)cell.textContent='Could not check time';});}
+  }
 }
 function syncAppointmentSelection(){
   const toggle=document.getElementById('selectAllAppointments');if(!toggle)return;
@@ -1991,8 +2003,8 @@ function printTransactionSnapshot(id) {
 }
 
 function askIncludeConf(confCount, cb, reportGate) {
-  const buttons = [{label:'Print redacted copy',cls:'btn-primary',action:()=>{closeModal();cb(false);}}];
-  openModal('Print report', '<div class="log-print-options"><p>A redacted copy excludes confidential names and personal details. Summary totals include all transactions.</p><p class="field-hint">Confidential details can be printed individually with approved access.</p></div>', buttons);
+  const buttons = [{label:'Print report',cls:'btn-primary',action:()=>{closeModal();cb(false);}}];
+  openModal('Print report', '<div class="log-print-options"><p>This report hides confidential names and personal details. Totals include all transactions.</p><p class="field-hint">With approved access, you can print confidential details separately.</p></div>', buttons);
 }
 function printTxnReport(serviceKey, which, includeConf) {
   const db = loadDB(), range = which === 'txn' ? RANGES.txn : { from: '', to: '' }, svc = serviceKey ? findService(db, serviceKey) : null;
