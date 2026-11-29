@@ -290,6 +290,10 @@ function auditIntegrity(db) {
   }
   return { total: log.length, unsealed, bad };
 }
+function auditIntegrityControlHtml() {
+  const available=(loadDB().activityLog||[]).some(entry=>!!entry.hash);
+  return `<div class="audit-integrity-control"><div><strong>Browser audit check</strong><span>${available?'Check saved browser audit entries for checksum mismatches.':'No browser audit entries with checksums are available.'}</span></div><button class="btn btn-ghost btn-sm" onclick="verifyAuditIntegrity()" ${available?'':'disabled'}>${icon('check',14)} Verify integrity</button></div>`;
+}
 
 function reportLetterhead() {
   return `<div class="report-header">
@@ -726,7 +730,8 @@ function renderActivityLog() {
   document.getElementById('content').innerHTML = `
     <div class="card">
       <div class="card-head"><div><h3>Audit Trail <span class="badge-role">Super Admin</span></h3><div class="desc" id="auditCount"></div></div>
-        <div class="toolbar"><button class="btn btn-ghost btn-sm" onclick="verifyAuditIntegrity()">${icon('check', 14)} Verify integrity</button><button class="btn btn-primary btn-sm" onclick="printAuditReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="exportAuditExcel()">${icon('download', 14)} Download Excel</button></div></div>
+        <div class="toolbar audit-export-actions"><button class="btn btn-primary btn-sm" onclick="printAuditReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="exportAuditExcel()">${icon('download', 14)} Download Excel</button></div></div>
+      ${auditIntegrityControlHtml()}
       <div class="filter-bar">${dateRangeHtml('audit')}
         <select class="filter-select" aria-label="Category" onchange="auditState.cat=this.value;auditState.page=1;renderLogTable()"><option value="">All categories</option>${AUDIT_CATEGORIES.map(c => `<option ${auditState.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
         <select class="filter-select" aria-label="User" onchange="auditState.user=this.value;auditState.page=1;renderLogTable()"><option value="">All users</option>${users.map(u => `<option ${auditState.user === u ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('')}</select>

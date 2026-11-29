@@ -3312,6 +3312,12 @@ html[data-theme="dark"] .req-box .req-title {
 .audit-extra > div { margin-top:8px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
 .audit-record-ref { font-size:.8rem; margin-bottom:6px; }
 .audit-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.audit-integrity-control { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 24px; border-bottom:1px solid var(--border); }
+.audit-integrity-control > div { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.audit-integrity-control strong { font-size:.8rem; font-weight:600; }
+.audit-integrity-control span { color:var(--text-soft); font-size:.74rem; line-height:1.4; }
+.audit-integrity-control .btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:150px; min-height:36px; }
+@media(max-width:600px) { .audit-integrity-control { align-items:flex-start; flex-direction:column; padding:16px; } }
 #centralAudit .filter-bar .audit-actor-search { flex:0 1 160px; min-width:140px; }
 @media(max-width:700px) { #centralAudit .filter-bar .audit-actor-search { flex-basis:100%; } }
 
