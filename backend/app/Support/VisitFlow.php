@@ -19,12 +19,11 @@ class VisitFlow
 
     public static function requireCounter(object $actor, ?string $except = null): void
     {
-        // Lock the staff row so simultaneous calls cannot claim two visitors.
+        // Serialize calls for this admin so concurrent requests respect the limit.
         DB::table('staff_users')->where('id', $actor->id)->lockForUpdate()->first();
-        if (self::settings()['allowParallelService'] ?? false) return;
         $active = DB::table('queues')->where('assigned_admin_id', $actor->id)->whereIn('status', ['Called', 'Serving']);
         if ($except) $active->where('id', '!=', $except);
-        abort_if($active->exists(), 409, 'Finish, transfer, or mark your current visitor absent before calling another.');
+        abort_if($active->count() >= 2, 409, 'Finish, transfer, or mark a visitor absent before calling another. You can handle up to two visitors at a time.');
     }
 
     public static function archiveStep(array &$q, object $actor, string $outcome): void

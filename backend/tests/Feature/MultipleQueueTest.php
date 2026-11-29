@@ -18,16 +18,18 @@ function multipleQueueHeaders($id='one'){return ['Authorization'=>'Bearer '.Staf
 it('allows one admin to call and serve multiple visitors while retaining separate ownership',function(){
  $headers=multipleQueueHeaders();
  Schema::create('shared_system_settings',function(Blueprint $t){$t->integer('id');$t->text('payload');});
- DB::table('shared_system_settings')->insert(['id'=>1,'payload'=>json_encode(['allowParallelService'=>true])]);
+ DB::table('shared_system_settings')->insert(['id'=>1,'payload'=>json_encode(['allowParallelService'=>false])]);
  $first=$this->postJson('/api/queue/call-next',[],$headers)->assertOk()->json('queue.id');
  $second=$this->postJson('/api/queue/call-next',[],$headers)->assertOk()->json('queue.id');
  expect($second)->not->toBe($first);
+ $this->postJson('/api/queue/call-next',[],$headers)->assertConflict();
+ $this->patchJson('/api/queue/c',['status'=>'Called'],$headers)->assertConflict();
  foreach([$first,$second] as $id)$this->patchJson('/api/queue/'.$id,['status'=>'Serving'],$headers)->assertOk();
  expect(DB::table('queues')->where('assigned_admin_id','one')->where('status','Serving')->count())->toBe(2);
  $this->patchJson('/api/queue/'.$first,['status'=>'Completed'],multipleQueueHeaders('two'))->assertConflict();
  $this->patchJson('/api/queue/'.$first,['status'=>'Completed'],$headers)->assertOk();
  expect(DB::table('queues')->where('id',$second)->value('status'))->toBe('Serving');
- $this->postJson('/api/queue/call-next',[],multipleQueueHeaders('two'))->assertOk()->assertJsonPath('queue.assignedAdminId','two');
+ $this->postJson('/api/queue/call-next',[],$headers)->assertOk()->assertJsonPath('queue.id','c');
 });
 it('transfers called visits back to waiting and returns skipped visitors',function(){
  $headers=multipleQueueHeaders();

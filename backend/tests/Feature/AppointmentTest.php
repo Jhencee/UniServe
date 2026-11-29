@@ -49,7 +49,7 @@ it('rejects early arrival without an audited staff override and preserves schedu
 });
 it('lets only the verified visitor replace a rejected document and preserves its encrypted history',function(){
  $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
- $d=appointmentInput();$d['attachments']=[['name'=>'original.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID']];
+ $d=appointmentInput();$d['attachments'][0]=['name'=>'original.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID'];
  $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');$path='/api/appointments/'.$a['id'].'/documents/0';
  $this->patchJson($path,['status'=>'Needs correction','reason'=>'Upload a signed copy','revision'=>0],appointmentHeaders())->assertOk();
  $replacement=['name'=>'corrected.pdf','dataUrl'=>$pdf,'revision'=>1];
@@ -174,7 +174,15 @@ function appointmentHeaders(){return ['Authorization'=>'Bearer '.StaffAuth::toke
 function appointmentInput(){
  $day=CarbonImmutable::now('Asia/Manila')->startOfDay();$slots=[];
  while(!$slots){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
- return ['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Student Name','email'=>'student@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','isPWD'=>true,'attachments'=>[['name'=>'supporting.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF")]]];}
+ $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+ return ['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Student Name','email'=>'student@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','isPWD'=>true,'attachments'=>[['name'=>'id.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID'],['name'=>'form.pdf','dataUrl'=>$pdf,'requirement'=>'Duly accomplished request form']]];}
+it('requires an upload for each service requirement',function(){
+ $input=appointmentInput();array_pop($input['attachments']);
+ $this->verifiedPostJson('/api/appointments',$input)->assertUnprocessable()->assertJsonValidationErrors('attachments');
+ $input=appointmentInput();$input['attachments'][1]['requirement']='Valid School ID';
+ $this->verifiedPostJson('/api/appointments',$input)->assertUnprocessable()->assertJsonValidationErrors('attachments');
+ $input=appointmentInput();$this->verifiedPostJson('/api/appointments',$input)->assertCreated();
+});
 it('requires at least one supporting document for an appointment request',function(){
  $input=appointmentInput();$input['attachments']=[];
  $this->verifiedPostJson('/api/appointments',$input)->assertUnprocessable()->assertJsonValidationErrors('attachments');
@@ -193,6 +201,7 @@ it('requires verification of the submitted Gmail when creating an appointment',f
 });
 function readyFlowVisit(string $service='good_moral'):array{
  $d=appointmentInput();$d['serviceKey']=$service;
+ if($service!=='good_moral'){$requirements=json_decode(DB::table('service_catalog')->where('key',$service)->value('payload'),true)['requirements']??[];$pdf=$d['attachments'][0]['dataUrl'];$d['attachments']=array_map(fn($requirement)=>['name'=>'supporting.pdf','dataUrl'=>$pdf,'requirement'=>$requirement],$requirements);if(!$d['attachments'])$d['attachments']=[['name'=>'supporting.pdf','dataUrl'=>$pdf]];}
  $a=test()->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
  test()->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],appointmentHeaders())->assertOk();
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));
@@ -407,7 +416,7 @@ it('enforces slot capacity without changing the conflicting request',function(){
  foreach([$a,$b] as $index=>$item)$this->patchJson('/api/appointments/'.$item['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],appointmentHeaders())->assertStatus($index?409:200);
  expect(DB::table('shared_appointments')->where('id',$b['id'])->value('status'))->toBe('Requested');
 });
-it('limits an Admin to one visitor by default including direct calls',function(){
+it('allows an Admin to call two visitors including an appointment',function(){
  $q=readyFlowVisit()['queue'];$headers=appointmentHeaders();
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>0],$headers)->assertOk();
@@ -415,12 +424,11 @@ it('limits an Admin to one visitor by default including direct calls',function()
  $this->postJson('/api/queue/call-next',[],$headers)->assertOk();
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 11:00','Asia/Manila'));
  $headers=appointmentHeaders(); // A new staff session is required after the simulated idle/day boundary.
- $this->postJson('/api/queue/call-next',[],$headers)->assertConflict();
- $this->patchJson('/api/queue/'.$other['id'],['status'=>'Called'],$headers)->assertConflict();
+ $this->postJson('/api/queue/call-next',[],$headers)->assertOk()->assertJsonPath('queue.id',$other['id']);
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Serving'],$headers)->assertOk();
  $this->checkQueueRequirements($q['id'],$headers);
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Completed'],$headers)->assertOk();
- $this->postJson('/api/queue/call-next',[],$headers)->assertOk()->assertJsonPath('queue.id',$other['id']);
+ $this->patchJson('/api/queue/'.$other['id'],['status'=>'Serving'],$headers)->assertOk();
 });
 it('records transfer stages and keeps the appointment service aligned',function(){
  $r=readyFlowVisit();$q=$r['queue'];$path='/api/queue/'.$q['id'];$h=appointmentHeaders();
@@ -1013,7 +1021,7 @@ it('shows staff full slot counts and excludes the appointment being edited',func
 });
 
 it('matches document reviews only to requirements listed for the appointment service',function(){
- $data=appointmentInput();$data['attachments']=[['name'=>'id.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode('%PDF-1.4 test')]];
+ $data=appointmentInput();
  $a=$this->verifiedPostJson('/api/appointments',$data)->assertCreated()->json('appointment');
  $path='/api/appointments/'.$a['id'].'/documents/0';
  $this->patchJson($path,['status'=>'Accepted','requirement'=>'Invented requirement','revision'=>0],appointmentHeaders())->assertUnprocessable();

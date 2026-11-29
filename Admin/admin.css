@@ -1175,6 +1175,8 @@ td .pill {
   font-size: 0.74rem;
   margin: 0 6px 6px 0;
 }
+:is(#svcExampleList,#svcTplList):not(:empty) { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-top:8px; }
+:is(#svcExampleList,#svcTplList) .attach-preview-chip { max-width:100%; box-sizing:border-box; margin:0; }
 .attach-preview-chip .fname {
   max-width: 160px;
   overflow: hidden;

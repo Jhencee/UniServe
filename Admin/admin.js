@@ -1034,9 +1034,9 @@ async function renderQueueDashboard(background=false) {
     <div class="admin-queue-layout">
       <div class="card">
         <div class="card-head"><div><h3>My Queue</h3><div class="desc">${escapeHtml(currentUser.fullName)} &mdash; OSS Admin</div></div>
-          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openAssistedIntake()">${icon('plus',14)} Assisted walk-in</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||(!db.systemSettings?.allowParallelService&&mine.length) ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
+          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openAssistedIntake()">${icon('plus',14)} Assisted walk-in</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||mine.length>=2 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
         <div class="card-pad">
-          ${!db.systemSettings?.allowParallelService&&mine.length?'<p class="queue-call-guidance">Finish your current visit before calling the next visitor.</p>':''}
+          ${mine.length>=2?'<p class="queue-call-guidance">You have two active visitors. Finish, transfer, or mark one absent before calling another.</p>':''}
           ${mine.length ? mine.map(q => renderMyQueueCard(db, q)).join('') : `<div class="helper-empty" style="padding:30px 10px;">${icon('ticket', 30)}<p>${waiting.length && !nextUp ? 'Everyone waiting is scheduled for a later time.' : "You're not currently serving anyone. Click Call Next to bring up the next visit."}</p></div>`}
           ${nextUp ? `<div class="divider"></div><div class="lbl" style="font-size:.72rem; text-transform:uppercase; letter-spacing:.6px; color:var(--text-soft); font-weight:600; margin-bottom:8px;">Next</div>
             <div class="qd-next-row"><span class="pill pill-gold">${escapeHtml(queueRef(nextUp))}</span><span class="muted" style="font-size:.82rem;">${escapeHtml(nextUp.name || nextUp.visitorType)} &middot; ${escapeHtml(serviceQueueLabel(db, nextUp))} &middot; ${escapeHtml(entryMethodLabel(nextUp))}</span>${nextUp.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${nextUp.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${nextUp.possibleDuplicate ? ' <span class="pill pill-warn">Possible Dup.</span>' : ''}</div>` : ''}
@@ -2109,7 +2109,7 @@ async function handleTemplateFiles(el) {
 function removeSvcTpl(i) { svcFormTemplates.splice(i, 1); renderSvcTplList(); }
 function renderSvcTplList() {
   const w = document.getElementById('svcTplList');
-  if (w) w.innerHTML = svcFormTemplates.length ? `<div style="margin-top:8px;">${svcFormTemplates.map((t, i) => `<span class="attach-preview-chip">${icon('paperclip', 11)}<span class="fname">${escapeHtml(t.name)}</span><span class="fsize">${fmtFileSize(t.size)}</span><button type="button" onclick="removeSvcTpl(${i})" title="Remove">${icon('x', 11)}</button></span>`).join('')}</div>` : '';
+  if (w) w.innerHTML = svcFormTemplates.map((t, i) => `<span class="attach-preview-chip">${icon('paperclip', 11)}<span class="fname">${escapeHtml(t.name)}</span>${Number.isFinite(t.size)?`<span class="fsize">${fmtFileSize(t.size)}</span>`:''}<button type="button" onclick="removeSvcTpl(${i})" aria-label="Remove ${escapeHtml(t.name)}">${icon('x', 11)}</button></span>`).join('');
 }
 async function handleServiceExamples(el) {
   const files=Array.from(el.files||[]);el.value='';
@@ -2125,7 +2125,7 @@ async function handleServiceExamples(el) {
 function removeServiceExample(index){svcFormExamples.splice(index,1);renderServiceExamples();}
 function renderServiceExamples(){
   const list=document.getElementById('svcExampleList');if(!list)return;
-  list.innerHTML=svcFormExamples.map((file,index)=>`<span class="attach-preview-chip">${icon('paperclip',11)}<span class="fname">${escapeHtml(file.name)}</span><button type="button" onclick="removeServiceExample(${index})" aria-label="Remove ${escapeHtml(file.name)}">${icon('x',11)}</button></span>`).join('');
+  list.innerHTML=svcFormExamples.map((file,index)=>`<span class="attach-preview-chip">${icon('paperclip',11)}<span class="fname">${escapeHtml(file.name)}</span>${Number.isFinite(file.size)?`<span class="fsize">${fmtFileSize(file.size)}</span>`:''}<button type="button" onclick="removeServiceExample(${index})" aria-label="Remove ${escapeHtml(file.name)}">${icon('x',11)}</button></span>`).join('');
 }
 function numberServiceRequirements(textarea) {
   const value=textarea.value;

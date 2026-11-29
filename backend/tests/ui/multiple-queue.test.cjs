@@ -1,15 +1,16 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
-test('My Queue renders every active visitor and blocks another call by default',async()=>{
+test('My Queue renders active visitors and blocks a third call',async()=>{
  const el={innerHTML:''};const mine=[{id:'first',status:'Called'},{id:'second',status:'Serving'}];
  const c={window:{},sharedQueueLoading:false,loadSharedQueue:async()=>{},state_view:'queue',document:{querySelector:()=>null,getElementById:()=>el},loadDB:()=>({queues:mine}),queueStats:()=>({next:{id:'next'},waiting:1,serving:2}),myQueueEntries:()=>mine,waitingQueueSorted:()=>[],currentUser:{id:'one',fullName:'Admin One'},UniServeUX:{previousDay:()=>false},escapeHtml:String,fmtMinutes:()=>'',icon:()=>'',renderMyQueueCard:(db,q)=>`CARD:${q.id}`,queueRef:q=>q.id,serviceQueueLabel:()=>'',entryMethodLabel:()=>'',startAdminQueuePolling(){}};
  c.fmtCompactMinutes=()=>'';
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('async function renderQueueDashboard('),source.indexOf('function renderMyQueueCard(')),c);
  await c.renderQueueDashboard();assert.ok(el.innerHTML.includes('CARD:first'));assert.ok(el.innerHTML.includes('CARD:second'));
- assert.ok(el.innerHTML.includes('Finish your current visit before calling the next visitor.'));
+ assert.ok(el.innerHTML.includes('You have two active visitors.'));
  assert.ok(!el.innerHTML.includes('onclick="reviewRemainingVisits()"'));
  assert.ok(!el.innerHTML.includes('aria-label="Queue service guidance"'));
  const callButton=el.innerHTML.match(/<button[^>]*onclick="handleCallNext\(\)"[^>]*>/)[0];assert.ok(callButton.includes('disabled'));
+ mine.pop();await c.renderQueueDashboard();assert.ok(!el.innerHTML.match(/<button[^>]*onclick="handleCallNext\(\)"[^>]*>/)[0].includes('disabled'));
  c.waitingQueueSorted=()=>[{id:'waiting',status:'Waiting',source:'Walk-in'}];c.queueRequirementsBadge=()=>'';
  await c.renderQueueDashboard();assert.ok(el.innerHTML.includes('>Actions</th>'));assert.ok(el.innerHTML.includes('aria-label="Actions for waiting"'));assert.ok(el.innerHTML.includes('data-queue-id="waiting" onclick="closeKebabs();openQueueVisitDetail(this.dataset.queueId)"'));
  for(const action of ['Arrange another visit','Call Now','Close as not served'])assert.ok(el.innerHTML.includes(action));

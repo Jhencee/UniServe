@@ -135,6 +135,8 @@ class AppointmentController extends Controller {
     if($requirement!=='')$file['review']=['status'=>'Pending review','requirement'=>$requirement,'serviceKey'=>$d['serviceKey']];
     $files[]=$file;
    }
+   $missing=array_values(array_filter(array_unique(array_filter($requirements)),fn($requirement)=>empty($requirementCounts[$requirement])));
+   if($missing)throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload a file for each requirement: '.implode(', ',$missing).'.']);
    do{$visitId='APT-'.strtoupper(Str::random(8));}while(DB::table('shared_appointments')->where('visit_id',$visitId)->orWhere('id',$visitId)->exists());
    $a=array_merge($d,['id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>now()->toIso8601String(),'shared'=>true,'revision'=>0]);
    $a['possibleDuplicate']=DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($a['email']))->where('service_key',$d['serviceKey'])->whereIn('status',['Requested','Booked','Checked-in'])->exists();

@@ -551,7 +551,7 @@ const VISITOR_TITLES = {
   visit: ['Start Your Visit', 'Choose a service and how you want to visit'],
   checkvisit: ['Check My Visit', 'Track your appointment, visit, or document pickup'],
   history: ['Visit History', 'Verify your email to see your past visits'],
-  documents: ['Requirements & Forms', 'View requirements, blank forms, and filled-out examples'],
+  documents: ['Requirements & Forms', 'View requirements and filled-out examples'],
   chat: ['Chat with OSS', 'Send a message to the office'],
 };
 
@@ -742,7 +742,7 @@ function navigateVisitor(key) {
 function renderVisitorSidebar() {
   const db = loadDB();
   const unread = currentPublicChatId ? (db.chats.find(c => c.id === currentPublicChatId)?.visitorUnread || 0) : 0;
-  const descriptions={visit:'Request an OSS service or transaction.',checkvisit:'Track your current visit.',history:'View your previous visits.',documents:'Find requirements, blank forms, and filled-out examples.',chat:'Ask a question or follow up with OSS.'};
+  const descriptions={visit:'Request an OSS service or transaction.',checkvisit:'Track your current visit.',history:'View your previous visits.',documents:'Find requirements and filled-out examples.',chat:'Ask a question or follow up with OSS.'};
   document.getElementById('visitorNavList').innerHTML = VISITOR_NAV.map(n => {
     const badge = n.key === 'chat' ? unread : 0;
     return `<li class="visitor-nav-${n.key}"><button data-service="${n.key}" class="nav-item ${!visitorHubOpen&&visitorView === n.key ? 'active' : ''}" ${!visitorHubOpen&&visitorView===n.key?'aria-current="page"':''} onclick="navigateVisitor('${n.key}')"><span class="visitor-hub-icon">${icon(n.ic,16)}</span><span class="visitor-hub-label"><b>${n.key==='chat'?'Need help?':n.label}</b><small>${descriptions[n.key]}</small></span>${badge ? `<span class="nav-badge">${badge}</span>` : ''}${n.key==='chat'||n.key==='documents'?'<span class="visitor-help-chevron" aria-hidden="true">&#8250;</span>':''}</button></li>`;
@@ -763,7 +763,7 @@ function documentsChecklistHtml(service) {
 }
 function renderDocumentsPage() {
   const services=[...(loadDB().services||[])].sort((a,b)=>(a.key==='other')-(b.key==='other')),service=services.find(s=>s.key===documentsServiceKey);
-  const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements, blank forms, and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
+  const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
   const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div>${requirementsBoxHtml(service)}${service.templates?.length?`<div class="req-box"><div class="req-title">Forms to download</div>${attachListHtml(service.templates)}</div>`:''}${documentsExamplesListHtml(service)}${!service.requirements?.length&&!service.templates?.length&&!service.examples?.length?'<p class="field-hint">No requirements or forms are listed for this service.</p>':''}`:list;
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
 }
@@ -1038,7 +1038,7 @@ function renderVisitScheduleForm() {
       </div>
       </fieldset><fieldset class="visitor-form-section"><legend>Upload requirements <span class="req" aria-hidden="true">*</span></legend>
       <div class="field">
-        ${reqs.length?'<p class="field-hint">Upload a file under the requirement it supports. OSS will review each file.</p><div id="bkRequirementUploads"></div>':`
+        ${reqs.length?'<p class="field-hint">Upload at least one file for each requirement. OSS will review each file.</p><div id="bkRequirementUploads"></div>':`
         <span class="visit-upload-label">Upload requirements <span aria-hidden="true">*</span></span>
         <label class="dropzone" for="bkFiles" ondragover="event.preventDefault(); this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="uxDropFiles(event)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.4 8.4a5.5 5.5 0 0 1-7.8-7.8l8.4-8.4a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.5 1.5 0 0 1-2.1-2.1l7.8-7.8"/></svg><span><b>Choose files</b> or drag them here</span><small>PDF, JPG or PNG &middot; 5 MB each, 40 MB total</small>
@@ -1066,6 +1066,9 @@ async function refreshBookingSlots(){
   if(!office||!date)return;
   try{const result=await SharedAppointments.request('/appointment-slots?'+new URLSearchParams({office,date}));if(version!==bookingSlotVersion||!input.isConnected)return;input.innerHTML='<option value="">'+(result.slots.length?'Select a time':'No available slots')+'</option>'+result.slots.map(time=>'<option value="'+time+'">'+escapeHtml(UniServeUX.timeLabel(time))+'</option>').join('');input.disabled=!result.slots.length;status.textContent=result.slots.length?'':'No slots available for this office and date. Choose another date.';}
   catch(error){if(version!==bookingSlotVersion||!input.isConnected)return;status.textContent=error.message;input.innerHTML='<option value="">Availability could not be loaded</option>';}
+}
+function missingAppointmentRequirements(service,files) {
+  return [...new Set((service.requirements||[]).map(r=>String(r).trim()).filter(Boolean))].filter(requirement=>!files.some(file=>String(file.requirement||'').trim()===requirement));
 }
 function uxDropFiles(e) { e.preventDefault(); e.currentTarget.classList.remove('drag'); addScheduleFiles(e.dataTransfer.files); }
 function handleScheduleFilesChange(inputEl) { const files = Array.from(inputEl.files || []); inputEl.value = ''; return addScheduleFiles(files); }
@@ -1109,6 +1112,8 @@ async function confirmSchedulePrompt() {
   const office=document.getElementById('bkOffice').value,date=document.getElementById('bkDate').value,time=document.getElementById('bkTime').value;
   if(!office||!date||!time){toast('Choose your date and an available time slot.','err');return;}
   if(!scheduleAttachments.length){toast('Upload at least one supporting document.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
+  const missingRequirements=missingAppointmentRequirements(svc,scheduleAttachments);
+  if(missingRequirements.length){toast('Upload a file for each requirement: '+escapeHtml(missingRequirements.join(', '))+'.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   Object.assign(vals,{office,date,time});
   try { if(!await SharedAppointments.ensureEmail(vals.email,confirmSchedulePrompt)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
