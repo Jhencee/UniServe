@@ -3429,7 +3429,7 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 
 /* Keep each uploaded file and its review together. */
 .appointment-requirements { margin-top: 24px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.requirements-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--border); }
+.requirements-heading { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px; padding: 16px 18px; border-bottom: 1px solid var(--border); }
 .requirements-heading h4 { margin: 0; font-family: var(--font-body); font-size: .82rem; font-weight: 600; color: var(--text); }
 .requirement-files { list-style: none; margin: 0; padding: 0; }
 .requirement-file { padding: 14px 18px; }
@@ -3439,6 +3439,12 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 .requirement-file-row .pill { flex-shrink: 0; }
 .requirement-feedback { margin: 10px 0 0; padding-left: 22px; font-size: .78rem; line-height: 1.6; color: var(--text); }
 .requirement-reviewed { margin: 5px 0 0; padding-left: 22px; font-size: .7rem; color: var(--text-soft); }
+.requirement-replacement { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin:14px 0 0 22px; }
+.requirement-replacement > label { margin:0; font-size:.74rem; font-weight:600; color:var(--text); }
+.requirement-replacement input[type="file"] { box-sizing:border-box; min-width:0; width:100%; max-width:100%; min-height:40px; padding:5px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text-soft); font:inherit; font-size:.74rem; }
+.requirement-replacement input[type="file"]::file-selector-button { margin-right:8px; padding:7px 10px; border:0; border-radius:4px; background:var(--surface-2); color:var(--accent-strong); font:inherit; font-weight:500; cursor:pointer; }
+.requirement-replacement .btn { min-height:36px; padding:7px 12px; font-size:.74rem; }
+@media(max-width:520px) { .requirement-replacement { margin-left:0; } .requirement-replacement .btn { min-height:40px; } }
 .appointment-requirements .requirements-note { margin: 0; padding: 12px 18px; background: var(--surface-2); color: var(--text-soft); font-size: .73rem; line-height: 1.6; }
 .additional-requirement { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:12px 18px; border-top:1px solid var(--border); }
 .additional-requirement-label { color:var(--text); font-size:.78rem; font-weight:600; }
