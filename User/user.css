@@ -3446,7 +3446,7 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 .requirement-replacement .appointment-upload-button { margin:0; }
 .requirement-replacement-name { max-width:100%; color:var(--text-soft); font-size:.72rem; overflow-wrap:anywhere; }
 .requirement-replacement-name:empty { display:none; }
-.requirement-replacement .btn { width:auto; min-height:34px; padding:6px 10px; font-size:.73rem; font-weight:500; line-height:1.4; }
+.requirement-replacement .btn { align-self:flex-end; width:auto; min-height:34px; padding:6px 10px; font-size:.73rem; font-weight:500; line-height:1.4; }
 @media(max-width:520px) { .requirement-replacement { margin-left:0; } .requirement-replacement .btn { min-height:40px; } }
 .appointment-requirements .requirements-note { margin: 0; padding: 12px 18px; background: var(--surface-2); color: var(--text-soft); font-size: .73rem; line-height: 1.6; }
 .additional-requirement { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:12px 18px; border-top:1px solid var(--border); }
