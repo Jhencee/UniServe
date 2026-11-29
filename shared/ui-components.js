@@ -49,7 +49,6 @@
     const cfg=OfficeCalendar.get(),today=OfficeCalendar.parts().date,first=new Date(month+'-01T12:00:00Z');
     const count=new Date(first.getUTCFullYear(),first.getUTCMonth()+1,0).getDate();
     const body=`<div class="ux-calendar-toolbar"><button class="btn btn-ghost btn-sm" aria-label="Previous month" onclick="UniServeUX.calendarMove(-1)">&lsaquo;</button><h3>${first.toLocaleDateString('en-PH',{month:'long',year:'numeric',timeZone:'UTC'})}</h3><button class="btn btn-ghost btn-sm" aria-label="Next month" onclick="UniServeUX.calendarMove(1)">&rsaquo;</button></div>
-      <p class="ux-calendar-intro">Choose an available date. Closed days and holidays cannot be selected.</p>
       <div class="ux-calendar-legend"><span class="open">Available</span><span class="closed">Closed</span><span class="holiday">Holiday</span><span class="special">Special hours</span></div>
       <div class="ux-calendar-grid">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n=>`<span>${n}</span>`).join('')}${'<span></span>'.repeat(first.getUTCDay())}${Array.from({length:count},(_,i)=>{
         const date=month+'-'+String(i+1).padStart(2,'0'),day=OfficeCalendar.day(date,cfg),ranges=OfficeCalendar.intervals(date,cfg);
@@ -57,7 +56,7 @@
         const name=day.name||(!day.open?'Closed':day.type==='special'?'Special hours':'Open');
         const type=day.type==='holiday'?'holiday':!day.open?'closed':day.type==='special'?'special':'open';
         return `<button type="button" class="ux-calendar-day ${type} ${date<today?'past':''} ${date===today?'today':''}" ${available?'':'disabled'} title="${esc(name)}${date<today?' (past date)':''}" aria-label="${date}, ${esc(name)}${available?'':' (unavailable)'}" ${date===today?'aria-current="date"':''} onclick="UniServeUX.calendarSelect('${date}')"><span class="ux-calendar-number">${i+1}</span><small>${esc(day.name||(day.type==='holiday'?'Holiday':!day.open?'Closed':day.type==='special'?'Special hours':''))}</small><span class="ux-calendar-dot" aria-hidden="true"></span></button>`;
-      }).join('')}</div><p class="ux-calendar-note" id="visitorCalendarDetails" role="status">${preferredTarget?'Select a date to see available times. OSS will confirm your appointment.':'Select an available date to see office hours.'}${cfg.lunch.enabled?' Lunch: '+esc(OfficeCalendar.clock(cfg.lunch.start))+' &ndash; '+esc(OfficeCalendar.clock(cfg.lunch.end))+'.':''}</p>`;
+      }).join('')}</div><p class="ux-calendar-note" id="visitorCalendarDetails" role="status">${preferredTarget?'Select a date to see available times. OSS will confirm your appointment.':''}${cfg.lunch.enabled?' Lunch: '+esc(OfficeCalendar.clock(cfg.lunch.start))+' &ndash; '+esc(OfficeCalendar.clock(cfg.lunch.end))+'.':''}</p>`;
     root.openModal('Office calendar',body,[]);
     document.querySelector('#activeModal .modal')?.classList.add('office-calendar-modal');
   }
@@ -67,7 +66,7 @@
     const label=ranges.map(([a,b])=>OfficeCalendar.clock(a)+' – '+OfficeCalendar.clock(b)).join(' and ');
     const readableDate=new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'Asia/Manila'});
     const note=document.getElementById('visitorCalendarDetails');
-    note.textContent=readableDate+' · Open '+label+'.';
+    note.innerHTML=esc(readableDate)+'<br>Open <span class="ux-calendar-hours">'+esc(label)+'</span>.';
     if(preferredTarget){const input=document.getElementById(preferredTarget);if(input){input.value=date;root.closeModal();input.dispatchEvent(new Event('change',{bubbles:true}));}}
   }
   async function queueNotification(appt,kind='confirmation') {

@@ -62,10 +62,12 @@ function calendarToggleLunch() {
 }
 function calendarEditDay(date) {
   const cfg = OfficeCalendar.get(), existing = cfg.days[date] || OfficeCalendar.day(date,cfg);
-  openModal(`Calendar · ${date}`, `
-    <div class="field"><label for="calType">Day status</label><select id="calType">${['open','closed','holiday','special'].map(type => `<option value="${type}" ${existing.type === type ? 'selected' : ''}>${type === 'special' ? 'Special hours' : type[0].toUpperCase()+type.slice(1)}</option>`).join('')}</select></div>
-    <div class="field"><label for="calName">Closure reason / holiday name / special-hours note</label><input id="calName" maxlength="200" value="${escapeHtml(existing.name || '')}" placeholder="Suspension, maintenance, Independence Day…"></div>
-    <div class="form-row"><div class="field"><label for="calDayStart">Special opening time</label><input id="calDayStart" type="time" value="${existing.start || '08:00'}"></div><div class="field"><label for="calDayEnd">Special closing time</label><input id="calDayEnd" type="time" value="${existing.end || '17:00'}"></div></div>
+  const dateLabel=new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
+  openModal('Edit day', `
+    <div class="calendar-day-editor"><p class="calendar-editor-date">${escapeHtml(dateLabel)}</p><p class="field-hint calendar-editor-help">Set the office status for this date.</p>
+    <div class="field"><label for="calType">Day status</label><select id="calType" onchange="calendarUpdateDayFields()">${['open','closed','holiday','special'].map(type => `<option value="${type}" ${existing.type === type ? 'selected' : ''}>${type === 'special' ? 'Special hours' : type[0].toUpperCase()+type.slice(1)}</option>`).join('')}</select></div>
+    <div class="field" id="calNameField"><label id="calNameLabel" for="calName">Reason or note</label><input id="calName" maxlength="200" value="${escapeHtml(existing.name || '')}" placeholder="Add a reason or note"></div>
+    <div class="calendar-editor-times" id="calDayTimes"><div class="field"><label for="calDayStart">Opens</label><input id="calDayStart" type="time" value="${existing.start || '08:00'}"></div><div class="field"><label for="calDayEnd">Closes</label><input id="calDayEnd" type="time" value="${existing.end || '17:00'}"></div></div></div>
     `, [
     {label:'Use weekly schedule',cls:'calendar-weekly-schedule',action:() => calendarUseWeeklySchedule(date)},
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
@@ -80,6 +82,15 @@ function calendarEditDay(date) {
       }
       calendarConfirmSave(cfg,date);
     }}]);
+  calendarUpdateDayFields();
+}
+function calendarUpdateDayFields() {
+  const type=document.getElementById('calType').value;
+  document.getElementById('calNameField').hidden=type==='open';
+  document.getElementById('calDayTimes').hidden=type!=='special';
+  const label=document.getElementById('calNameLabel'),input=document.getElementById('calName');
+  label.textContent=type==='holiday'?'Holiday name':type==='closed'?'Reason for closure':'Note (optional)';
+  input.placeholder=type==='holiday'?'Enter holiday name':type==='closed'?'Enter a reason':'Add a note';
 }
 function calendarUseWeeklySchedule(date) {
   const cfg = OfficeCalendar.get();

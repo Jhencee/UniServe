@@ -211,6 +211,7 @@ body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-da
 body .office-calendar-modal .ux-calendar-day.past { opacity:.45; }
 body .office-calendar-modal .ux-calendar-day small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 body .office-calendar-modal .ux-calendar-note { padding:10px 12px; border-radius:8px; background:var(--surface-2); color:var(--text-soft); line-height:1.45; }
+body .office-calendar-modal #visitorCalendarDetails { white-space:pre-line; }
 @media(max-width:480px) { body .office-calendar-modal .ux-calendar-grid { gap:3px; } body .office-calendar-modal .ux-calendar-legend { gap:7px 12px; } }
 @media(max-width:480px) {
   body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-legend { flex-wrap:nowrap; justify-content:space-between; gap:4px; font-size:.62rem; }
