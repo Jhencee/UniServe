@@ -728,11 +728,11 @@ function auditFiltered(db) {
 function renderActivityLog() {
   const db = loadDB(), users = [...new Set(db.activityLog.map(r => r.user))].sort();
   document.getElementById('content').innerHTML = `
-    <div class="card">
+    <div class="card audit-legacy-card">
       <div class="card-head"><div><h3>Audit Trail <span class="badge-role">Super Admin</span></h3><div class="desc" id="auditCount"></div></div>
         <div class="toolbar audit-export-actions"><button class="btn btn-primary btn-sm" onclick="printAuditReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="exportAuditExcel()">${icon('download', 14)} Download Excel</button></div></div>
       ${auditIntegrityControlHtml()}
-      <div class="filter-bar">${dateRangeHtml('audit')}
+      <div class="filter-bar audit-filter-layout">${dateRangeHtml('audit')}
         <select class="filter-select" aria-label="Category" onchange="auditState.cat=this.value;auditState.page=1;renderLogTable()"><option value="">All categories</option>${AUDIT_CATEGORIES.map(c => `<option ${auditState.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
         <select class="filter-select" aria-label="User" onchange="auditState.user=this.value;auditState.page=1;renderLogTable()"><option value="">All users</option>${users.map(u => `<option ${auditState.user === u ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('')}</select>
         <div class="search-box">${icon('search', 15)}<input id="auditQ" placeholder="Search user, action, target, Visit ID" value="${escapeHtml(auditState.q)}" oninput="auditState.q=this.value;auditState.page=1;renderLogTable()"></div></div>

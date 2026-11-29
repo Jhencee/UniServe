@@ -186,3 +186,55 @@ body:is(:has(#visitorApp), :has(#landing)) .office-calendar-modal .ux-calendar-d
 body:is(:has(#visitorApp), :has(#landing)) .office-calendar-modal .ux-calendar-day.holiday,
 body:is(:has(#visitorApp), :has(#landing)) .office-calendar-modal .ux-calendar-day.special { background:transparent; }
 body:is(:has(#visitorApp), :has(#landing)) .office-calendar-modal .ux-calendar-day .ux-calendar-dot { width:5px; height:5px; }
+
+/* Visitor calendar: keep selectable and unavailable dates easy to distinguish. */
+body .office-calendar-modal .ux-calendar-intro { margin:4px 0 12px; color:var(--text-soft); font-size:.76rem; line-height:1.5; }
+body .office-calendar-modal .ux-calendar-legend { display:flex; flex-wrap:wrap; gap:8px 16px; margin:0 0 14px; color:var(--text-soft); font-size:.7rem; }
+body .office-calendar-modal .ux-calendar-grid { gap:5px; }
+body .office-calendar-modal .ux-calendar-grid > span { color:var(--text-soft); font-size:.68rem; font-weight:600; }
+body .office-calendar-modal .ux-calendar-day { border:1px solid transparent; border-radius:8px; }
+body .office-calendar-modal .ux-calendar-day:not(:disabled) { color:var(--text); background:var(--surface); }
+body .office-calendar-modal .ux-calendar-day:not(:disabled):hover { background:color-mix(in srgb,var(--accent) 6%,var(--surface)); border-color:var(--accent); }
+body .office-calendar-modal .ux-calendar-day:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; }
+body .office-calendar-modal .ux-calendar-day:disabled { color:var(--text-soft); background:color-mix(in srgb,var(--text-soft) 8%,var(--surface)); opacity:.7; cursor:not-allowed; }
+body .office-calendar-modal .ux-calendar-day.holiday:disabled { background:color-mix(in srgb,var(--cal-holiday) 10%,var(--surface)); }
+body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-day:disabled { color:var(--text-soft); background:color-mix(in srgb,var(--text-soft) 8%,var(--surface)); opacity:.7; }
+body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-day.holiday:disabled { background:color-mix(in srgb,var(--cal-holiday) 10%,var(--surface)); }
+body .office-calendar-modal .ux-calendar-day.open:not(:disabled) { background:color-mix(in srgb,var(--cal-open) 7%,var(--surface)); }
+body .office-calendar-modal .ux-calendar-day.special:not(:disabled) { background:color-mix(in srgb,var(--cal-special) 10%,var(--surface)); }
+body .office-calendar-modal .ux-calendar-day.closed:disabled,
+body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-day.closed:disabled { background:color-mix(in srgb,var(--cal-closed) 9%,var(--surface)); }
+body .office-calendar-modal .ux-calendar-day:not(:disabled):hover { border-color:currentColor; }
+body .office-calendar-modal .ux-calendar-day.today .ux-calendar-number { background:color-mix(in srgb,var(--accent) 14%,var(--surface)); color:var(--accent-strong,var(--accent)); border-radius:50%; }
+body .office-calendar-modal .ux-calendar-day:not(:disabled):hover { box-shadow:inset 0 0 0 1px var(--control-focus,#737b87); }
+body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-day.past { opacity:.45; }
+body .office-calendar-modal .ux-calendar-day.past { opacity:.45; }
+body .office-calendar-modal .ux-calendar-day small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body .office-calendar-modal .ux-calendar-note { padding:10px 12px; border-radius:8px; background:var(--surface-2); color:var(--text-soft); line-height:1.45; }
+@media(max-width:480px) { body .office-calendar-modal .ux-calendar-grid { gap:3px; } body .office-calendar-modal .ux-calendar-legend { gap:7px 12px; } }
+@media(max-width:480px) {
+  body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-legend { flex-wrap:nowrap; justify-content:space-between; gap:4px; font-size:.62rem; }
+  body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-legend span { white-space:nowrap; }
+  body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-legend span::before { width:6px; height:6px; margin-right:4px; }
+}
+
+/* Admins can select every day to edit it, including holidays and closures. */
+body #content .calendar-page .calendar-grid .cal-open { background:color-mix(in srgb,var(--cal-open) 7%,var(--surface)); }
+body #content .calendar-page .calendar-grid .cal-closed { background:color-mix(in srgb,var(--cal-closed) 9%,var(--surface)); }
+body #content .calendar-page .calendar-grid .cal-holiday { background:color-mix(in srgb,var(--cal-holiday) 10%,var(--surface)); }
+body #content .calendar-page .calendar-grid .cal-special { background:color-mix(in srgb,var(--cal-special) 10%,var(--surface)); }
+body #content .calendar-page .calendar-grid .calendar-day:hover { box-shadow:inset 0 0 0 1px var(--control-focus,var(--accent)); }
+body #content .calendar-page .calendar-grid .cal-today { box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,var(--border)); }
+body #content .calendar-page .calendar-grid .cal-today .calendar-day-number { background:color-mix(in srgb,var(--accent) 14%,var(--surface)); color:var(--accent-strong,var(--accent)); }
+/* Today uses the same status color as its date, not a separate accent. */
+body .office-calendar-modal .ux-calendar-day.today .ux-calendar-number,
+body #content .calendar-page .calendar-grid .cal-today .calendar-day-number { background:transparent; color:inherit; box-shadow:inset 0 0 0 1.5px var(--calendar-today-color,var(--text-soft)); border-radius:50%; }
+body .office-calendar-modal .ux-calendar-day.open,
+body #content .calendar-page .calendar-grid .cal-open { --calendar-today-color:var(--cal-open); }
+body .office-calendar-modal .ux-calendar-day.closed,
+body #content .calendar-page .calendar-grid .cal-closed { --calendar-today-color:var(--cal-closed); }
+body .office-calendar-modal .ux-calendar-day.holiday,
+body #content .calendar-page .calendar-grid .cal-holiday { --calendar-today-color:var(--cal-holiday); }
+body .office-calendar-modal .ux-calendar-day.special,
+body #content .calendar-page .calendar-grid .cal-special { --calendar-today-color:var(--cal-special); }
+body #content .calendar-page .calendar-grid .cal-today { box-shadow:none; }

@@ -247,6 +247,23 @@ body #centralAudit .filter-bar > .date-range { gap:6px; }
 body #centralAudit .filter-bar .date-range .dr-actions { display:flex; gap:10px; margin-left:2px; padding-left:8px; border-left:1px solid var(--border); }
 body #centralAudit .filter-bar .date-range .dr-btn { min-height:28px; padding:2px 0; font-size:.67rem; white-space:nowrap; }
 body #centralAudit .audit-toolbar { display:flex; flex-wrap:wrap; gap:8px; }
+/* Keep the date range and the two filters aligned on a consistent grid. */
+body #centralAudit .filter-bar { grid-template-columns:minmax(380px,1.4fr) repeat(2,minmax(0,1fr)); gap:12px; }
+body #centralAudit .filter-bar > .date-range { grid-column:1; grid-row:1; }
+body #centralAudit .filter-bar > .search-box { grid-column:2; grid-row:1; }
+body #centralAudit .filter-bar > .filter-select { grid-column:3; grid-row:1; }
+@media(max-width:850px) {
+ body #centralAudit .filter-bar { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ body #centralAudit .filter-bar > .date-range { grid-column:1 / -1; grid-row:1; }
+ body #centralAudit .filter-bar > .search-box { grid-column:1; grid-row:2; }
+ body #centralAudit .filter-bar > .filter-select { grid-column:2; grid-row:2; }
+}
+@media(max-width:600px) {
+ body #centralAudit .filter-bar { grid-template-columns:minmax(0,1fr); gap:10px; }
+ body #centralAudit .filter-bar > .date-range { grid-column:1; grid-row:1; height:auto; flex-wrap:wrap; }
+ body #centralAudit .filter-bar > .search-box { grid-column:1; grid-row:2; }
+ body #centralAudit .filter-bar > .filter-select { grid-column:1; grid-row:3; }
+}
 body #centralAudit .audit-toolbar .btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:150px; min-height:36px; }
 @media(max-width:600px) {
  body #centralAudit .audit-toolbar { width:100%; }
