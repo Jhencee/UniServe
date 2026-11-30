@@ -13,7 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->api(append: [\App\Http\Middleware\SecurityHeaders::class, \App\Http\Middleware\RecordSystemAudit::class, \App\Http\Middleware\BroadcastPortalChanges::class]);
+        $middleware->api(prepend: [\App\Http\Middleware\MeasureApiTiming::class], append: [\App\Http\Middleware\SecurityHeaders::class, \App\Http\Middleware\RecordSystemAudit::class, \App\Http\Middleware\BroadcastPortalChanges::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
