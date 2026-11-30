@@ -7,3 +7,8 @@ test('restores visitor log filters after the page has rendered',async()=>{
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('let staffNavigationVersion='),source.indexOf('let notificationStatusFilter=')),c);
  const pending=c.navigate('logbook');assert.equal(restored,false);finish();await pending;assert.equal(restored,true);
 });
+test('appointment refresh is safe before its table exists',()=>{
+ const c={document:{getElementById:()=>null},loadDB(){throw Error('Should not read data without a table');}};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function renderApptTable()'),source.indexOf('async function previewApprovalTimes(')),c);
+ assert.doesNotThrow(()=>c.renderApptTable());
+});

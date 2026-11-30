@@ -64,7 +64,8 @@
     const nextLabel = next ? `${next.date === p.date ? 'Today, ' : ''}${openingDay} at ${clock(next.time)}` : 'No opening is scheduled within the next year';
     return {...state, next, nextLabel, message: state.lunch && next && next.date === p.date ? `Closed for lunch, back at ${clock(next.time)}` : state.reason};
   }
-  async function refresh() {
+  let refreshPromise = null;
+  async function refreshOnce() {
     try {
       const response = await fetch(API, {headers: {Accept: 'application/json'}});
       if (!response.ok) throw new Error('Calendar unavailable');
@@ -75,6 +76,10 @@
       root.dispatchEvent(new Event('office-calendar-change'));
       return true;
     } catch (_) { available = false; return false; }
+  }
+  function refresh() {
+    if (!refreshPromise) refreshPromise = refreshOnce().finally(() => { refreshPromise = null; });
+    return refreshPromise;
   }
   async function save(candidate, effects) {
     const session = JSON.parse(sessionStorage.getItem('ossuniserve_session') || '{}');

@@ -262,7 +262,8 @@ async function loadSharedQueue() {
   for (const q of result.queues) sharedQueueSnapshot.set(q.id, JSON.stringify(q));
   if(window.SecureState)SecureState.persist(db);else localStorage.setItem(DB_KEY,JSON.stringify(db));
 }
-setInterval(()=>{if(document.visibilityState==='visible'&&currentUser?.role==='ADMIN')loadSharedQueue().catch(()=>{});},15000);
+let backgroundQueueRefresh=false;
+setInterval(()=>{if(document.visibilityState!=='visible'||currentUser?.role!=='ADMIN'||backgroundQueueRefresh||sharedQueueLoading)return;backgroundQueueRefresh=true;loadSharedQueue().catch(()=>{}).finally(()=>{backgroundQueueRefresh=false;});},15000);
 function loadSession() { try { return JSON.parse(sessionStorage.getItem('ossuniserve_session') || '{}'); } catch (e) { return {}; } }
 function saveSession(o) { sessionStorage.setItem('ossuniserve_session', JSON.stringify(o)); }
 
@@ -739,9 +740,9 @@ function organizeStaffToolbar(searchId) {
 function restoreStaffView(key) {
   const saved=staffViewMemory[key];if(!saved)return;
   Object.entries(saved.fields).forEach(([id,value])=>{const field=document.getElementById(id);if(field)field.value=value;});
-  if(key==='appointments'){renderApptTable();renderTodayArrivals();}
-  if(key==='logbook')renderLogbookTable();
-  if(key==='transactions')renderTxnTable();
+  if(key==='appointments'&&document.getElementById('apptBody')){renderApptTable();renderTodayArrivals();}
+  if(key==='logbook'&&document.getElementById('logBody'))renderLogbookTable();
+  if(key==='transactions'&&document.getElementById('txnBody'))renderTxnTable();
 }
 let staffNavigationVersion=0;
 async function navigate(key) {
@@ -1340,6 +1341,8 @@ function setApprovalDate(date){
   }else renderApptTable();
 }
 function renderApptTable() {
+  const body=document.getElementById('apptBody');
+  if(!body)return;
   const db = loadDB(), q = (document.getElementById('apptSearch')?.value || '').toLowerCase();
   const approvalDate=document.getElementById('approvalDate')?.value||'';
   const approvalSelectionEnabled=!!approvalDate&&apptFilter==='Requested';
@@ -1350,7 +1353,7 @@ function renderApptTable() {
   if (apptFilter === 'Requested' && approvalDate) rows = rows.filter(r => r.date === approvalDate);
   rows = rows.filter(r => inRange(r.date ? new Date(r.date + 'T00:00:00') : r.createdAt, RANGES.appt));
   if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.visitId || '').toLowerCase().includes(q));
-  document.getElementById('apptBody').innerHTML = rows.length ? rows.map((r, i) => {
+  body.innerHTML = rows.length ? rows.map((r, i) => {
     const linkedQ = r.queueId ? db.queues.find(x => x.id === r.queueId) : null;
     const readiness=appointmentReadiness(db,r);
     const attentionClass=r.restricted?'':r.status==='Requested'?'appointment-awaiting-review':r.status==='Booked'&&readiness.status!=='READY'?'appointment-requirements-attention':'';

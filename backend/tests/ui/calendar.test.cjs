@@ -8,6 +8,13 @@ function calendar() {
   vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../../../shared/office-calendar.js'),'utf8'),context);
   return context.OfficeCalendar;
 }
+test('overlapping calendar refreshes share one request',async()=>{
+ let resolveFetch,calls=0;const c={Intl,Date,localStorage:{getItem:()=>null,setItem(){}},fetch:()=>{calls++;return new Promise(resolve=>resolveFetch=resolve);},dispatchEvent(){},Event:class {}};
+ vm.createContext(c);vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../../../shared/office-calendar.js'),'utf8'),c);
+ const one=c.OfficeCalendar.refresh(),two=c.OfficeCalendar.refresh();assert.equal(calls,1);
+ resolveFetch({ok:true,json:async()=>({calendar:c.OfficeCalendar.defaults()})});assert.equal(await one,true);assert.equal(await two,true);
+ const three=c.OfficeCalendar.refresh();assert.equal(calls,2);resolveFetch({ok:true,json:async()=>({calendar:c.OfficeCalendar.defaults()})});assert.equal(await three,true);
+});
 test('Manila hours exclude weekends, holidays and lunch at exact boundaries', () => {
   const c = calendar();
   for (const [date,open] of [['2026-10-12T07:59:00+08:00',false],['2026-10-12T08:00:00+08:00',true],['2026-10-12T11:59:00+08:00',true],['2026-10-12T12:00:00+08:00',false],['2026-10-12T13:00:00+08:00',true],['2026-10-12T17:00:00+08:00',false],['2026-10-10T10:00:00+08:00',false],['2026-06-12T10:00:00+08:00',false]]) assert.equal(c.status(new Date(date)).open,open,date);
