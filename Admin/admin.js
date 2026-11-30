@@ -2007,7 +2007,9 @@ function openTxnDetail(id) {
       const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), notesField=document.getElementById('caseNotesField');
       const caseStatus=document.getElementById('mTxCaseStatus').value,finished=['Resolved','Closed'].includes(caseStatus),actionChoice=document.getElementById('caseAction').value,nextAction=finished?'':actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
       if(!finished&&!nextAction){toast('Select or enter the next action.','err');return;}
-      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:r2.escalation||'Normal',caseStatus,ownerId:document.getElementById('caseOwner').value,dueDate:finished?null:document.getElementById('caseDue').value,nextAction:nextAction||null,notes:notesField.hidden?(r2.caseNotes||''):document.getElementById('caseNotes').value,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
+      const reasonChoice=notesField.hidden?'':document.getElementById('caseNotesChoice').value,notes=notesField.hidden?(r2.caseNotes||''):reasonChoice==='__other__'?document.getElementById('caseNotes').value.trim():reasonChoice;
+      if(!notesField.hidden&&!notes){toast('Select or enter a reason.','err');return;}
+      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:r2.escalation||'Normal',caseStatus,ownerId:document.getElementById('caseOwner').value,dueDate:finished?null:document.getElementById('caseDue').value,nextAction:nextAction||null,notes,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
       closeModal();renderTxnTable();toast('Record updated.','ok');
     } }] : [])];
   openModal(`${r.code}`, `
