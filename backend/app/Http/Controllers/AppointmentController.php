@@ -101,7 +101,20 @@ class AppointmentController extends Controller {
   \App\Support\QueueDayClosure::run();
   $compact=preg_replace('/[^A-Z0-9]/','',strtoupper($visitId));$candidates=[strtoupper($visitId)];
   if(preg_match('/^VIS[A-Z0-9]{8}$/',$compact)){$suffix=substr($compact,3);$candidates[]='VIS-'.$suffix;$candidates[]='VIS-'.substr($suffix,0,4).'-'.substr($suffix,4);}
-  $row=DB::table('shared_appointments')->where(fn($q)=>$q->whereIn('visit_id',$candidates)->orWhere('id',$visitId))->first();abort_unless($row,404,'Appointment not found.');$this->access($r,$row);
+  $row=DB::table('shared_appointments')->where(fn($q)=>$q->whereIn('visit_id',$candidates)->orWhere('id',$visitId))->first();
+  // Older follow-up appointments keep their reference inside the encrypted payload.
+  if(!$row&&preg_match('/^APT-[A-Z0-9]{6,8}$/',strtoupper($visitId))){
+   $query=DB::table('shared_appointments');
+   if($r->bearerToken())StaffAuth::user($r,'ADMIN');else $query->where('email',\App\Support\EmailIndex::key(VisitorAccess::email($r)));
+   $matches=[];foreach($query->cursor() as $candidate){
+    $payload=json_decode(Crypt::decryptString($candidate->payload),true);
+    if(hash_equals(strtoupper((string)($payload['code']??'')),strtoupper($visitId)))$matches[]=$candidate;
+    if(count($matches)>1)break;
+   }
+   abort_if(count($matches)>1,409,'More than one visit matches this reference. Use your Visit ID or contact OSS.');
+   $row=$matches[0]??null;
+  }
+  abort_unless($row,404,'Appointment not found.');$this->access($r,$row);
   $queue=$row->queue_id&&in_array($row->status,['Checked-in','Completed','Cancelled'])?DB::table('queues')->where('id',$row->queue_id)->first():null;
   return response()->json(['appointment'=>self::present($row),'queue'=>$queue?($r->bearerToken()?\App\Support\QueueData::forStaff(\App\Support\QueueData::read($queue->portal_payload),StaffAuth::user($r,'ADMIN')):\App\Support\QueueData::read($queue->portal_payload)):null]);
  }

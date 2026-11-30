@@ -1017,6 +1017,17 @@ it('still finds existing eight-character appointment references',function(){
  DB::table('shared_appointments')->where('id',$a['id'])->update(['id'=>$legacy,'visit_id'=>$legacy,'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
  $this->getJson('/api/appointments/visit/'.$legacy,['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.requestReference',$legacy);
 });
+it('finds an older follow-up by its encrypted request reference only for its verified owner',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();
+ $payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ $payload['code']='APT-24C3694E';$payload['requestReference']=$payload['code'];
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['id'=>'legacy-followup','visit_id'=>'VIS-597382','payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $path='/api/appointments/visit/APT-24C3694E';
+ $this->getJson($path,['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.visitId','VIS-597382');
+ $this->getJson($path,['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertNotFound();
+ $this->getJson($path)->assertUnauthorized();
+});
 
 it('reserves requested slots and releases them on cancellation',function(){
  $d=appointmentInput();$query='/api/appointment-slots?'.http_build_query(['date'=>$d['date'],'office'=>$d['office']]);
