@@ -3991,3 +3991,5 @@ html[data-theme="dark"] { --trend-color: var(--accent); }
  .notification-bulk-toolbar { gap:9px 12px; }
  .notification-selected-count { margin-right:0; }
 }
+.staff-page-snapshot { position: relative; }
+.staff-refresh-indicator { position: absolute; top: 6px; right: 8px; z-index: 1; color: var(--text-soft); font-size: 13px; }

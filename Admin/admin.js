@@ -773,7 +773,7 @@ function saveStaffPageSnapshot(key,content) {
 function showStaffPageSnapshot(key) {
   if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return false;}
   const html=staffPageSnapshots.get(key);if(!html)return false;
-  document.getElementById('content').innerHTML='<div class="staff-page-pending staff-page-snapshot"><p class="field-hint" role="status">Previously loaded data; updating.</p><div inert>'+html+'</div></div>';
+  document.getElementById('content').innerHTML='<div class="staff-page-pending staff-page-snapshot"><span class="staff-refresh-indicator" role="status" aria-label="Previously loaded data is being updated" title="Previously loaded data is being updated">&#8635;</span><div inert>'+html+'</div></div>';
   return true;
 }
 function showStaffPagePending(key) {
@@ -813,7 +813,7 @@ async function navigate(key) {
   catch (_) { /* Keep the selected page and offer a retry. */ }
   if(state_view!==key||navigation!==staffNavigationVersion)return;
   const content=document.getElementById('content');
-  if(content.querySelector('.staff-page-snapshot')){const status=content.querySelector('.staff-page-snapshot [role="status"]');if(status)status.textContent='Previously loaded data.';content.insertAdjacentHTML('afterbegin','<div class="card card-pad"><p role="alert">Could not update the data. Previously loaded data is shown below.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>');return;}
+  if(content.querySelector('.staff-page-snapshot')){const status=content.querySelector('.staff-page-snapshot [role="status"]');if(status)status.remove();content.insertAdjacentHTML('afterbegin','<div class="card card-pad"><p role="alert">Could not update the data. Previously loaded data is shown below.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>');return;}
   if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">Could not retrieve current data.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
   restoreStaffView(key);
   saveStaffPageSnapshot(key,content);
@@ -991,7 +991,7 @@ function renderDashboard() {
   const db=loadDB(), date=OfficeCalendar.parts().date;
   const availability=window.adminDashboardAvailability||{queue:window.adminDashboardQueueAvailable===false?'failed':'ready',appointments:'ready',records:'ready'};
   const queueAvailable=availability.queue==='ready', appointmentsAvailable=availability.appointments==='ready', recordsAvailable=availability.records==='ready';
-  const queueMessage=availability.queue==='failed'?'Queue data is unavailable. Open Queue to retry.':'Retrieving queue data...';
+  const queueMessage='Queue data is unavailable. Open Queue to retry.';
   const visible=db.queues.filter(q=>!q.restricted);
   const waiting=visible.filter(q=>q.status==='Waiting');
   const called=visible.filter(q=>q.status==='Called').length;
@@ -1010,15 +1010,15 @@ function renderDashboard() {
   const metric=(label,value)=>'<div class="stat-card"><div class="lbl dashboard-metric-label">'+dashboardMetricIcon(label)+label+'</div><div class="val">'+value+'</div></div>';
   document.getElementById('content').innerHTML='<div class="analytics-dashboard staff-overview admin-service-dashboard">'+
     '<section class="dash-section" aria-labelledby="adminLiveHeading"><h3 class="overview-section-title" id="adminLiveHeading">Current overview</h3><div class="stat-grid analytics-metrics">'+
-    (queueAvailable?'':'<p class="field-hint" role="status">'+queueMessage+'</p>')+
+    (availability.queue==='failed'?'<p class="field-hint" role="status">'+queueMessage+'</p>':'')+
     metric('Waiting',queueAvailable?waiting.length:'&mdash;')+
     metric('Called',queueAvailable?called:'&mdash;')+
     metric('Serving',queueAvailable?serving:'&mdash;')+
     metric('Completed today',queueAvailable?completed:'&mdash;')+'</div></section>'+
     '<section class="dash-section" aria-label="Today and open work charts"><div class="dashboard-today-grid">'+
-    '<div class="card"><div class="card-head"><div><h3>Queue status</h3><div class="desc">Current queue and visits completed today</div></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):emptyChart(queueMessage))+'</div></div>'+
-    '<div class="card"><div class="card-head"><div><h3>Open work</h3><div class="desc">Current items across all dates</div></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'Ready for pickup',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):emptyChart('Retrieving current data...'))+(!appointmentsAvailable||!recordsAvailable?'<p class="field-hint">'+(availability.appointments==='failed'||availability.records==='failed'?'Some data could not be loaded.':'Some data is still loading.')+'</p>':'')+'</div></div></div></section>'+
-    '<h3 class="overview-section-title">Activity and performance</h3>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-head"><div><h3>Transaction activity</h3><div class="desc">'+dates[0]+' to '+dates[dates.length-1]+' &middot; '+(hourly?'Hourly':'Daily')+' records</div></div><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transactions in the selected period'):emptyChart('No transactions recorded in this period.')):emptyChart(availability.records==='failed'?'Transaction data is unavailable.':'Retrieving transaction data...'))+'</div></section>'+(queueAvailable&&recordsAvailable?adminOfficeInsightsHtml(db,dates):'')+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
+    '<div class="card"><div class="card-head"><div><h3>Queue status</h3><div class="desc">Current queue and visits completed today</div></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):availability.queue==='failed'?emptyChart(queueMessage):'')+'</div></div>'+
+    '<div class="card"><div class="card-head"><div><h3>Open work</h3><div class="desc">Current items across all dates</div></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'Ready for pickup',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):'')+(availability.appointments==='failed'||availability.records==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</div></div></div></section>'+
+    '<h3 class="overview-section-title">Activity and performance</h3>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-head"><div><h3>Transaction activity</h3><div class="desc">'+dates[0]+' to '+dates[dates.length-1]+' &middot; '+(hourly?'Hourly':'Daily')+' records</div></div><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transactions in the selected period'):emptyChart('No transactions recorded in this period.')):(availability.records==='failed'?emptyChart('Transaction data is unavailable.') : ''))+'</div></section>'+(queueAvailable&&recordsAvailable?adminOfficeInsightsHtml(db,dates):'')+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
   window.adminDashboardTrendObserver?.disconnect();
   const plot=document.querySelector?.('.admin-activity-card .card-pad');
   if(plot&&recordsAvailable&&txns.length){

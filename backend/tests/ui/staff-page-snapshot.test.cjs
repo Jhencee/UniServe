@@ -10,7 +10,7 @@ function setup(){
 }
 test('a previously viewed page appears inactive and clearly marked while refreshing',()=>{
  const s=setup();s.c.saveStaffPageSnapshot('appointments',s.content);assert.equal(s.ids[0].removed,true);
- assert.equal(s.c.showStaffPageSnapshot('appointments'),true);assert.match(s.target.innerHTML,/Previously loaded data/);assert.match(s.target.innerHTML,/inert/);
+ assert.equal(s.c.showStaffPageSnapshot('appointments'),true);assert.match(s.target.innerHTML,/aria-label="Previously loaded data is being updated"/);assert.doesNotMatch(s.target.innerHTML,/>Previously loaded data; updating\.</);assert.match(s.target.innerHTML,/inert/);
 });
 test('confidential unlock prevents retaining or showing snapshots',()=>{
  const s=setup();s.c.saveStaffPageSnapshot('appointments',s.content);s.c.confUnlocked.set('case',Date.now());
