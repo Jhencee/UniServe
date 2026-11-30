@@ -121,7 +121,7 @@ function calendarConfirmSave(cfg,target) {
   if (calendarBusy) return;
   const affected = calendarAffected(cfg,target);
   if (!affected.length) {calendarPersist(cfg,target,affected,'keep');return;}
-  openModal('Existing bookings are affected', `<p><b>${affected.length} booking(s)</b> fall within the new closure or lunch hours.</p><p>Choose how to handle them. Visitors retain their bookings until an Admin changes them.</p><ul>${affected.map(a => `<li>${escapeHtml(a.date+' '+a.time+' · '+a.name+' · '+(a.visitId || a.code))}</li>`).join('')}</ul>`,[
+  openModal('Existing bookings are affected', `<div class="calendar-affected"><p class="calendar-affected-notice"><strong>${affected.length} ${affected.length===1?'booking':'bookings'}</strong> fall within the new closure or lunch hours.</p><p class="field-hint">Visitors retain their bookings until an Admin changes them.</p><div class="calendar-affected-list">${affected.map(a => `<div class="calendar-affected-item"><strong>${escapeHtml(a.name || 'Visitor')}</strong><span>${escapeHtml(a.date+' · '+a.time)}</span><span class="calendar-affected-reference">${escapeHtml(a.visitId || a.code || '')}</span></div>`).join('')}</div></div>`,[
     {label:'Go back',cls:'btn-ghost',action:closeModal},
     {label:'Save & keep bookings',cls:'btn-ghost',action:() => calendarPersist(cfg,target,affected,'keep')},
     {label:'Save & review bookings',cls:'btn-primary',action:() => calendarPersist(cfg,target,affected,'review')}

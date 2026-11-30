@@ -3825,6 +3825,14 @@ body #content .reschedule-notice.reschedule-reason { padding:10px 14px; gap:3px;
 /* One compact check-in list; searching replaces the same rows. */
 .arrival-checkin { margin-bottom:20px; border-radius:12px; box-shadow:none; overflow:hidden; }
 .arrival-toolbar { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:20px; border-bottom:1px solid var(--border); }
+.calendar-affected { display:grid; gap:12px; }
+.calendar-affected p { margin:0; }
+.calendar-affected-notice { padding:12px 14px; border-radius:8px; background:var(--warn-bg); color:var(--warn); line-height:1.5; }
+.calendar-affected-list { display:grid; gap:8px; max-height:220px; overflow:auto; }
+.calendar-affected-item { display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; padding:11px 12px; border:1px solid var(--border); border-radius:8px; font-size:.82rem; }
+.calendar-affected-item strong { flex:1 1 140px; }
+.calendar-affected-item span { color:var(--text-soft); }
+.calendar-affected-reference { font-family:monospace; }
 .arrival-toolbar h3 { margin:0; font-family:var(--font-display); font-size:1.05rem; font-weight:700; color:var(--text); }
 .arrival-heading p { margin:5px 0 0; color:var(--text-soft); font-size:.76rem; line-height:1.5; }
 .arrival-lookup { display:flex; align-items:center; gap:8px; width:min(100%,400px); margin:0; }

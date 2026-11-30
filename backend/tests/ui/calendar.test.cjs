@@ -55,7 +55,7 @@ test('closing a day counts active bookings and saving keeps their statuses', asy
   const bookings = [{id:'a',date:'2026-10-13',time:'9:00 AM',name:'Visitor',status:'Booked'}, {id:'b',date:'2026-10-13',time:'9:00 AM',name:'Cancelled',status:'Cancelled'}, {id:'c',date:'2026-10-14',time:'9:00 AM',name:'Later',status:'Booked'}];
   const app=adminCalendar(bookings),cfg=app.c.defaults(); cfg.days['2026-10-13']={type:'closed',name:'Maintenance'};
   app.context.calendarConfirmSave(cfg,'2026-10-13');
-  assert.ok(app.modal().body.includes('1 booking(s)'));
+  assert.ok(app.modal().body.includes('1 booking'));
   assert.equal(app.saved(),null);
   await app.modal().buttons[1].action();
   assert.equal(app.saved().effects.affected,1); assert.equal(app.saved().effects.decision,'keep');
