@@ -6,11 +6,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Crypt};
 use Illuminate\Support\Str;
 class AppointmentController extends Controller {
- public static function present(object $row): array {
+ public static function present(object $row, ?array $settings=null, ?object $staff=null, ?array $queueRows=null): array {
   $a=json_decode(Crypt::decryptString($row->payload),true);
   foreach(['checkedInAt','calledAt','servingAt','completedAt'] as $field)unset($a[$field]);
   if($row->queue_id&&in_array($row->status,['Checked-in','Completed','Cancelled'])){
-   $queue=DB::table('queues')->where('id',$row->queue_id)->first();
+   $queue=$queueRows!==null?($queueRows[$row->queue_id]??null):DB::table('queues')->where('id',$row->queue_id)->first();
    if($queue)$a=array_merge($a,array_intersect_key(\App\Support\QueueData::read($queue->portal_payload),array_flip(['checkedInAt','calledAt','servingAt','completedAt'])));
   }
   $record=array_merge($a,['id'=>$row->id,'requestReference'=>$a['code']??$row->visit_id,'visitId'=>str_starts_with($row->visit_id,'VIS-')?$row->visit_id:null,'status'=>$row->status,'date'=>$row->date,'time'=>$row->time,'queueId'=>$row->queue_id,'revision'=>$row->revision,'shared'=>true]);
@@ -18,19 +18,19 @@ class AppointmentController extends Controller {
   if($row->date&&$row->time&&in_array($row->status,['Booked','Checked-in','Completed'],true)){
    $scheduled=CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila');
    $arrival=!empty($record['checkedInAt'])?CarbonImmutable::parse($record['checkedInAt']):($row->status==='Booked'?CarbonImmutable::now('Asia/Manila'):null);
-   $grace=max(0,(int)(\App\Support\VisitFlow::settings()['gracePeriodMinutes']??15));
+   $grace=max(0,(int)(($settings??\App\Support\VisitFlow::settings())['gracePeriodMinutes']??15));
    if($arrival&&$arrival->greaterThanOrEqualTo($scheduled->addMinutes($grace))&&$arrival->greaterThan($scheduled)){
     $record['arrivalStatus']='Late';$record['lateMinutes']=(int)$scheduled->diffInMinutes($arrival);
    }
   }
   $record['reviewDueAt']=\App\Support\VisitProcess::reviewDeadline($row)->toIso8601String();
   $record['needsRescheduling']=!empty($a['reviewExpiredAt'])&&$row->status==='Requested'&&!$row->date;
-  $record['arrivalPolicy']=['earlyMinutes'=>30,'lateMinutes'=>max(1,(int)(\App\Support\VisitFlow::settings()['noShowThresholdMinutes']??60))];
+  $record['arrivalPolicy']=['earlyMinutes'=>30,'lateMinutes'=>max(1,(int)(($settings??\App\Support\VisitFlow::settings())['noShowThresholdMinutes']??60))];
   if(!request()->bearerToken())unset($record['documentVersions']);
   $record['ticketHtml']= view('tickets.appointment',['ticket'=>$record,'logoSrc'=>'../Landing/uniserve.png'])->render();
   unset($record['permissions']);
   if(request()->bearerToken()){
-   $staff=StaffAuth::user(request(),'ADMIN');
+   $staff=$staff??StaffAuth::user(request(),'ADMIN');
    $record['permissions']=['editFollowUp'=>$row->status!=='Cancelled'&&\App\Support\CaseAccess::canEditAppointment($staff,$row)];
   }
   return $record;
@@ -87,7 +87,10 @@ class AppointmentController extends Controller {
  }
  public function index(Request $r) {
   $u=StaffAuth::user($r,'ADMIN');\App\Support\QueueDayClosure::run();
-  return response()->json(['appointments'=>DB::table('shared_appointments')->orderByDesc('created_at')->get()->map(function($a)use($u){$record=self::present($a);if(!\App\Support\CaseAccess::canViewAppointment($u,$a)){$caseId=null;if($a->queue_id){$queue=DB::table('queues')->where('id',$a->queue_id)->first();$data=$queue?\App\Support\QueueData::read($queue->portal_payload):[];$caseId=$data['transactionId']??DB::table('shared_transactions')->where('queue_id',$a->queue_id)->value('id');} $case=$caseId?DB::table('confidential_cases')->where('id',$caseId)->first(['id','code']):null;$record=array_intersect_key($record,array_flip(['id','visitId','code','service','serviceKey','status','date','time','revision','shared','createdAt']))+['name'=>'Restricted record','type'=>'','attachments'=>[],'restricted'=>true,'confidentialCase'=>$case?['id'=>$case->id,'code'=>$case->code]:null];}return $record;})]);
+  $appointments=DB::table('shared_appointments')->orderByDesc('created_at')->get();
+  $queueRows=[];foreach($appointments->pluck('queue_id')->filter()->unique()->values()->chunk(500) as $ids)foreach(DB::table('queues')->whereIn('id',$ids->all())->get() as $queue)$queueRows[$queue->id]=$queue;
+  $settings=\App\Support\VisitFlow::settings();
+  return response()->json(['appointments'=>$appointments->map(function($a)use($u,$settings,$queueRows){$record=self::present($a,$settings,$u,$queueRows);if(!\App\Support\CaseAccess::canViewAppointment($u,$a)){$caseId=null;if($a->queue_id){$queue=$queueRows[$a->queue_id]??null;$data=$queue?\App\Support\QueueData::read($queue->portal_payload):[];$caseId=$data['transactionId']??DB::table('shared_transactions')->where('queue_id',$a->queue_id)->value('id');} $case=$caseId?DB::table('confidential_cases')->where('id',$caseId)->first(['id','code']):null;$record=array_intersect_key($record,array_flip(['id','visitId','code','service','serviceKey','status','date','time','revision','shared','createdAt']))+['name'=>'Restricted record','type'=>'','attachments'=>[],'restricted'=>true,'confidentialCase'=>$case?['id'=>$case->id,'code'=>$case->code]:null];}return $record;})]);
  }
  public function show(Request $r,string $visitId) {
   \App\Support\QueueDayClosure::run();
