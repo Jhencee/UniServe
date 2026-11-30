@@ -3,7 +3,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'
 function setup(){
  const fields={apptSearch:{id:'apptSearch',value:'Visitor',type:'search'}};
  const c={state_view:'appointments',apptFilter:'Requested',txnFilter:'Pending',txnServiceFilter:'guidance',currentUser:{confidentialApprover:true},window:{headAccessRequestNotifications:[{id:1}]},OfficeCalendar:{parts:()=>({date:'2026-11-06'})},document:{querySelectorAll:()=>Object.values(fields),getElementById:id=>fields[id]},renderApptTable:()=>{},renderTodayArrivals:()=>{},renderLogbookTable:()=>{},renderTxnTable:()=>{}};
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const staffViewMemory='),source.indexOf('function navigate(key)')),c);return {c,fields};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const staffViewMemory='),source.indexOf('let staffNavigationVersion=')),c);return {c,fields};
 }
 test('returning to a staff view restores its search without persisting credentials',()=>{
  const {c,fields}=setup();fields.password={id:'password',value:'secret',type:'password'};

@@ -1048,6 +1048,11 @@ async function renderQueueDashboard(background=false) {
   catch (_) { queueError = 'Cannot connect to UniServe. Please retry before changing a visit.'; }
   finally { sharedQueueLoading = false; }
   if (state_view !== 'queue' || document.querySelector('.ux-secondary-actions[open], .kebab-menu:not([hidden])')) return;
+  if (queueError) {
+    document.getElementById('content').innerHTML = '<div class="card card-pad"><p role="alert">Cannot retrieve the current queue. Please retry before changing a visit.</p><button type="button" class="btn btn-primary btn-sm" onclick="renderQueueDashboard()">Retry</button></div>';
+    startAdminQueuePolling();
+    return;
+  }
   const db = loadDB(), stats = queueStats(db), mine = myQueueEntries(db, currentUser.id), waiting = waitingQueueSorted(db), nextUp = stats.next;
   const snapshot=JSON.stringify([stats,mine,waiting,queueError,db.systemSettings?.allowParallelService,db.queues.filter(q=>['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status)).length]);
   if(background&&(snapshot===lastQueueSnapshot||document.activeElement?.matches('#content input, #content select, #content textarea')||document.querySelector('#activeModal')))return;
