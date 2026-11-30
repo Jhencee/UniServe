@@ -2,17 +2,19 @@
   let config,widget,token='',loading;
   const box=()=>document.getElementById('loginTurnstile');
   const status=()=>document.getElementById('loginTurnstileStatus');
+  const retry=()=>document.getElementById('loginTurnstileRetry');
   async function init(){
     if(loading)return loading;
     loading=(async()=>{
+      box().hidden=false;
+      status().textContent='Loading security check…';
+      if(retry())retry().hidden=true;
       if(!config){
-        const response=await fetch(UniServeConfig.apiBase+'/login/challenge',{headers:{Accept:'application/json'}});
+        const response=await fetch(UniServeConfig.apiBase+'/login/challenge',{headers:{Accept:'application/json'},signal:AbortSignal.timeout(20000)});
         const result=await response.json();if(!response.ok)throw Error(result.message||'Cannot load the security check.');config=result;
       }
       if(!config.enabled){box().hidden=true;return;}
       if(window.location?.protocol==='file:')throw Error('Open UniServe using its website address to complete sign-in verification. A downloaded HTML file cannot complete this check.');
-      box().hidden=false;
-      status().textContent='Loading security check…';
       if(!window.turnstile)await new Promise((resolve,reject)=>{
         const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
         script.onload=resolve;script.onerror=()=>{script.remove();reject(Error('Cannot load Cloudflare. Check your connection and try signing in again.'));};document.head.appendChild(script);
@@ -38,7 +40,7 @@
     try{await loading;}finally{loading=null;}
   }
   window.LoginTurnstile={
-    async init(){try{await init();}catch(e){box().hidden=false;status().textContent=e.message;}},
+    async init(){try{await init();}catch(e){box().hidden=false;status().textContent=e.name==='TimeoutError'?'Security check took too long to load. Please try again.':e.message;if(retry())retry().hidden=false;}},
     async getToken(){await init();if(config.enabled&&!token)throw Error('Complete the security check before signing in.');return token;},
     reset(){token='';if(widget!==undefined&&window.turnstile)window.turnstile.reset(widget);},
   };

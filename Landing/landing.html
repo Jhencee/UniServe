@@ -335,7 +335,7 @@
                         <button type="button" class="forgot-link" onclick="showForgotPassword()">Forgot password?</button>
                     </div>
 
-                    <div id="loginTurnstile" hidden><div id="loginTurnstileWidget"></div><p id="loginTurnstileStatus" class="field-hint" role="status" aria-live="polite"></p></div>
+                    <div id="loginTurnstile" hidden><div id="loginTurnstileWidget"></div><p id="loginTurnstileStatus" class="field-hint" role="status" aria-live="polite"></p><button type="button" class="btn btn-ghost btn-sm" id="loginTurnstileRetry" onclick="LoginTurnstile.init()" hidden>Retry security check</button></div>
                     <button type="submit" class="btn btn-primary btn-block" id="staffSignIn">Sign In</button>
                     <p class="login-account-help">Need an account? Contact your administrator.</p>
                     <p class="login-visitor-link">Student or guest? <a href="../User/user.html">Visitor Portal</a></p>
@@ -362,7 +362,7 @@
     <script src="../shared/office-calendar.js?v=20261130-refresh-overlap"></script>
     <script src="../shared/ui-components.js?v=20261129-calendar-time-only"></script>
     <script src="../shared/code-cooldown.js"></script>
-    <script src="../shared/login-turnstile.js?v=20261130-turnstile-feedback"></script>
+    <script src="../shared/login-turnstile.js?v=20261130-turnstile-retry"></script>
     <script src="landing.js?v=20261130-turnstile-feedback"></script>
     <script src="../shared/code-boxes.js"></script>
     <script src="../shared/responsive.js"></script>
