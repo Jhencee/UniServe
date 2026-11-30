@@ -300,7 +300,13 @@
     const originalReports=renderReports;
     renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
-    renderVisitorLogbook=async function(keep){try{await records();if(state_view==='logbook')originalLog(keep);}catch(e){if(state_view==='logbook')toast(escapeHtml(e.message),'err');}};
+    renderVisitorLogbook=async function(keep,initial=false){
+      const pending=initial||!document.getElementById('logBody');
+      if(pending&&state_view==='logbook')originalLog(keep,true);
+      try{await records();if(state_view==='logbook')originalLog(keep);}
+      catch(e){if(state_view==='logbook'){if(pending)document.getElementById('content').innerHTML='<div class="card card-pad"><p role="alert">Could not refresh visitor records.</p><button type="button" class="btn btn-primary btn-sm" onclick="renderVisitorLogbook(false,true)">Retry</button></div>';else toast('Could not refresh visitor records. Please try again.','err');}}
+    };
+    if(state_view==='logbook')renderVisitorLogbook(true,true);
     handleCompleteQueue=async function(id){
       if(typeof queueRequirementSaving!=='undefined'&&queueRequirementSaving.has(id)){toast('Wait for the checklist to finish saving.','warn');return;}
       try{

@@ -745,6 +745,11 @@ function restoreStaffView(key) {
   if(key==='transactions'&&document.getElementById('txnBody'))renderTxnTable();
 }
 let staffNavigationVersion=0;
+function showStaffPagePending(key) {
+  const sections={dashboard:['Overview'],queue:['Queue status','My Queue'],appointments:['Check in today','Scheduled Visits'],calendar:['Daily hours','Office calendar'],transactions:['All Transactions'],messages:['Conversations'],feedback:['Visitor Feedback'],services:['Service Catalog'],reports:['Report period','Transaction overview'],notifications:['Notifications']};
+  const names=sections[key];if(!names)return;
+  document.getElementById('content').innerHTML='<div class="staff-page-pending" role="status">'+names.map((name,index)=>'<section class="card"><div class="card-head"><h3>'+escapeHtml(name)+'</h3></div><div class="card-pad">'+(index===0?'<p class="field-hint">Retrieving current data...</p>':'')+'</div></section>').join('')+'</div>';
+}
 async function navigate(key) {
   const navigation=++staffNavigationVersion;
   rememberStaffView();
@@ -756,8 +761,13 @@ async function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
-  if(state_view===key&&navigation===staffNavigationVersion)restoreStaffView(key);
+  showStaffPagePending(key);
+  try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
+  catch (_) { /* Keep the selected page and offer a retry. */ }
+  if(state_view!==key||navigation!==staffNavigationVersion)return;
+  const content=document.getElementById('content');
+  if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">Could not retrieve current data.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
+  restoreStaffView(key);
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
@@ -1617,17 +1627,17 @@ function logIdentity(db, r) {
   const queue=db.queues.find(q=>r.visitId&&q.visitId===r.visitId&&!q.restricted);
   return queue?.idType||'';
 }
-function renderVisitorLogbook(keep) {
+function renderVisitorLogbook(keep, loading=false) {
   const db = loadDB(), prev = keep ? (document.getElementById('logSearch')?.value || '') : '';
-  const rows = logbookRows(db, false), inside = rows.filter(r => !r.timeOut).length;
+  const rows = loading?[]:logbookRows(db, false), inside = rows.filter(r => !r.timeOut).length;
   const visitDurations = rows.filter(r => r.timeOut).map(r => (new Date(r.timeOut) - new Date(r.timeIn)) / 60000).filter(m => Number.isFinite(m) && m >= 0);
   const averageDuration = visitDurations.length ? visitDurations.reduce((sum, m) => sum + m, 0) / visitDurations.length : null;
   document.getElementById('content').innerHTML = `
     <div class="stat-grid">
-      <div class="stat-card"><div class="lbl">Logged</div><div class="val">${rows.length}</div></div>
-      <div class="stat-card"><div class="lbl">Currently Inside</div><div class="val">${inside}</div></div>
-      <div class="stat-card"><div class="lbl">Checked Out</div><div class="val">${rows.length - inside}</div></div>
-      <div class="stat-card"><div class="lbl">Average Visit Duration</div><div class="val">${fmtCompactMinutes(averageDuration)}</div></div>
+      <div class="stat-card"><div class="lbl">Logged</div><div class="val">${loading?'&mdash;':rows.length}</div></div>
+      <div class="stat-card"><div class="lbl">Currently Inside</div><div class="val">${loading?'&mdash;':inside}</div></div>
+      <div class="stat-card"><div class="lbl">Checked Out</div><div class="val">${loading?'&mdash;':rows.length - inside}</div></div>
+      <div class="stat-card"><div class="lbl">Average Visit Duration</div><div class="val">${loading?'&mdash;':fmtCompactMinutes(averageDuration)}</div></div>
     </div>
     <div class="card visitor-log-card"><div class="card-head"><div><h3>Visitor Log</h3><div class="desc">${escapeHtml(rangeLabel(RANGES.log))}</div></div>
       <div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printVisitorLog()">${icon('print', 14)} Print report</button>
@@ -1635,7 +1645,8 @@ function renderVisitorLogbook(keep) {
       <div class="filter-bar">${dateRangeHtml('log')}<div class="search-box">${icon('search', 15)}<input id="logSearch" placeholder="Name, student number, ID type or Gmail" value="${escapeHtml(prev)}" oninput="renderLogbookTable()"></div></div>
       <div class="table-wrap visitor-log-table-wrap"><table class="visitor-log-table"><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Entry</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Gmail</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead><tbody id="logBody"></tbody></table></div></div>`;
   organizeStaffToolbar('logSearch');
-  renderLogbookTable();
+  if(loading){document.querySelector('.visitor-log-card').inert=true;document.getElementById('logBody').innerHTML='<tr><td colspan="12">Retrieving current visitor records...</td></tr>';}
+  else renderLogbookTable();
 }
 function logbookRows(db, ascending) {
   return [...db.visitorLog].sort((a, b) => ascending ? a.timeIn - b.timeIn : b.timeIn - a.timeIn).filter(r => inRange(r.timeIn, RANGES.log));
@@ -2345,7 +2356,7 @@ async function saveProfile() {
 }
 
 renderSidebar();
-navigate(sessionStorage.getItem('uniserve_admin_view:'+currentUser.id)||'dashboard');
+document.addEventListener('DOMContentLoaded',()=>{if(!staffNavigationVersion)navigate(sessionStorage.getItem('uniserve_admin_view:'+currentUser.id)||'dashboard');},{once:true});
 
 
 function toggleIntakeTime() {
