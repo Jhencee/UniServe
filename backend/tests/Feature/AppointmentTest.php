@@ -149,11 +149,11 @@ it('requires resolution and reopening notes and rejects conflicting case edits',
  foreach(['Called','Serving','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],$h);$q=$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],$h)->assertOk()->json('queue');}
  \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$q['transactionId'].':view',true,300);
  $path='/api/service-records/'.$q['transactionId'];
- $change=['escalation'=>'Resolved','caseStatus'=>'Resolved','ownerId'=>'admin','dueDate'=>'2026-10-20','nextAction'=>'Confirm outcome with visitor','revision'=>0];
+ $change=['escalation'=>'Resolved','caseStatus'=>'Resolved','ownerId'=>'admin','dueDate'=>null,'nextAction'=>null,'revision'=>0];
  $this->patchJson($path,$change,$h)->assertUnprocessable();
  $change['notes']='Visitor confirmed the concern was addressed';$this->patchJson($path,$change,$h)->assertOk();
  $this->patchJson($path,$change,$h)->assertConflict();
- $change['revision']=1;$change['escalation']='For Review';$change['caseStatus']='In Progress';$change['notes']='';$this->patchJson($path,$change,$h)->assertUnprocessable();
+ $change['revision']=1;$change['escalation']='For Review';$change['caseStatus']='In Progress';$change['dueDate']='2026-10-20';$change['nextAction']='Confirm outcome with visitor';$change['notes']='';$this->patchJson($path,$change,$h)->assertUnprocessable();
  $change['notes']='Visitor submitted new information';$this->patchJson($path,$change,$h)->assertOk();
  $record=collect($this->getJson('/api/service-records',$h)->json('transactions'))->firstWhere('id',$q['transactionId']);
  expect($record['caseStatus'])->toBe('In Progress');expect($record['caseHistory'])->toHaveCount(2);

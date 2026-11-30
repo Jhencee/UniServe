@@ -2005,9 +2005,9 @@ function openTxnDetail(id) {
     ...(sensitive ? [{ label: 'Lock Again', cls: 'btn-ghost', action: () => { lockConfTxn(id); toast('Record locked.', 'ok'); } }] : []),
     ...(canEscalate ? [{ label: 'Save', cls: 'btn-primary', action: async () => {
       const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), notesField=document.getElementById('caseNotesField');
-      const actionChoice=document.getElementById('caseAction').value,nextAction=actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
-      if(!nextAction){toast('Select or enter the next action.','err');return;}
-      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:r2.escalation||'Normal',caseStatus:document.getElementById('mTxCaseStatus').value,ownerId:document.getElementById('caseOwner').value,dueDate:document.getElementById('caseDue').value,nextAction,notes:notesField.hidden?(r2.caseNotes||''):document.getElementById('caseNotes').value,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
+      const caseStatus=document.getElementById('mTxCaseStatus').value,finished=['Resolved','Closed'].includes(caseStatus),actionChoice=document.getElementById('caseAction').value,nextAction=finished?'':actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
+      if(!finished&&!nextAction){toast('Select or enter the next action.','err');return;}
+      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:r2.escalation||'Normal',caseStatus,ownerId:document.getElementById('caseOwner').value,dueDate:finished?null:document.getElementById('caseDue').value,nextAction:nextAction||null,notes:notesField.hidden?(r2.caseNotes||''):document.getElementById('caseNotes').value,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
       closeModal();renderTxnTable();toast('Record updated.','ok');
     } }] : [])];
   openModal(`${r.code}`, `
