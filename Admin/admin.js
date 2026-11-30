@@ -743,7 +743,9 @@ function restoreStaffView(key) {
   if(key==='logbook')renderLogbookTable();
   if(key==='transactions')renderTxnTable();
 }
-function navigate(key) {
+let staffNavigationVersion=0;
+async function navigate(key) {
+  const navigation=++staffNavigationVersion;
   rememberStaffView();
   if (!TITLES[key]) key = 'dashboard';
   if (key !== 'queue') stopAdminQueuePolling();
@@ -753,8 +755,8 @@ function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
-  restoreStaffView(key);
+  await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
+  if(state_view===key&&navigation===staffNavigationVersion)restoreStaffView(key);
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
