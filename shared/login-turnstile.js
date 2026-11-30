@@ -19,7 +19,7 @@
       });
       if(widget===undefined)widget=window.turnstile.render('#loginTurnstileWidget',{
         sitekey:config.siteKey,action:'staff-login',theme:document.documentElement.dataset.theme==='dark'?'dark':'light',size:'flexible',
-        callback:value=>{token=value;status().textContent='';},
+        callback:value=>{token=value;status().textContent='';const error=document.getElementById('loginErr');if(error?.textContent==='Complete the security check before signing in.')error.hidden=true;},
         'expired-callback':()=>{token='';status().textContent='Security check expired. Please complete it again.';},
         'error-callback':code=>{
           token='';

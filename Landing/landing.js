@@ -341,12 +341,13 @@ async function doLogin(mfaCode='') {
     document.getElementById(!u?'loginUser':'loginPass').focus();
     return;
   }
-  let user, token;
+  let user, token, loginRequestStarted=false;
   loginPending = true;
   const signIn = document.getElementById('staffSignIn');
   if (signIn) { signIn.disabled = true; signIn.textContent = 'Signing in...'; }
   try {
     const turnstileToken=await LoginTurnstile.getToken();
+    loginRequestStarted=true;
     const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({ username: u, password: p,turnstileToken,mfaCode })
@@ -372,7 +373,7 @@ async function doLogin(mfaCode='') {
     return;
   } finally {
     loginPending = false;
-    LoginTurnstile.reset();
+    if(loginRequestStarted)LoginTurnstile.reset();
     if (signIn) { signIn.disabled = false; signIn.textContent = 'Sign In'; }
   }
   if (remember) {
