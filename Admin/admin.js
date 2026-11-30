@@ -2004,12 +2004,10 @@ function openTxnDetail(id) {
   const buttons = [
     ...(sensitive ? [{ label: 'Lock Again', cls: 'btn-ghost', action: () => { lockConfTxn(id); toast('Record locked.', 'ok'); } }] : []),
     ...(canEscalate ? [{ label: 'Save', cls: 'btn-primary', action: async () => {
-      const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), esc = document.getElementById('mTxEscalation').value;
-      if (esc !== (r2.escalation || 'Normal')) {
-        r2.escalation = esc === 'Normal' ? null : esc; r2.escalatedBy = esc === 'Normal' ? null : currentUser.fullName; r2.escalatedAt = esc === 'Normal' ? null : new Date();
-        logActivity(db2, currentUser, `Set escalation for ${r2.code} to ${esc}`);
-      }
-      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:esc,caseStatus:document.getElementById('mTxCaseStatus').value,ownerId:document.getElementById('caseOwner').value,dueDate:document.getElementById('caseDue').value,nextAction:document.getElementById('caseAction').value,notes:document.getElementById('caseNotes').value,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
+      const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), notesField=document.getElementById('caseNotesField');
+      const actionChoice=document.getElementById('caseAction').value,nextAction=actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
+      if(!nextAction){toast('Select or enter the next action.','err');return;}
+      if(r2.shared){try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id),'PATCH',{escalation:r2.escalation||'Normal',caseStatus:document.getElementById('mTxCaseStatus').value,ownerId:document.getElementById('caseOwner').value,dueDate:document.getElementById('caseDue').value,nextAction,notes:notesField.hidden?(r2.caseNotes||''):document.getElementById('caseNotes').value,revision:r.caseRevision||0});await SharedAppointments.reloadRecords();}catch(e){toast(escapeHtml(e.message),'err');return;}}else {toast('Migrate this legacy record before editing.','err');return;}
       closeModal();renderTxnTable();toast('Record updated.','ok');
     } }] : [])];
   openModal(`${r.code}`, `
@@ -2048,7 +2046,7 @@ function openTxnDetail(id) {
     ${r.waitingTimeMin != null || r.serviceTimeMin != null || r.totalTimeMin != null ? timeMetricsGrid(r.waitingTimeMin, r.serviceTimeMin, r.totalTimeMin) : ''}
 
     ${caseWorkflowHtml(r,canEscalate)}
-    ${canEscalate ? `<div class="field"><label for="mTxCaseStatus">Case status</label><select id="mTxCaseStatus">${['Pending','Open','In Progress','Approval','On hold','Resolved','Closed'].map(s => `<option value="${s}" ${(r.caseStatus === 'For Review' ? 'In Progress' : (r.caseStatus || 'Open')) === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div><div class="field"><label>Escalation</label><select id="mTxEscalation">${['Normal', 'For Review', 'Escalated', 'Resolved'].map(s => `<option value="${s}" ${(r.escalation || 'Normal') === s ? 'selected' : ''}>${s}</option>`).join('')}</select><div class="field-hint">Manually flag this incident/concern for review or escalation. Never set automatically.</div></div>` : ''}</div>`, buttons);
+    </div>`, buttons);
   if(canEscalate)loadVisitOwners('caseOwner',r.caseOwnerId||currentUser.id);
   if (sensitive) { const m = document.getElementById('activeModal'); if (m) m.dataset.conf = id; }
 }
