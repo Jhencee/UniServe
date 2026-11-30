@@ -296,13 +296,18 @@
     const oldLock=lockConfTxn;lockConfTxn=function(id){const hadAccess=confUnlocked.has(id);privateRecords.delete(id);attachmentCache.delete(id);oldLock(id);if(hadAccess){const db=loadDB(),record=db.transactions.find(t=>t.id===id);logActivity(db,currentUser,'Confidential record relocked',{category:'Confidential',target:record?.code||id});saveDB(db);}};
     const originalTransactions=renderTransactions, originalLog=renderVisitorLogbook;
     const originalDashboard=renderDashboard;
+    let dashboardFetchVersion=0;
     renderDashboard=async function(){
-      try{
-        const [, ,queueOk]=await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue().then(()=>true,()=>false)]);
-        if(state_view!=='dashboard')return;
-        window.adminDashboardQueueAvailable=queueOk;originalDashboard();
-        if(!queueOk)loadSharedQueue().then(()=>{if(state_view==='dashboard'){window.adminDashboardQueueAvailable=true;originalDashboard();}}).catch(()=>{if(state_view==='dashboard'){const notice=document.querySelector('.analytics-dashboard [role="status"]');if(notice)notice.textContent='Queue data is unavailable. Open Queue to retry.';}});
-      }catch(e){if(state_view==='dashboard')toast(escapeHtml(e.message),'err');}
+      const version=++dashboardFetchVersion,availability={queue:'loading',appointments:'loading',records:'loading'};
+      window.adminDashboardAvailability=availability;
+      const update=()=>{if(state_view==='dashboard'&&version===dashboardFetchVersion)originalDashboard();};
+      update();
+      const settle=async(key,operation)=>{try{await operation();availability[key]='ready';}catch(_){availability[key]='failed';}update();};
+      await Promise.all([
+        settle('records',()=>records()),
+        settle('appointments',async()=>cache(await request('/appointments'))),
+        settle('queue',async()=>{try{await loadSharedQueue();}catch(_){await loadSharedQueue();}})
+      ]);
     };
     const originalReports=renderReports;
     renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};

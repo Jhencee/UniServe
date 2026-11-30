@@ -940,7 +940,9 @@ function dueTagHtml(q) { return q.source === 'Appointment' && !isDue(q) ? `<span
 
 function renderDashboard() {
   const db=loadDB(), date=OfficeCalendar.parts().date;
-  const queueAvailable=window.adminDashboardQueueAvailable!==false;
+  const availability=window.adminDashboardAvailability||{queue:window.adminDashboardQueueAvailable===false?'failed':'ready',appointments:'ready',records:'ready'};
+  const queueAvailable=availability.queue==='ready', appointmentsAvailable=availability.appointments==='ready', recordsAvailable=availability.records==='ready';
+  const queueMessage=availability.queue==='failed'?'Queue data is unavailable. Open Queue to retry.':'Retrieving queue data...';
   const visible=db.queues.filter(q=>!q.restricted);
   const waiting=visible.filter(q=>q.status==='Waiting');
   const called=visible.filter(q=>q.status==='Called').length;
@@ -959,18 +961,18 @@ function renderDashboard() {
   const metric=(label,value)=>'<div class="stat-card"><div class="lbl dashboard-metric-label">'+dashboardMetricIcon(label)+label+'</div><div class="val">'+value+'</div></div>';
   document.getElementById('content').innerHTML='<div class="analytics-dashboard staff-overview admin-service-dashboard">'+
     '<section class="dash-section" aria-labelledby="adminLiveHeading"><h3 class="overview-section-title" id="adminLiveHeading">Current overview</h3><div class="stat-grid analytics-metrics">'+
-    (queueAvailable?'':'<p class="field-hint" role="status">Queue data is unavailable. Retrying automatically.</p>')+
+    (queueAvailable?'':'<p class="field-hint" role="status">'+queueMessage+'</p>')+
     metric('Waiting',queueAvailable?waiting.length:'&mdash;')+
     metric('Called',queueAvailable?called:'&mdash;')+
     metric('Serving',queueAvailable?serving:'&mdash;')+
     metric('Completed today',queueAvailable?completed:'&mdash;')+'</div></section>'+
     '<section class="dash-section" aria-label="Today and open work charts"><div class="dashboard-today-grid">'+
-    '<div class="card"><div class="card-head"><div><h3>Queue status</h3><div class="desc">Current queue and visits completed today</div></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):emptyChart('Queue data is unavailable.'))+'</div></div>'+
-    '<div class="card"><div class="card-head"><div><h3>Open work</h3><div class="desc">Current items across all dates</div></div></div><div class="card-pad">'+dashboardBarChart([{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes},...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),{label:'Preparing documents',count:preparingDocuments},{label:'Ready for pickup',count:readyDocuments},{label:'Pending transactions',count:pending}],'Open work by category')+'</div></div></div></section>'+
-    '<h3 class="overview-section-title">Activity and performance</h3>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-head"><div><h3>Transaction activity</h3><div class="desc">'+dates[0]+' to '+dates[dates.length-1]+' &middot; '+(hourly?'Hourly':'Daily')+' records</div></div><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div><div class="card-pad">'+(txns.length?svgLineChart(trend,'Transactions in the selected period'):emptyChart('No transactions recorded in this period.'))+'</div></section>'+(queueAvailable?adminOfficeInsightsHtml(db,dates):'')+'</div>';
+    '<div class="card"><div class="card-head"><div><h3>Queue status</h3><div class="desc">Current queue and visits completed today</div></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):emptyChart(queueMessage))+'</div></div>'+
+    '<div class="card"><div class="card-head"><div><h3>Open work</h3><div class="desc">Current items across all dates</div></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'Ready for pickup',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):emptyChart('Retrieving current data...'))+(!appointmentsAvailable||!recordsAvailable?'<p class="field-hint">'+(availability.appointments==='failed'||availability.records==='failed'?'Some data could not be loaded.':'Some data is still loading.')+'</p>':'')+'</div></div></div></section>'+
+    '<h3 class="overview-section-title">Activity and performance</h3>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-head"><div><h3>Transaction activity</h3><div class="desc">'+dates[0]+' to '+dates[dates.length-1]+' &middot; '+(hourly?'Hourly':'Daily')+' records</div></div><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transactions in the selected period'):emptyChart('No transactions recorded in this period.')):emptyChart(availability.records==='failed'?'Transaction data is unavailable.':'Retrieving transaction data...'))+'</div></section>'+(queueAvailable&&recordsAvailable?adminOfficeInsightsHtml(db,dates):'')+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
   window.adminDashboardTrendObserver?.disconnect();
   const plot=document.querySelector?.('.admin-activity-card .card-pad');
-  if(plot&&txns.length){
+  if(plot&&recordsAvailable&&txns.length){
     let lastWidth=0;
     const resize=()=>{
       if(!plot.isConnected){window.adminDashboardTrendObserver?.disconnect();return;}
