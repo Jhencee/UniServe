@@ -744,6 +744,15 @@ function restoreStaffView(key) {
   if(key==='transactions')renderTxnTable();
 }
 let staffNavigationVersion=0;
+function staffPendingPage(key) {
+  const sections={
+    dashboard:['Overview','Activity and performance'],queue:['Queue status','My Queue'],appointments:['Check in today','Scheduled Visits'],
+    calendar:['Daily hours','Office calendar'],logbook:['Visitor Log'],messages:['Conversations'],transactions:['All Transactions'],
+    feedback:['Visitor Feedback'],services:['Service Catalog'],reports:['Report period','Transaction overview'],notifications:['Notifications'],profile:['My Profile']
+  };
+  const titles=sections[key]||[TITLES[key][0]];
+  return '<div class="staff-page-pending" role="status" aria-live="polite">'+titles.map((title,index)=>'<section class="card"><div class="card-head"><h3>'+escapeHtml(title)+'</h3></div><div class="card-pad">'+(index===0?'<p class="field-hint">Getting current data...</p>':'')+'</div></section>').join('')+'</div>';
+}
 async function navigate(key) {
   const navigation=++staffNavigationVersion;
   rememberStaffView();
@@ -757,12 +766,13 @@ async function navigate(key) {
   document.getElementById('sidebar').classList.remove('open');
   const content=document.getElementById('content');
   content.inert=true;
-  content.insertAdjacentHTML('beforeend','<span class="staff-page-pending" hidden></span>');
+  content.innerHTML=staffPendingPage(key);
+  let pageError='';
   try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
-  catch (_) { /* Show a retry if the page did not render. */ }
+  catch (error) { if(key==='appointments')pageError=error.message||''; }
   if(state_view!==key||navigation!==staffNavigationVersion)return;
   content.inert=false;
-  if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">Could not load this page. Check your connection and try again.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
+  if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">'+escapeHtml(pageError||'Could not load this page. Check your connection and try again.')+'</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
   restoreStaffView(key);
 }
 let notificationStatusFilter='all';

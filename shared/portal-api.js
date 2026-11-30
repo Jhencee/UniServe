@@ -180,7 +180,7 @@
   if(staff&&typeof saveSettings==='function'){
     async function overview(){
       if(state_view==='reports'&&typeof refreshSystemReportRecovery==='function')await refreshSystemReportRecovery();
-      const [result,catalog]=await Promise.all([request('/reports'),request('/services'),refreshPortalSettings(),typeof refreshAdmins==='function'?refreshAdmins():Promise.resolve()]);
+      const [result,catalog]=await Promise.all([request('/reports'),request('/services?summary=1'),refreshPortalSettings(),typeof refreshAdmins==='function'?refreshAdmins():Promise.resolve()]);
       const db=loadDB();
       if(result.activityLog)serverAudit=result.activityLog;
       for(const key of ['activityLog','transactions','appointments','queues'])if(Array.isArray(result[key]))db[key]=result[key];
@@ -291,7 +291,7 @@
       const queue=await request('/public-queue','GET',null,{cache:'no-store'});
       publicQueues=queue.queues||[];renderLandingLive();
     };
-    request('/services').then(cache).then(()=>{renderServicesPreview();renderLandingInfo();}).catch(()=>{});
+    request('/services?summary=1').then(cache).then(()=>{renderServicesPreview();renderLandingInfo();}).catch(()=>{});
     const original=renderPublicDisplay;let loading=false;
     renderPublicDisplay=async function(){if(loading)return;loading=true;try{
       const [,settings,intake]=await Promise.all([refreshPublicQueue(),request('/settings'),request('/walk-in-capacity').catch(()=>null)]);
