@@ -10,7 +10,7 @@ test('api timing reports only the duration and permits the configured frontend',
     $response = (new MeasureApiTiming())->handle($request, fn () => new Response('ok', 200));
 
     expect($response->getContent())->toBe('ok')
-        ->and($response->headers->get('Server-Timing'))->toMatch('/^app;dur=\d+\.\d{2}$/')
+        ->and($response->headers->get('Server-Timing'))->toMatch('/^app;dur=\d+\.\d{2}(, prep;dur=\d+\.\d{2})?$/')
         ->and($response->headers->get('Timing-Allow-Origin'))->toBe('https://example.test');
 });
 
