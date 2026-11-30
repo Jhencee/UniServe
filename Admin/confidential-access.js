@@ -22,7 +22,7 @@
       const records = loadDB().transactions.filter(isConfidentialTxn);
       if(currentUser.confidentialAccess)for (const record of records) await register(record);
       accessData = await api();
-      document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Confidential Access</h3><div class="desc">Case assignments and temporary access approvals</div></div><button class="home-back-arrow btn btn-ghost btn-sm back-to-transactions" onclick="renderTransactions()" aria-label="Back to transactions" title="Back to transactions"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button></div>
+      document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Request Access</h3><div class="desc">Case assignments and temporary access approvals</div></div><button class="home-back-arrow btn btn-ghost btn-sm back-to-transactions" onclick="renderTransactions()" aria-label="Back to transactions" title="Back to transactions"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button></div>
         <div class="confidential-access-tabs"><h4 class="my-requests-heading">My Requests</h4></div><div id="confidentialAccessBody"></div></div>`;
       paintConfidentialRequests();
     } catch (error) { toast(escapeHtml(error.message), 'err'); }
@@ -91,7 +91,7 @@
   renderTxnCard = function(keep) {
     originalCard(keep);
     const nav=document.getElementById('txnStatusNav');
-    if(nav){const button=document.createElement('button');button.textContent='Confidential Access';button.onclick=openConfidentialAccess;nav.appendChild(button);}
+    if(nav){const button=document.createElement('button');button.textContent='Request Access';button.onclick=openConfidentialAccess;nav.appendChild(button);}
   };
   const originalDetail = openTxnDetail;
   openTxnDetail = function(id) {const r=loadDB().transactions.find(t=>t.id===id);if(isConfidentialTxn(r)) requireConfUnlock(r,async()=>{
