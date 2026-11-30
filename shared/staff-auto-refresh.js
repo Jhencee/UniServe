@@ -6,7 +6,7 @@
   window.UniServeAutoRefresh={get active(){return !stopped&&lastSuccess>0&&Date.now()-lastSuccess<45000;},interval:15000};
   function notify(){window.dispatchEvent(new CustomEvent('uniserve:auto-refresh-status'));}
   async function refresh(){
-    if(stopped||busy||document.visibilityState==='hidden'||Date.now()<retryAt||window.UniServeRealtime?.connected)return;
+    if(stopped||busy||document.visibilityState==='hidden'||window.adminDashboardLoading||Date.now()<retryAt||window.UniServeRealtime?.connected)return;
     // Do not replace dialogs or interrupt someone editing a form.
     if(document.getElementById('activeModal')||document.activeElement?.matches('input,textarea,select,[contenteditable="true"]'))return;
     const session=JSON.parse(sessionStorage.getItem('ossuniserve_session')||'{}');

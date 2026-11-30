@@ -28,12 +28,12 @@
     return copy;
   }
   saveDB=function(db){originalSave(snapshot(db));};
-  async function request(path,method='GET',body) {
+  async function request(path,method='GET',body,options={}) {
     const session=JSON.parse(sessionStorage.getItem('ossuniserve_session')||'{}');
     const headers={Accept:'application/json','Content-Type':'application/json'};
     if(typeof visitorView==='undefined') headers.Authorization='Bearer '+(session.token||'');
     else headers['X-Visitor-Token']=sessionStorage.getItem('ossuniserve_visitor_token')||'';
-    const response=await fetch(API+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
+    const response=await fetch(API+path,{method,headers,...(options.signal?{signal:options.signal}:{}),...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json();
     if(!response.ok){const e=Error(Object.values(result.errors||{}).flat().join(' ')||result.message||'Request failed.');e.status=response.status;throw e;}
     return result;
@@ -272,7 +272,7 @@
     async function records() {
       if(recordRefreshPromise)return recordRefreshPromise;
       recordRefreshPromise=(async()=>{
-        const result=await request('/service-records'),db=loadDB();
+        const result=await request('/service-records','GET',undefined,{signal:AbortSignal.timeout(30000)}),db=loadDB();
         db.transactions=db.transactions.filter(t=>!t.shared && !result.transactions.some(s=>s.id===t.id||s.visitId&&s.visitId===t.visitId)).concat(result.transactions);
         db.visitorLog=db.visitorLog.filter(l=>!l.shared && !result.visitorLog.some(s=>s.id===l.id||s.visitId&&s.visitId===l.visitId)).concat(result.visitorLog);
         (window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));
@@ -300,14 +300,15 @@
     renderDashboard=async function(){
       const version=++dashboardFetchVersion,availability={queue:'loading',appointments:'loading',records:'loading'};
       window.adminDashboardAvailability=availability;
+      window.adminDashboardLoading=true;
       const update=()=>{if(state_view==='dashboard'&&version===dashboardFetchVersion)originalDashboard();};
       update();
       const settle=async(key,operation)=>{try{await operation();availability[key]='ready';}catch(_){availability[key]='failed';}update();};
-      await Promise.all([
+      try { await Promise.all([
         settle('records',()=>records()),
-        settle('appointments',async()=>cache(await request('/appointments'))),
+        settle('appointments',async()=>cache(await request('/appointments','GET',undefined,{signal:AbortSignal.timeout(30000)}))),
         settle('queue',async()=>{try{await loadSharedQueue();}catch(_){await loadSharedQueue();}})
-      ]);
+      ]); } finally { if(version===dashboardFetchVersion)window.adminDashboardLoading=false; }
     };
     const originalReports=renderReports;
     renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};

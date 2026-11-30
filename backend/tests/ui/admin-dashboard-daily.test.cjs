@@ -1,4 +1,4 @@
-﻿const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),path=require('path');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),path=require('path');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
 function render(queueAvailable=true){
  const content={innerHTML:''};
@@ -16,7 +16,7 @@ test('unavailable queue data is shown as unavailable rather than an old count',(
 });
 test('dashboard automatically retries the queue after loading current records',async()=>{
  const api=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');let calls=0,finish;const rendered=[];
- const c={dashboardFetchVersion:0,state_view:'dashboard',window:{},records:async()=>{},request:async()=>({}),cache(){},loadSharedQueue:()=>{calls++;return calls===1?Promise.reject(Error('timeout')):new Promise(resolve=>finish=resolve);},originalDashboard:()=>rendered.push({...c.window.adminDashboardAvailability}),toast(){},escapeHtml:String,document:{querySelector:()=>null}};vm.createContext(c);
+ const c={AbortSignal,dashboardFetchVersion:0,state_view:'dashboard',window:{},records:async()=>{},request:async()=>({}),cache(){},loadSharedQueue:()=>{calls++;return calls===1?Promise.reject(Error('timeout')):new Promise(resolve=>finish=resolve);},originalDashboard:()=>rendered.push({...c.window.adminDashboardAvailability}),toast(){},escapeHtml:String,document:{querySelector:()=>null}};vm.createContext(c);
  const start=api.indexOf('    renderDashboard=async function(){'),end=api.indexOf('    const originalReports=',start);vm.runInContext(api.slice(start,end),c);
  const pending=c.renderDashboard();await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,2);assert.equal(rendered.at(-1).records,'ready');assert.equal(rendered.at(-1).appointments,'ready');assert.equal(rendered.at(-1).queue,'loading');finish();await pending;assert.equal(rendered.at(-1).queue,'ready');
 });

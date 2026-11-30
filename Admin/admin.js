@@ -276,7 +276,7 @@ async function loadSharedQueue() {
   if(window.SecureState)SecureState.persist(db);else localStorage.setItem(DB_KEY,JSON.stringify(db));
 }
 let backgroundQueueRefresh=false;
-setInterval(()=>{if(document.visibilityState!=='visible'||currentUser?.role!=='ADMIN'||backgroundQueueRefresh||sharedQueueLoading)return;backgroundQueueRefresh=true;loadSharedQueue().catch(()=>{}).finally(()=>{backgroundQueueRefresh=false;});},15000);
+setInterval(()=>{if(document.visibilityState!=='visible'||currentUser?.role!=='ADMIN'||window.adminDashboardLoading||backgroundQueueRefresh||sharedQueueLoading)return;backgroundQueueRefresh=true;loadSharedQueue().catch(()=>{}).finally(()=>{backgroundQueueRefresh=false;});},15000);
 function loadSession() { try { return JSON.parse(sessionStorage.getItem('ossuniserve_session') || '{}'); } catch (e) { return {}; } }
 function saveSession(o) { sessionStorage.setItem('ossuniserve_session', JSON.stringify(o)); }
 

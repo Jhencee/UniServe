@@ -28,7 +28,7 @@
     }catch(e){if((state_view)===actionView)toast(escape(e.message),'err');}
   };
   async function refresh(){
-    if(busy||document.visibilityState==='hidden')return;busy=true;
+    if(busy||document.visibilityState==='hidden'||window.adminDashboardLoading)return;busy=true;
     try{
       const maintenance=!!loadDB().systemSettings.maintenanceMode;
       const headers={Accept:'application/json'};let authorized=false;
