@@ -10,7 +10,7 @@ test('report durations preserve seconds and distinguish missing samples from zer
  assert.equal(c.reportDuration(1.1),'1 min 06 sec');assert.equal(c.reportDuration(0),'0 min 00 sec');assert.equal(c.reportDuration(null),'No timed records');
 });
 test('full report document is hidden while overview and export actions remain available',()=>{
- const render=source.slice(source.indexOf('async function renderReports('),source.indexOf('function reportDuration('));
+ const render=source.slice(source.indexOf('async function renderReports()'),source.indexOf('function reportDuration('));
  assert.match(render,/id="reportSheet" hidden aria-hidden="true"/);assert.match(render,/id="reportOverview"/);assert.match(render,/renderReportOverview\(\)/);assert.ok(!render.includes('UniServeUX.reportHtml'));
 });
 test('appointment summary uses scheduled dates and separates unscheduled requests',()=>{

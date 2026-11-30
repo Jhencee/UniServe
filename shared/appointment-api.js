@@ -33,7 +33,7 @@
     const headers={Accept:'application/json','Content-Type':'application/json'};
     if(typeof visitorView==='undefined') headers.Authorization='Bearer '+(session.token||'');
     else headers['X-Visitor-Token']=sessionStorage.getItem('ossuniserve_visitor_token')||'';
-    const response=await fetch(API+path,{method,headers,...(method==='GET'?{signal:AbortSignal.timeout(12000)}:{}),...(body?{body:JSON.stringify(body)}:{})});
+    const response=await fetch(API+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json();
     if(!response.ok){const e=Error(Object.values(result.errors||{}).flat().join(' ')||result.message||'Request failed.');e.status=response.status;throw e;}
     return result;
@@ -243,9 +243,8 @@
       }}
     ]);
   };
-  let servicesRequestVersion=0;
-  async function services(summary=false){const version=++servicesRequestVersion,result=await request(summary?'/services?summary=1':'/services');if(version!==servicesRequestVersion)return;const db=loadDB();db.services=result.services;(window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));}
-  services(typeof visitorView==='undefined').then(()=>{if(typeof visitorView!=='undefined' && visitorView==='visit' && visitStep==='pick')renderVisitScreen();}).catch(()=>{});
+  async function services(){const result=await request('/services'),db=loadDB();db.services=result.services;(window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));}
+  services().then(()=>{if(typeof visitorView!=='undefined' && visitorView==='visit' && visitStep==='pick')renderVisitScreen();}).catch(()=>{});
   window.cancelSharedAppointment=async function(id){
     try {
       const a=loadDB().appointments.find(a=>a.id===id);
@@ -299,7 +298,7 @@
     const originalDashboard=renderDashboard;
     renderDashboard=async function(){try{await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue()]);if(state_view==='dashboard')originalDashboard();}catch(e){if(state_view==='dashboard')toast(escapeHtml(e.message),'err');}};
     const originalReports=renderReports;
-    renderReports=async function(){try{const [, , queueResult]=await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue().then(()=>true,()=>false)]);if(state_view==='reports')await originalReports(queueResult);}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
+    renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
     renderVisitorLogbook=async function(keep){try{await records();if(state_view==='logbook')originalLog(keep);}catch(e){if(state_view==='logbook')toast(escapeHtml(e.message),'err');}};
     handleCompleteQueue=async function(id){
@@ -313,11 +312,7 @@
         await complete();}catch(e){toast(escapeHtml(e.message),'err');}
     };
     const original=renderAppointments;
-    renderAppointments=async function(keep){
-      const appointments=request('/appointments').then(cache).catch(error=>{const failure=new Error('Could not load appointments. Check your connection or sign in again, then retry.');failure.cause=error;throw failure;});
-      const queue=(typeof loadSharedQueue==='function'?loadSharedQueue():Promise.resolve()).catch(error=>{const failure=new Error('Could not load the queue needed for appointments. Check your connection, then retry.');failure.cause=error;throw failure;});
-      try{await Promise.all([appointments,queue]);if(state_view==='appointments')original(keep);}catch(error){if(state_view==='appointments'){if(document.querySelector('#content .staff-page-pending'))throw error;toast(escapeHtml(error.message),'err');}}
-    };
+    renderAppointments=async function(keep){try{await Promise.all([request('/appointments').then(cache),typeof loadSharedQueue==='function'?loadSharedQueue():Promise.resolve()]);if(state_view==='appointments')original(keep);}catch(e){if(state_view==='appointments')toast(escapeHtml(e.message),'err');}};
     adminCheckInAppointment=async function(id){
       const a=loadDB().appointments.find(a=>a.id===id);
       if(!a?.shared){toast('This legacy appointment must be migrated before check-in.','err');return;}

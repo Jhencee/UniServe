@@ -40,14 +40,7 @@ class AppointmentController extends Controller {
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
- public function services(Request $request) {
-  $summary=$request->boolean('summary');
-  return response()->json(['services'=>DB::table('service_catalog')->get()->map(function($s)use($summary){
-   $service=json_decode($s->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($s->key)];
-   if($summary)foreach(['templates','examples'] as $field)if(isset($service[$field])&&is_array($service[$field]))$service[$field]=array_map(function($file){unset($file['dataUrl']);return $file;},$service[$field]);
-   return $service;
-  })]);
- }
+ public function services() {return response()->json(['services'=>DB::table('service_catalog')->get()->map(fn($s)=>json_decode($s->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($s->key)])]);}
  public function saveService(Request $r,string $key) {
   $u=StaffAuth::user($r,'ADMIN');abort_unless(preg_match('/^[a-z0-9_\-]{1,50}$/',$key),422,'Invalid service key.');
   $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000']);

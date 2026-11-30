@@ -243,10 +243,10 @@ function saveDB(s) {
     }).catch(error => { toast(escapeHtml(error.message || 'Cannot reach the queue service.'), 'err'); });
   }
 }
-let sharedQueueLoading = null;
+let sharedQueueLoading = false;
 async function loadSharedQueue() {
   const snapshotsAtStart = new Map(sharedQueueSnapshot);
-  const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') } });
+  const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') } });
   const result = await response.json();
   if (!response.ok) throw new Error(result.message || 'Could not load the queue.');
   const db = loadDB();
@@ -743,18 +743,7 @@ function restoreStaffView(key) {
   if(key==='logbook')renderLogbookTable();
   if(key==='transactions')renderTxnTable();
 }
-let staffNavigationVersion=0;
-function staffPendingPage(key) {
-  const sections={
-    dashboard:['Overview','Activity and performance'],queue:['Queue status','My Queue'],appointments:['Check in today','Scheduled Visits'],
-    calendar:['Daily hours','Office calendar'],logbook:['Visitor Log'],messages:['Conversations'],transactions:['All Transactions'],
-    feedback:['Visitor Feedback'],services:['Service Catalog'],reports:['Report period','Transaction overview'],notifications:['Notifications'],profile:['My Profile']
-  };
-  const titles=sections[key]||[TITLES[key][0]];
-  return '<div class="staff-page-pending" role="status" aria-live="polite">'+titles.map((title,index)=>'<section class="card"><div class="card-head"><h3>'+escapeHtml(title)+'</h3></div><div class="card-pad">'+(index===0?'<p class="field-hint">Getting current data...</p>':'')+'</div></section>').join('')+'</div>';
-}
-async function navigate(key) {
-  const navigation=++staffNavigationVersion;
+function navigate(key) {
   rememberStaffView();
   if (!TITLES[key]) key = 'dashboard';
   if (key !== 'queue') stopAdminQueuePolling();
@@ -764,15 +753,7 @@ async function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  const content=document.getElementById('content');
-  content.inert=true;
-  content.innerHTML=staffPendingPage(key);
-  let pageError='';
-  try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
-  catch (error) { if(key==='appointments')pageError=error.message||''; }
-  if(state_view!==key||navigation!==staffNavigationVersion)return;
-  content.inert=false;
-  if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">'+escapeHtml(pageError||'Could not load this page. Check your connection and try again.')+'</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
+  ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
   restoreStaffView(key);
 }
 let notificationStatusFilter='all';
@@ -1030,10 +1011,12 @@ function closeUnservedVisit(id){
 }
 let lastQueueSnapshot='';
 async function renderQueueDashboard(background=false) {
-  if (!sharedQueueLoading) sharedQueueLoading = loadSharedQueue().finally(()=>{sharedQueueLoading=null;});
+  if (sharedQueueLoading) return;
+  sharedQueueLoading = true;
   let queueError = '';
-  try { await sharedQueueLoading; }
+  try { await loadSharedQueue(); }
   catch (_) { queueError = 'Cannot connect to UniServe. Please retry before changing a visit.'; }
+  finally { sharedQueueLoading = false; }
   if (state_view !== 'queue' || document.querySelector('.ux-secondary-actions[open], .kebab-menu:not([hidden])')) return;
   const db = loadDB(), stats = queueStats(db), mine = myQueueEntries(db, currentUser.id), waiting = waitingQueueSorted(db), nextUp = stats.next;
   const snapshot=JSON.stringify([stats,mine,waiting,queueError,db.systemSettings?.allowParallelService,db.queues.filter(q=>['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status)).length]);
@@ -2211,10 +2194,10 @@ async function deleteService(key) {
 }
 
 let reportPeriod = 'Daily';
-async function renderReports(queueLoaded) {
+async function renderReports() {
   const reportDb = loadDB(); if (sweepNoShows(reportDb)) saveDB(reportDb);
-  let reportRefreshFailed = queueLoaded === false;
-  if(queueLoaded === undefined)try { await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
+  let reportRefreshFailed = false;
+  try { await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
     <div class="card reports-page"><section class="reports-controls no-print"><div class="reports-filter"><span class="reports-filter-label">Report period</span><div class="subnav" aria-label="Report period">${['Daily', 'Weekly', 'Monthly', 'Quarterly'].map(p => `<button class="${p===reportPeriod?'active':''}" aria-pressed="${p===reportPeriod}" onclick="setReportPeriod('${p}',this)">${p}</button>`).join('')}</div><p id="reportRange" class="field-hint"></p></div><div class="reports-heading"><div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="downloadReportExcel()">${icon('download', 14)} Download Excel</button></div></div></section>

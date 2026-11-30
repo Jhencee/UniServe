@@ -860,8 +860,6 @@ it('stores validated filled-out examples and preserves them on older service upd
  $this->putJson('/api/services/good_moral',$service,appointmentHeaders())->assertOk();
  $saved=collect($this->getJson('/api/services')->assertOk()->json('services'))->firstWhere('key','good_moral');
  expect($saved['examples'][0]['name'])->toBe('Example.pdf')->and($saved['examples'][0]['dataUrl'])->toBe($pdf);
- $summary=collect($this->getJson('/api/services?summary=1')->assertOk()->json('services'))->firstWhere('key','good_moral');
- expect($summary['examples'][0]['name'])->toBe('Example.pdf')->and($summary['examples'][0])->not->toHaveKey('dataUrl');
  unset($service['examples']);$this->putJson('/api/services/good_moral',$service,appointmentHeaders())->assertOk();
  expect(collect($this->getJson('/api/services')->json('services'))->firstWhere('key','good_moral')['examples'])->toHaveCount(1);
  $service['examples']=[['name'=>'bad.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode('not a pdf')]];
