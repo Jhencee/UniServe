@@ -101,7 +101,7 @@ it('restricts nested confidential queue data using a safe field list',function()
  $q+=['followUpTask'=>['text'=>'Private task'],'serviceHistory'=>[['reason'=>'Private concern']],'futurePrivateField'=>'Private content','idType'=>'Private identity'];
  DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
  foreach(['admin','head'] as $user){$record=collect($this->getJson('/api/queue',roleDataHeaders($user))->assertOk()->json('queues'))->firstWhere('id','private');
-  expect($record['restricted'])->toBeTrue();foreach(['email','followUpTask','serviceHistory','futurePrivateField','idType'] as $field)expect(array_key_exists($field,$record))->toBeFalse();
+  expect($record['name'])->toBe('Private Visitor');foreach(['email','followUpTask','serviceHistory','futurePrivateField','idType'] as $field)expect(array_key_exists($field,$record))->toBeFalse();
  }
 });
 
@@ -195,12 +195,12 @@ it('visitor tracking returns only the verified owner’s visit',function(){
  $this->getJson('/api/visits/VIS-NORMAL',['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertForbidden();
  $this->getJson('/api/visits/VIS-NORMAL',['X-Visitor-Token'=>VisitorAccess::token('owner@gmail.com')])->assertOk()->assertJsonPath('queue.name','Private Visitor');
 });
-it('Admin sees ordinary queue details while confidential intake remains masked until assigned',function(){
- foreach(['admin','head'] as $role){$rows=collect($this->getJson('/api/queue',roleDataHeaders($role))->assertOk()->json('queues'))->keyBy('id');expect($rows['normal']['email'])->toBe('owner@gmail.com');expect($rows['private']['restricted'])->toBeTrue();expect(array_key_exists('email',$rows['private']))->toBeFalse();}
+it('Admin sees limited confidential walk-in intake details while private information remains protected',function(){
+ foreach(['admin','head'] as $role){$rows=collect($this->getJson('/api/queue',roleDataHeaders($role))->assertOk()->json('queues'))->keyBy('id');expect($rows['normal']['email'])->toBe('owner@gmail.com');expect($rows['private']['name'])->toBe('Private Visitor');foreach(['email','contact','attachments'] as $field)expect(array_key_exists($field,$rows['private']))->toBeFalse();}
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));$q['assignedAdminId']='head';DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
- $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['restricted'])->toBeTrue();
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
  DB::table('confidential_cases')->insert(['id'=>'queue:private','code'=>'VIS-PRIVATE','assigned_admin_id'=>'head']);
- $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['restricted'])->toBeTrue();
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
  Cache::put('conf-unlock:head:queue:private:view',true,300);
  $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['email'])->toBe('owner@gmail.com');
 });

@@ -22,7 +22,7 @@ class QueueData {
   }
   return ['items'=>$items,'required'=>count($labels),'checked'=>$count,'ready'=>$count===count($labels)];
  }
- public static function forStaff(array $q,object $u):array {
+ public static function forStaff(array $q,object $u,bool $queueIntake=false):array {
   if(!\App\Support\ServicePrivacy::confidential($q['serviceKey']??''))return array_replace($q,['requirementReadiness'=>self::requirements($q)]);
   $allowed=false;
   $caseId=$q['pickupTransactionId']??$q['transactionId']??null;
@@ -31,6 +31,10 @@ class QueueData {
    $q['transactionId']=$caseId;
    $allowed=CaseAccess::canView($u,$caseId);
   }else $allowed=($q['status']??'')!=='Completed'&&CaseAccess::canView($u,CaseAccess::queueCaseId($q));
+  if(!$allowed&&$queueIntake&&CaseAccess::walkInIntake($q)&&in_array($q['status']??'',['Waiting','Called','Serving','Skipped','Unfinished'],true)){
+   $visible=array_intersect_key($q,array_flip(['id','visitId','number','prefix','seq','status','source','serviceKey','serviceLabel','visitorType','name','isSenior','isPWD','possibleDuplicate','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','requirementChecks','returnPlan','shared']));
+   return $visible+['requirementReadiness'=>self::requirements($q)];
+  }
   if(!$allowed)$q=array_intersect_key($q,array_flip(['id','visitId','number','status','caseStatus','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','transactionId','pickupTransactionId','appointmentId','visitorLogId','isSenior','isPWD','shared']))+['name'=>'Restricted record','restricted'=>true];
   if(empty($q['restricted']))$q['requirementReadiness']=self::requirements($q);
   return $q;

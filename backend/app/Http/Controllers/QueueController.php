@@ -36,7 +36,7 @@ class QueueController extends Controller
             abort_unless(count($rows),409,'No visit is ready to be called.');$q=$rows[0];$q['status']='Called';$q['calledAt']=now()->toIso8601String();$q['assignedAdminId']=$actor->id;$q['assignedAdminName']=$actor->full_name;
             DB::table('queues')->where('id',$q['id'])->update(['status'=>'Called','assigned_admin_id'=>$actor->id,'assigned_admin_name'=>$actor->full_name,'called_at'=>now(),'portal_payload'=>\App\Support\QueueData::write($q)]);
             \App\Support\SystemAudit::record($actor,'Queue','Called next visitor',$q['visitId']);return $q;
-        });return response()->json(['queue'=>$queue]);
+        });return response()->json(['queue'=>\App\Support\QueueData::forStaff($queue,$actor,true)]);
     }
     public function create(Request $request)
     {
@@ -120,7 +120,7 @@ class QueueController extends Controller
     {
         $actor=StaffAuth::user($request, 'ADMIN');\App\Support\QueueDayClosure::run();
         return response()->json(['queues' => DB::table('queues')->whereNotNull('portal_payload')->orderBy('created_at')->get()
-            ->map(fn ($row) => \App\Support\QueueData::forStaff(\App\Support\QueueData::read($row->portal_payload),$actor))]);
+            ->map(fn ($row) => \App\Support\QueueData::forStaff(\App\Support\QueueData::read($row->portal_payload),$actor,true))]);
     }
 
     public function visit(Request $request,string $visitId)
@@ -177,7 +177,7 @@ class QueueController extends Controller
             abort_unless($row->status === 'Serving', 409, 'Requirements can only be checked while serving this visit.');
             abort_unless($row->assigned_admin_id === $actor->id, 403, 'Only the Admin serving this visit can check its requirements.');
             $queue = \App\Support\QueueData::read($row->portal_payload);
-            abort_if(\App\Support\QueueData::forStaff($queue, $actor)['restricted'] ?? false, 403, 'Confidential access required to check these requirements.');
+            abort_if(\App\Support\QueueData::forStaff($queue, $actor,true)['restricted'] ?? false, 403, 'Confidential access required to check these requirements.');
             abort_unless(($queue['serviceKey'] ?? '') === $data['serviceKey'], 409, 'The visit service changed. Refresh the checklist.');
             if(!empty($queue['pickupTransactionId'])) {
                 abort_unless(in_array($data['requirement'],['Identity verified','Document claimed'],true),422,'Invalid pickup requirement.');
@@ -221,7 +221,7 @@ class QueueController extends Controller
             request()->attributes->set('system_audit_recorded', true);
             return $queue;
         });
-        return response()->json(['queue' => \App\Support\QueueData::forStaff($queue, $actor)]);
+        return response()->json(['queue' => \App\Support\QueueData::forStaff($queue, $actor,true)]);
     }
 
     public function update(Request $request, string $id)
@@ -336,7 +336,7 @@ class QueueController extends Controller
             request()->attributes->set('system_audit_recorded',true);
             return $queue;
         });
-        return response()->json(['queue' => \App\Support\QueueData::forStaff($queue,$actor)]);
+        return response()->json(['queue' => \App\Support\QueueData::forStaff($queue,$actor,true)]);
     }
 
     public function cancel(Request $request,string $visitId)
@@ -387,7 +387,7 @@ class QueueController extends Controller
                 DB::table('queues')->where('id',$id)->update(['status'=>'Unfinished','portal_payload'=>\App\Support\QueueData::write($q)]);
                 DB::table('notification_outbox')->where('visit_id',$q['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'superseded','updated_at'=>now()]);
                 \App\Support\SystemAudit::record($actor,'Queue','Return as walk-in arranged',$q['visitId']);
-                return ['queue'=>\App\Support\QueueData::forStaff($q,$actor)];
+                return ['queue'=>\App\Support\QueueData::forStaff($q,$actor,true)];
             }
             $q['returnPlan']='appointment';
             $a=$appointment?AppointmentController::present($appointment):[
@@ -410,7 +410,9 @@ class QueueController extends Controller
             DB::table('queues')->where('id',$id)->update(['status'=>'Unfinished','portal_payload'=>\App\Support\QueueData::write($q)]);
             DB::table('notification_outbox')->where('visit_id',$q['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'superseded','updated_at'=>now()]);
             \App\Support\SystemAudit::record($actor,'Queue','Another visit arranged; awaiting schedule',$q['visitId']);
-            return ['queue'=>$q,'appointment'=>AppointmentController::present(DB::table('shared_appointments')->where('id',$a['id'])->first())];
+            $appointmentRow=DB::table('shared_appointments')->where('id',$a['id'])->first();$presented=AppointmentController::present($appointmentRow);
+            if(!\App\Support\CaseAccess::canViewAppointment($actor,$appointmentRow))$presented=array_intersect_key($presented,array_flip(['id','visitId','code','service','serviceKey','status','date','time','revision','shared','createdAt']))+['name'=>'Restricted record','type'=>'','attachments'=>[],'restricted'=>true];
+            return ['queue'=>\App\Support\QueueData::forStaff($q,$actor,true),'appointment'=>$presented];
         });
         return response()->json($result);
     }
@@ -445,7 +447,7 @@ class QueueController extends Controller
             if(!empty($q['appointmentId'])&&isset($appointment)&&$appointment)DB::table('shared_appointments')->where('id',$appointment->id)->update(['status'=>'Checked-in','revision'=>$appointment->revision+1,'updated_at'=>now()]);
             DB::table('queues')->where('id',$id)->update(['status'=>'Waiting','queue_number'=>$q['number'],'prefix'=>$prefix,'seq'=>$seq,'source'=>'Walk-in','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
             \App\Support\SystemAudit::record($actor,'Queue','Returning walk-in joined the queue',$q['visitId']);
-            return \App\Support\QueueData::forStaff($q,$actor);
+            return \App\Support\QueueData::forStaff($q,$actor,true);
         });
         return response()->json(['queue'=>$queue]);
     }

@@ -182,6 +182,16 @@ it('blocks queue handling after confidential assignment is removed',function(){
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],appointmentHeaders())->assertForbidden();
  expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting');
 });
+it('lets staff serve a confidential walk-in without exposing its completed case',function(){
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $data=['visitorType'=>'Guest','serviceKey'=>'incident_report','serviceLabel'=>'Incident Reports','name'=>'Walkin Visitor','contact'=>'09123456789','email'=>'student@gmail.com'];
+ $q=$this->verifiedPostJson('/api/visits',$data)->assertCreated()->json('queue');$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $this->getJson('/api/queue',$h)->assertOk()->assertJsonFragment(['visitId'=>$q['visitId'],'name'=>'Walkin Visitor'])->assertJsonMissing(['email'=>'student@gmail.com']);
+ $this->postJson('/api/queue/call-next',[],$h)->assertOk()->assertJsonPath('queue.id',$q['id'])->assertJsonMissingPath('queue.email');
+ $this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);
+ $this->patchJson($path,['status'=>'Completed'],$h)->assertOk()->assertJsonPath('queue.restricted',true)->assertJsonMissingPath('queue.email');
+ $this->getJson('/api/service-records',$h)->assertOk()->assertJsonPath('transactions.0.restricted',true)->assertJsonMissingPath('transactions.0.email');
+});
 it('makes a confidential appointment available for Super Admin assignment',function(){
  $d=appointmentInput();$d['serviceKey']='incident_report';
  $requirements=json_decode(DB::table('service_catalog')->where('key',$d['serviceKey'])->value('payload'),true)['requirements']??[];

@@ -59,6 +59,11 @@ class CaseAccess
 
     public static function canHandleQueue(object $user, array $queue): bool
     {
-        return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::canEdit($user, self::queueCaseId($queue));
+        return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::walkInIntake($queue) || self::canEdit($user, self::queueCaseId($queue));
+    }
+
+    public static function walkInIntake(array $queue): bool
+    {
+        return ($queue['source']??'')==='Walk-in' && empty($queue['appointmentId']) && empty($queue['transactionId']) && empty($queue['pickupTransactionId']);
     }
 }
