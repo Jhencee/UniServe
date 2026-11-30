@@ -276,7 +276,7 @@ async function loadSharedQueue() {
   if(window.SecureState)SecureState.persist(db);else localStorage.setItem(DB_KEY,JSON.stringify(db));
 }
 let backgroundQueueRefresh=false;
-setInterval(()=>{if(document.visibilityState!=='visible'||currentUser?.role!=='ADMIN'||window.adminDashboardLoading||backgroundQueueRefresh||sharedQueueLoading)return;backgroundQueueRefresh=true;loadSharedQueue().catch(()=>{}).finally(()=>{backgroundQueueRefresh=false;});},15000);
+setInterval(()=>{if(document.visibilityState!=='visible'||currentUser?.role!=='ADMIN'||state_view==='queue'||window.adminDashboardLoading||backgroundQueueRefresh||sharedQueueLoading)return;backgroundQueueRefresh=true;loadSharedQueue().catch(()=>{}).finally(()=>{backgroundQueueRefresh=false;});},15000);
 function loadSession() { try { return JSON.parse(sessionStorage.getItem('ossuniserve_session') || '{}'); } catch (e) { return {}; } }
 function saveSession(o) { sessionStorage.setItem('ossuniserve_session', JSON.stringify(o)); }
 
@@ -1015,7 +1015,7 @@ function startAdminQueuePolling() {
   stopAdminQueuePolling();
   updateAdminServiceClocks();
   adminServiceClockTimer = setInterval(updateAdminServiceClocks, 1000);
-  adminQueuePollTimer = setInterval(() => { if (state_view === 'queue' && !window.UniServeRealtime?.connected && document.visibilityState !== 'hidden') renderQueueDashboard(true); }, 4000);
+  adminQueuePollTimer = setInterval(() => { if (state_view === 'queue' && !window.UniServeRealtime?.connected && document.visibilityState !== 'hidden') renderQueueDashboard(true); }, 10000);
 }
 function stopAdminQueuePolling() {
   if (adminQueuePollTimer) { clearInterval(adminQueuePollTimer); adminQueuePollTimer = null; }

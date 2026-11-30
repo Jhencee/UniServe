@@ -114,8 +114,8 @@
         if(!sessionEnding&&state_view==='notifications')originalNotifications();
       }catch(e){if(state_view==='notifications')toast(escapeHtml(e.message),'err');}
     };
-    const refresh=async()=>{if(sessionEnding||document.visibilityState==='hidden')return;try{if(state_view==='notifications')await renderNotifications();else await refreshNotificationData();}catch(_){};};
-    if(currentUser?.role==='ADMIN'){refresh();setInterval(refresh,15000);}
+    const refresh=async()=>{if(sessionEnding||document.visibilityState==='hidden'||(window.adminDashboardLoading&&state_view!=='notifications'))return;try{if(state_view==='notifications')await renderNotifications();else await refreshNotificationData();}catch(_){};};
+    if(currentUser?.role==='ADMIN'){setTimeout(refresh,5000);setInterval(refresh,30000);}
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();});
   }
   let realtimeRefreshBusy=false;
