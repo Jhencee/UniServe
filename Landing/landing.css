@@ -1635,6 +1635,10 @@ a.is-disabled:hover {
 .footer-col a:hover {
     color: #fff;
 }
+.footer-staff { margin-top:0; }
+.footer-staff-login { display:block; padding:4px 0; border:0; background:none; color:rgba(255,255,255,.9); font:inherit; line-height:1.5; cursor:pointer; text-align:left; }
+.footer-staff-login:hover { color:#fff; text-decoration:underline; }
+.footer-staff-login:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 
 .footer-bottom {
     border-top: 1px solid rgba(255, 255, 255, .2);

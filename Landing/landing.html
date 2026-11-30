@@ -22,13 +22,13 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="landing.css?v=20261126-queue-column-alignment">
+    <link rel="stylesheet" href="landing.css?v=20261130-footer-staff-login">
     <link rel="stylesheet" href="../shared/ui-components.css?v=20261123-compact-modals">
     <link rel="stylesheet" href="../shared/form-controls.css">
     <link rel="stylesheet" href="../shared/responsive.css?v=20261109-device-layouts">
     <link rel="stylesheet" href="../shared/calendar-style.css?v=20261129-calendar-hours-plain">
     <link rel="stylesheet" href="../shared/minimal-theme.css?v=20261123-compact-modals">
-    <link rel="stylesheet" href="landing-containers.css?v=20261128-faq-restore">
+    <link rel="stylesheet" href="landing-containers.css?v=20261130-footer-staff-column">
     <link rel="stylesheet" href="../shared/date-controls.css?v=20261129-neutral-dates">
 </head>
 
@@ -53,7 +53,6 @@
                 <button class="nav-link nav-link-btn nav-link-live" type="button" onclick="openPublicDisplay()">
                     Queue
                 </button>
-                <button class="nav-link nav-link-btn" type="button" onclick="showLogin()">Login</button>
                 <span class="nav-sep" aria-hidden="true"></span>
                 <a href="../User/user.html?flow=checkvisit" class="nav-link">Check Visit</a>
                 <a href="../User/user.html" class="nav-link nav-link-primary">Get Started</a>
@@ -198,7 +197,6 @@
                     <a href="#services">Services</a>
                     <a href="#faq">FAQ</a>
                 </div>
-
             <div id="contact" class="footer-contact">
             <div class="section-head">
                 <h2>Contact</h2>
@@ -228,6 +226,10 @@
 <div class="contact-details"><h3>Office hours</h3></div></div><div class="svc-bring"><div class="office-hours" id="contactOfficeHours"></div><button class="btn btn-primary btn-sm contact-calendar-button" onclick="UniServeUX.visitorCalendar()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg><span>Office calendar</span></button></div></article>
             </div>
             </div>
+                <div class="footer-col footer-staff">
+                    <h4 class="footer-staff-heading">For Staff</h4>
+                    <button class="footer-staff-login" type="button" onclick="showLogin()">Login</button>
+                </div>
             </div>
             <div class="footer-bottom">
                 <div class="footer-main">

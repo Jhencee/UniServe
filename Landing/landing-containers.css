@@ -401,10 +401,11 @@ body #landing .section-pad,
 body #landing .landing-footer .footer-grid,
 body #landing .landing-footer .footer-bottom { box-sizing:border-box; width:100%; max-width:none; margin-left:0; margin-right:0; padding-left:var(--page-inset); padding-right:var(--page-inset); }
 @media(min-width:851px) {
- body #landing .landing-footer .footer-grid { grid-template-columns:minmax(260px,1.2fr) minmax(120px,.65fr) minmax(420px,1.8fr); gap:clamp(32px,4vw,64px); }
+ body #landing .landing-footer .footer-grid { grid-template-columns:minmax(200px,1.2fr) minmax(100px,.65fr) minmax(380px,1.8fr) minmax(90px,.6fr); gap:clamp(20px,2.5vw,40px); }
  body #landing #contact.footer-contact { grid-column:auto; }
  body #landing #contact.footer-contact .contact-grid { grid-template-columns:minmax(0,1fr) max-content; gap:0 40px; }
  body #landing #contact.footer-contact .contact-grid .contact-card:nth-child(4) { justify-self:end; }
+ body #landing .landing-footer .footer-staff { justify-self:end; }
 }
 @media(max-width:600px) { body #landing { --page-inset:20px; } }
 body #landing #contact.footer-contact .contact-grid .contact-card:nth-child(4) { margin-top:-40px; }
