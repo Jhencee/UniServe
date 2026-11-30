@@ -36,7 +36,7 @@ class AppointmentController extends Controller {
   return $record;
  }
  public function access(Request $r,object $row): void {
-  if($r->bearerToken()){$u=StaffAuth::user($r,'ADMIN');abort_unless(\App\Support\CaseAccess::canViewAppointment($u,$row),403,'Confidential case access and an active unlock are required.');return;}
+  if($r->bearerToken()){$u=StaffAuth::user($r,'ADMIN');abort_unless(\App\Support\CaseAccess::canViewAppointment($u,$row),403,'Confidential case access and an active unlock are required.');if(!$r->isMethod('GET')&&\App\Support\ServicePrivacy::confidential($row->service_key))abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'An assigned and unlocked confidential case is required.');return;}
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }

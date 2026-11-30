@@ -28,7 +28,11 @@ class ServiceOutcome {
     $appointment=DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();
     if($appointment){$txn['attachments']=\App\Http\Controllers\AppointmentController::present($appointment)['attachments']??[];DB::table('shared_transactions')->where('id',$txn['id'])->update(['payload'=>Crypt::encryptString(json_encode($txn))]);}
    }
-   if(\App\Support\ServicePrivacy::confidential($txn['service'])) DB::table('confidential_cases')->insertOrIgnore(['id'=>$txn['id'],'code'=>$txn['code'],'assigned_admin_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
+   if(\App\Support\ServicePrivacy::confidential($txn['service'])) {
+    $source=!empty($q['appointmentId'])?'appointment:'.$q['appointmentId']:'queue:'.$q['id'];
+    $assigned=DB::table('confidential_cases')->where('id',$source)->value('assigned_admin_id');
+    DB::table('confidential_cases')->insertOrIgnore(['id'=>$txn['id'],'code'=>$txn['code'],'assigned_admin_id'=>$assigned,'created_at'=>now(),'updated_at'=>now()]);
+   }
    if(!empty($q['appointmentId']))DB::table('shared_appointments')->where('id',$q['appointmentId'])->update(['status'=>'Completed','updated_at'=>now()]);
   }
  }

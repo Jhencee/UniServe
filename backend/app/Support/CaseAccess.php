@@ -22,7 +22,7 @@ class CaseAccess
             if ($caseId) return self::canEdit($user, $caseId);
             if (($queue['status'] ?? '') === 'Completed') return false;
         }
-        return $appointment->status !== 'Completed' && (bool) ($user->confidential_access ?? false);
+        return $appointment->status !== 'Completed' && self::canEdit($user, 'appointment:'.$appointment->id);
     }
 
     public static function canView(object $user, string $id): bool
@@ -40,7 +40,6 @@ class CaseAccess
     public static function canViewAppointment(object $user, object $appointment): bool
     {
         if (!ServicePrivacy::confidential($appointment->service_key)) return true;
-        if (self::canView($user, 'appointment:'.$appointment->id)) return true;
         if ($appointment->queue_id) {
             $row = DB::table('queues')->where('id', $appointment->queue_id)->first();
             $queue = $row ? QueueData::read($row->portal_payload) : [];
@@ -50,6 +49,16 @@ class CaseAccess
             if ($appointment->status === 'Completed' || ($queue['status'] ?? '') === 'Completed') return false;
         }
         if ($appointment->status === 'Completed') return false;
-        return (bool) ($user->confidential_access ?? false);
+        return self::canView($user, 'appointment:'.$appointment->id);
+    }
+
+    public static function queueCaseId(array $queue): string
+    {
+        return !empty($queue['pickupTransactionId']) ? $queue['pickupTransactionId'] : (!empty($queue['transactionId']) ? $queue['transactionId'] : (!empty($queue['appointmentId']) ? 'appointment:'.$queue['appointmentId'] : 'queue:'.$queue['id']));
+    }
+
+    public static function canHandleQueue(object $user, array $queue): bool
+    {
+        return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::canEdit($user, self::queueCaseId($queue));
     }
 }

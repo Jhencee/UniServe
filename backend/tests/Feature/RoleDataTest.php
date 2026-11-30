@@ -198,6 +198,10 @@ it('visitor tracking returns only the verified owner’s visit',function(){
 it('Admin sees ordinary queue details while confidential intake remains masked until assigned',function(){
  foreach(['admin','head'] as $role){$rows=collect($this->getJson('/api/queue',roleDataHeaders($role))->assertOk()->json('queues'))->keyBy('id');expect($rows['normal']['email'])->toBe('owner@gmail.com');expect($rows['private']['restricted'])->toBeTrue();expect(array_key_exists('email',$rows['private']))->toBeFalse();}
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));$q['assignedAdminId']='head';DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['restricted'])->toBeTrue();
+ DB::table('confidential_cases')->insert(['id'=>'queue:private','code'=>'VIS-PRIVATE','assigned_admin_id'=>'head']);
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['restricted'])->toBeTrue();
+ Cache::put('conf-unlock:head:queue:private:view',true,300);
  $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['email'])->toBe('owner@gmail.com');
 });
 it('Super Admin receives restricted reports and cannot enter Admin records or queue',function(){

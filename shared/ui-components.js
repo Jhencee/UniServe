@@ -79,10 +79,17 @@
       root.toast(result.mailConfigured?'Email queued. A reminder will be sent one day before the appointment.':'Email saved as pending. Configure Gmail credentials and run the notification scheduler to deliver it.',result.mailConfigured?'ok':'err');
     }catch(error){root.toast(esc(error.message),'err');}
   }
+  function notificationSentTime(value) {
+    const raw=String(value||'').trim();
+    const normalized=/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;
+    const date=new Date(normalized);
+    if(!raw||Number.isNaN(date.getTime()))return '';
+    return new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(date)+' (Philippine time)';
+  }
   async function notificationStatus(appt) {
     try {
       const result=await request('/notifications?visitId='+encodeURIComponent(appt.visitId||appt.code));
-      root.openModal('Email delivery details',result.notifications.length?result.notifications.map(n=>`<div class="kv"><span>${esc(n.kind)}</span><span>${esc(String(n.status).toLowerCase()==='superseded'?'Replaced':n.status)}${n.sent_at?' · '+esc(n.sent_at):''}</span></div>`).join(''):'<p>Confirmation emails are queued automatically when the schedule is saved. No email records were found for this visit.</p>',appt.status==='Booked'&&(result.notifications.some(n=>n.status==='failed')||!result.notifications.length)?[{label:'Resend email',cls:'resend-text',action:()=>queueNotification(appt,result.notifications.some(n=>n.kind==='rescheduled')?'rescheduled':'confirmation')}]:[]);
+      root.openModal('Email delivery details',result.notifications.length?result.notifications.map(n=>`<div class="kv"><span>${esc(n.kind)}</span><span>${esc(String(n.status).toLowerCase()==='superseded'?'Replaced':n.status)}${notificationSentTime(n.sent_at)?' · '+esc(notificationSentTime(n.sent_at)):''}</span></div>`).join(''):'<p>Confirmation emails are queued automatically when the schedule is saved. No email records were found for this visit.</p>',appt.status==='Booked'&&(result.notifications.some(n=>n.status==='failed')||!result.notifications.length)?[{label:'Resend email',cls:'resend-text',action:()=>queueNotification(appt,result.notifications.some(n=>n.kind==='rescheduled')?'rescheduled':'confirmation')}]:[]);
     }catch(error){root.toast(esc(error.message),'err');}
   }
   const auditKey='ossuniserve_pending_audit_v1';let syncing=false;

@@ -145,7 +145,7 @@ it('requires staff authentication and an identity check for no-email assisted in
 });
 it('requires resolution and reopening notes and rejects conflicting case edits',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
- $q=readyFlowVisit('incident_report')['queue'];$h=appointmentHeaders();
+ $q=readyFlowVisit('incident_report')['queue'];$h=appointmentHeaders();assignQueueCase($q);
  foreach(['Called','Serving','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],$h);$q=$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],$h)->assertOk()->json('queue');}
  \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$q['transactionId'].':view',true,300);
  $path='/api/service-records/'.$q['transactionId'];
@@ -159,6 +159,37 @@ it('requires resolution and reopening notes and rejects conflicting case edits',
  expect($record['caseStatus'])->toBe('In Progress');expect($record['caseHistory'])->toHaveCount(2);
  unset($change['caseStatus']);$change['revision']=2;$change['escalation']='Normal';$this->patchJson($path,$change,$h)->assertOk();
  $record=collect($this->getJson('/api/service-records',$h)->json('transactions'))->firstWhere('id',$q['transactionId']);expect($record['caseStatus'])->toBe('In Progress');
+});
+it('requires a specific assignment and unlock before handling a confidential appointment',function(){
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
+ $d=appointmentInput();$d['serviceKey']='incident_report';
+ $requirements=json_decode(DB::table('service_catalog')->where('key',$d['serviceKey'])->value('payload'),true)['requirements']??[];
+ $pdf=$d['attachments'][0]['dataUrl'];$d['attachments']=array_map(fn($requirement)=>['name'=>'supporting.pdf','dataUrl'=>$pdf,'requirement'=>$requirement],$requirements);
+ $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');$headers=appointmentHeaders();$id='appointment:'.$a['id'];
+ $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],$headers)->assertForbidden();
+ DB::table('confidential_cases')->insert(['id'=>$id,'code'=>$a['requestReference'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);
+ $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
+ \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$id.':view',true,300);
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],$headers)->assertOk();
+ DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>null]);
+ $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
+});
+it('blocks queue handling after confidential assignment is removed',function(){
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
+ $q=readyFlowVisit('incident_report')['queue'];$case='appointment:'.$q['appointmentId'];
+ DB::table('confidential_cases')->where('id',$case)->update(['assigned_admin_id'=>null]);
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],appointmentHeaders())->assertForbidden();
+ expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting');
+});
+it('makes a confidential appointment available for Super Admin assignment',function(){
+ $d=appointmentInput();$d['serviceKey']='incident_report';
+ $requirements=json_decode(DB::table('service_catalog')->where('key',$d['serviceKey'])->value('payload'),true)['requirements']??[];
+ $pdf=$d['attachments'][0]['dataUrl'];$d['attachments']=array_map(fn($requirement)=>['name'=>'supporting.pdf','dataUrl'=>$pdf,'requirement'=>$requirement],$requirements);
+ $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
+ DB::table('staff_users')->where('id','admin')->update(['role'=>'SUPER_ADMIN']);
+ $cases=$this->getJson('/api/confidential',appointmentHeaders())->assertOk()->json('cases');
+ expect(collect($cases)->firstWhere('id','appointment:'.$a['id'])['assigned_admin_id'])->toBeNull();
 });
 it('delivers document correction notices even when the associated time is past or closed',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
@@ -183,6 +214,11 @@ it('labels pending and confirmed correction notice identifiers correctly',functi
  expect($body)->toContain('Correction needed: Add a date','Request reference: '.$a['requestReference'],'Visit ID: '.$booked['visitId']);
 });
 function appointmentHeaders(){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','admin')->first())];}
+function assignQueueCase(array $queue){
+ $id=empty($queue['appointmentId'])?'queue:'.$queue['id']:'appointment:'.$queue['appointmentId'];
+ DB::table('confidential_cases')->insertOrIgnore(['id'=>$id,'code'=>$queue['visitId'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);
+ \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$id.':view',true,300);
+}
 function appointmentInput(){
  $day=CarbonImmutable::now('Asia/Manila')->startOfDay();$slots=[];
  while(!$slots){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
@@ -215,8 +251,13 @@ function readyFlowVisit(string $service='good_moral'):array{
  $d=appointmentInput();$d['serviceKey']=$service;
  if($service!=='good_moral'){$requirements=json_decode(DB::table('service_catalog')->where('key',$service)->value('payload'),true)['requirements']??[];$pdf=$d['attachments'][0]['dataUrl'];$d['attachments']=array_map(fn($requirement)=>['name'=>'supporting.pdf','dataUrl'=>$pdf,'requirement'=>$requirement],$requirements);if(!$d['attachments'])$d['attachments']=[['name'=>'supporting.pdf','dataUrl'=>$pdf]];}
  $a=test()->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
+ if(\App\Support\ServicePrivacy::confidential($service)){
+  $id='appointment:'.$a['id'];DB::table('confidential_cases')->insert(['id'=>$id,'code'=>$a['requestReference'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);
+  \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$id.':view',true,300);
+ }
  test()->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],appointmentHeaders())->assertOk();
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));
+ if(\App\Support\ServicePrivacy::confidential($service))\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:appointment:'.$a['id'].':view',true,300);
  return test()->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk()->json();
 }
 it('handles a verified document pickup without creating a second transaction',function(){
@@ -485,7 +526,7 @@ it('arranges a follow-up under the same Visit ID and retains uploads',function()
 });
 it('blocks transferring a confidential visit through a public target service',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
- $q=readyFlowVisit('incident_report')['queue'];
+ $q=readyFlowVisit('incident_report')['queue'];assignQueueCase($q);
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'other'],appointmentHeaders())->assertForbidden();
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
@@ -501,7 +542,7 @@ it('flags calendar conflicts and queues a closure notice while retaining the boo
 });
 it('keeps case resolution separate from a completed visit and preserves it on completion retries',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
- $q=readyFlowVisit('incident_report')['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $q=readyFlowVisit('incident_report')['queue'];$h=appointmentHeaders();assignQueueCase($q);$path='/api/queue/'.$q['id'];
  $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
  $this->checkQueueRequirements($q['id'],$h);
  $q=$this->patchJson($path,['status'=>'Completed'],$h)->assertOk()->assertJsonPath('queue.caseStatus','Open')->json('queue');

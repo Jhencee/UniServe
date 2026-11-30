@@ -69,8 +69,13 @@
     if(!record){toast('The linked confidential case is unavailable. Refresh the Visitor Log.','err');return;}
     requireConfUnlock(record,async()=>{await SharedAppointments.reloadRecords();if(state_view==='logbook')await renderVisitorLogbook(true);},'view');
   };
+  window.unlockConfidentialQueue=async function(id){
+    const q=loadDB().queues.find(item=>item.id===id);if(!q)return;
+    const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);
+    await requireConfUnlock({id:caseId,code:q.visitId||q.id,service:q.serviceKey},async()=>{await renderQueueDashboard();},'view');
+  };
   window.requireConfUnlock = async function(record, onOk, scope='view') {
-    if (!record.id.startsWith('appointment:') && !isConfidentialTxn(record)) {onOk();return;}
+    if (!record.id.startsWith('appointment:') && !record.id.startsWith('queue:') && !isConfidentialTxn(record)) {onOk();return;}
     const report=record.id.startsWith('rpt:')||record.id.startsWith('svc:');
     if(report){toast('Print confidential records individually after approval.','err');return;}
     try{await api('/cases/'+encodeURIComponent(record.id)+'/status?scope='+encodeURIComponent(scope));}catch(e){if(e.status===403){requestConfidentialAccess(record,scope);return;}toast(escapeHtml(e.message),'err');return;}

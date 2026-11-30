@@ -24,14 +24,14 @@ class QueueData {
  }
  public static function forStaff(array $q,object $u):array {
   if(!\App\Support\ServicePrivacy::confidential($q['serviceKey']??''))return array_replace($q,['requirementReadiness'=>self::requirements($q)]);
-  $allowed=$u->confidential_access??false;
-  $caseId=$q['transactionId']??null;
+  $allowed=false;
+  $caseId=$q['pickupTransactionId']??$q['transactionId']??null;
   if(!$caseId&&($q['status']??'')==='Completed'&&Schema::hasTable('shared_transactions'))$caseId=\Illuminate\Support\Facades\DB::table('shared_transactions')->where('queue_id',$q['id']??'')->value('id');
   if($caseId){
    $q['transactionId']=$caseId;
    $allowed=CaseAccess::canView($u,$caseId);
-  }else $allowed=($q['status']??'')!=='Completed'&&$allowed&&($q['assignedAdminId']??null)===$u->id;
-  if(!$allowed)$q=array_intersect_key($q,array_flip(['id','visitId','number','status','caseStatus','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','transactionId','appointmentId','visitorLogId','isSenior','isPWD','shared']))+['name'=>'Restricted record','restricted'=>true];
+  }else $allowed=($q['status']??'')!=='Completed'&&CaseAccess::canView($u,CaseAccess::queueCaseId($q));
+  if(!$allowed)$q=array_intersect_key($q,array_flip(['id','visitId','number','status','caseStatus','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','transactionId','pickupTransactionId','appointmentId','visitorLogId','isSenior','isPWD','shared']))+['name'=>'Restricted record','restricted'=>true];
   if(empty($q['restricted']))$q['requirementReadiness']=self::requirements($q);
   return $q;
  }

@@ -31,7 +31,7 @@ class QueueController extends Controller
         $actor=StaffAuth::user($r,'ADMIN');\App\Support\QueueDayClosure::run();\App\Support\Availability::requireOpen();
         $queue=DB::transaction(function()use($actor){
             \App\Support\VisitFlow::requireCounter($actor);
-            $rows=DB::table('queues')->where('status','Waiting')->lockForUpdate()->get()->map(fn($row)=>\App\Support\QueueData::read($row->portal_payload))->filter(fn($q)=>!\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||($actor->confidential_access??false))->filter(fn($q)=>($q['source']??'')!=='Appointment'||empty($q['scheduledAt'])||!\Carbon\CarbonImmutable::parse($q['scheduledAt'])->isFuture())->all();
+            $rows=DB::table('queues')->where('status','Waiting')->lockForUpdate()->get()->map(fn($row)=>\App\Support\QueueData::read($row->portal_payload))->filter(fn($q)=>\App\Support\CaseAccess::canHandleQueue($actor,$q))->filter(fn($q)=>($q['source']??'')!=='Appointment'||empty($q['scheduledAt'])||!\Carbon\CarbonImmutable::parse($q['scheduledAt'])->isFuture())->all();
             usort($rows,function($a,$b){$key=fn($q)=>[empty($q['isSenior'])&&empty($q['isPWD'])?1:0,($q['source']??'')==='Appointment'?0:1,$q['queueEnteredAt']??$q['scheduledAt']??$q['createdAt']];return $key($a)<=>$key($b);});
             abort_unless(count($rows),409,'No visit is ready to be called.');$q=$rows[0];$q['status']='Called';$q['calledAt']=now()->toIso8601String();$q['assignedAdminId']=$actor->id;$q['assignedAdminName']=$actor->full_name;
             DB::table('queues')->where('id',$q['id'])->update(['status'=>'Called','assigned_admin_id'=>$actor->id,'assigned_admin_name'=>$actor->full_name,'called_at'=>now(),'portal_payload'=>\App\Support\QueueData::write($q)]);
@@ -253,7 +253,7 @@ class QueueController extends Controller
                 $appointment=DB::table('shared_appointments')->where('id',$stored['appointmentId'])->first();
                 abort_if($appointment&&in_array($appointment->status,['Requested','Booked']),409,'Another visit is already being arranged. Use the appointment to schedule or check in this visitor.');
             }
-            if(\App\Support\ServicePrivacy::confidential($stored['serviceKey']??''))abort_unless($actor->confidential_access??false,403,'Confidential access required to handle the original visit.');
+            if(\App\Support\ServicePrivacy::confidential($stored['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$stored),403,'An assigned and unlocked confidential case is required.');
             if(!empty($stored['transactionId'])&&\App\Support\ServicePrivacy::confidential($stored['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canView($actor,$stored['transactionId']),403,'Confidential case access and an active unlock are required.');
             if(in_array($row->status,['Completed','Cancelled'])){
                 abort_if(isset($data['serviceKey'])&&$data['serviceKey']!==($stored['serviceKey']??null),409,'An ended visit cannot change service.');
@@ -296,7 +296,7 @@ class QueueController extends Controller
                 if(!empty($queue['appointmentId']))DB::table('shared_appointments')->where('id',$queue['appointmentId'])->update(['status'=>'Cancelled','updated_at'=>now()]);
                 if(!empty($queue['appointmentId'])){ $appointment=DB::table('shared_appointments')->where('id',$queue['appointmentId'])->first();if($appointment)\App\Support\AppointmentNotifications::cancellation($appointment,$actor); }
             }
-            if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless($actor->confidential_access??false,403,'Confidential access required to handle this visit.');
+            if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$queue),403,'An assigned and unlocked confidential case is required.');
             if ($data['status']==='Called' && $queue['source']==='Appointment' && !empty($queue['scheduledAt'])) abort_if(\Carbon\CarbonImmutable::parse($queue['scheduledAt'])->isFuture(),409,'This appointment is scheduled for a later time.');
             if (in_array($row->status,['Completed','Cancelled']) && $data['status']!==$row->status) abort(409,'This visit has already ended.');
             if ($data['status']==='Serving' && !in_array($row->status,['Called','Serving'])) abort(409,'Call the visitor before beginning service.');
@@ -369,7 +369,7 @@ class QueueController extends Controller
             abort_unless(in_array($row->status,['Waiting','Called','Serving','Skipped','Unfinished']),409,'This visit has already ended.');
             abort_if($row->assigned_admin_id&&$row->assigned_admin_id!==$actor->id&&in_array($row->status,['Called','Serving']),409,'Another Admin is handling this visit.');
             $q=\App\Support\QueueData::read($row->portal_payload);
-            if(\App\Support\ServicePrivacy::confidential($q['serviceKey']))abort_unless($actor->confidential_access??false,403,'Confidential access required.');
+            if(\App\Support\ServicePrivacy::confidential($q['serviceKey']))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$q),403,'An assigned and unlocked confidential case is required.');
             if($row->status!=='Unfinished')\App\Support\VisitFlow::archiveStep($q,$actor,'Another visit requested');
             \App\Support\VisitFlow::closeLog($q,'Another visit requested');
             $q['status']='Unfinished';$q['unfinishedAt']=now()->toIso8601String();$q['followUpReason']=$d['reason'];

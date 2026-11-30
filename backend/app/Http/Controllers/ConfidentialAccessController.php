@@ -49,6 +49,15 @@ class ConfidentialAccessController extends Controller {
         $u=StaffAuth::user($r);
         abort_unless(in_array($u->role,['ADMIN','SUPER_ADMIN'],true),403);
         $approver=$u->role==='SUPER_ADMIN';
+        if($approver){
+            foreach(\Illuminate\Support\Facades\Schema::hasTable('shared_appointments')?DB::table('shared_appointments')->whereIn('status',['Requested','Booked','Checked-in','No-show','Unfinished'])->get(['id','visit_id','service_key']):[] as $appointment){
+                if(\App\Support\ServicePrivacy::confidential($appointment->service_key))DB::table('confidential_cases')->insertOrIgnore(['id'=>'appointment:'.$appointment->id,'code'=>$appointment->visit_id,'created_at'=>now(),'updated_at'=>now()]);
+            }
+            foreach(\Illuminate\Support\Facades\Schema::hasTable('queues')?DB::table('queues')->whereIn('status',['Waiting','Called','Serving','Skipped','Unfinished'])->get(['id','portal_payload']):[] as $row){
+                $queue=\App\Support\QueueData::read($row->portal_payload);
+                if(empty($queue['appointmentId'])&&empty($queue['transactionId'])&&\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))DB::table('confidential_cases')->insertOrIgnore(['id'=>'queue:'.$row->id,'code'=>$queue['visitId']??$row->id,'created_at'=>now(),'updated_at'=>now()]);
+            }
+        }
         $q=DB::table('confidential_requests as r')->join('staff_users as u','u.id','=','r.requester_id')->join('confidential_cases as c','c.id','=','r.case_id');
         if (!$approver) $q->where('r.requester_id',$u->id);
         return response()->json(['approver'=>$approver,'requests'=>$q->select('r.*','u.full_name as requester_name','c.code')->orderByDesc('r.created_at')->limit(200)->get(),
@@ -79,6 +88,13 @@ class ConfidentialAccessController extends Controller {
             $appointment=DB::table('shared_appointments')->where('id',substr($d['caseId'],12))->first();
             abort_unless($appointment && \App\Support\ServicePrivacy::confidential($appointment->service_key),404,'Confidential appointment not found.');
             DB::table('confidential_cases')->insertOrIgnore(['id'=>$d['caseId'],'code'=>$appointment->visit_id,'created_at'=>now(),'updated_at'=>now()]);
+        }
+        if(str_starts_with($d['caseId'],'queue:')) {
+            abort_unless($d['scope']==='view',422,'Queue requests are for viewing.');
+            $row=DB::table('queues')->where('id',substr($d['caseId'],6))->first();
+            $queue=$row?\App\Support\QueueData::read($row->portal_payload):[];
+            abort_unless($row && \App\Support\ServicePrivacy::confidential($queue['serviceKey']??''),404,'Confidential visit not found.');
+            DB::table('confidential_cases')->insertOrIgnore(['id'=>$d['caseId'],'code'=>$queue['visitId']??$row->id,'created_at'=>now(),'updated_at'=>now()]);
         }
         abort_unless(DB::table('confidential_cases')->where('id',$d['caseId'])->exists(),404);
         $id=(string)Str::uuid();
