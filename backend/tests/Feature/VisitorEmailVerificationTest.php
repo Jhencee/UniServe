@@ -24,33 +24,12 @@ it('queues Gmail codes and prevents immediate resend', function () {
     Cache::flush();
 });
 
-it('requires a visitor Turnstile check before queuing Gmail codes',function(){
+it('queues a visitor code without a Cloudflare challenge',function(){
     Cache::flush(); Queue::fake();
-    config(['services.turnstile.enabled'=>true,'services.turnstile.site_key'=>'public','services.turnstile.secret_key'=>'private','services.turnstile.hostnames'=>['campus.example'],'mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
-    \Illuminate\Support\Facades\Http::fake(['challenges.cloudflare.com/*'=>\Illuminate\Support\Facades\Http::response(['success'=>true,'action'=>'visitor-code','hostname'=>'campus.example'])]);
-    $this->postJson('/api/history/code',['email'=>'secure@gmail.com'])->assertUnprocessable();
-    Queue::assertNothingPushed();
-    \Illuminate\Support\Facades\Http::assertNothingSent();
-    $this->postJson('/api/history/code',['email'=>'secure@gmail.com','turnstileToken'=>'visitor-token'])->assertOk();
+    config(['services.turnstile.enabled'=>true,'mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
+    \Illuminate\Support\Facades\Http::fake();
+    $this->postJson('/api/history/code',['email'=>'secure@gmail.com'])->assertOk();
     Queue::assertPushed(\App\Jobs\SendVerificationCode::class);
+    \Illuminate\Support\Facades\Http::assertNothingSent();
     Cache::flush();
-});
-
-it('rejects failed expired or mismatched visitor security checks',function($check){
-    Cache::flush(); Queue::fake();
-    config(['services.turnstile.enabled'=>true,'services.turnstile.site_key'=>'public','services.turnstile.secret_key'=>'private','services.turnstile.hostnames'=>['campus.example']]);
-    \Illuminate\Support\Facades\Http::fake(['challenges.cloudflare.com/*'=>\Illuminate\Support\Facades\Http::response($check)]);
-    $this->postJson('/api/history/code',['email'=>'secure@gmail.com','turnstileToken'=>'bad-token'])->assertUnprocessable();
-    Queue::assertNothingPushed();
-})->with([
-    [['success'=>false,'error-codes'=>['timeout-or-duplicate']]],
-    [['success'=>true,'action'=>'staff-login','hostname'=>'campus.example']],
-    [['success'=>true,'action'=>'visitor-code','hostname'=>'wrong.example']],
-]);
-
-it('does not send codes when visitor verification is unavailable',function(){
-    Queue::fake();
-    config(['services.turnstile.enabled'=>true,'services.turnstile.site_key'=>'public','services.turnstile.secret_key'=>null]);
-    $this->postJson('/api/history/code',['email'=>'secure@gmail.com','turnstileToken'=>'token'])->assertStatus(503);
-    Queue::assertNothingPushed();
 });

@@ -20,3 +20,13 @@ test('dashboard automatically retries the queue after loading current records',a
  const start=api.indexOf('    renderDashboard=async function(){'),end=api.indexOf('    const originalReports=',start);vm.runInContext(api.slice(start,end),c);
  const pending=c.renderDashboard();await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,2);assert.equal(rendered.at(-1).records,'ready');assert.equal(rendered.at(-1).appointments,'ready');assert.equal(rendered.at(-1).queue,'loading');finish();await pending;assert.equal(rendered.at(-1).queue,'ready');
 });
+test('reports start queue, records and appointment reads together',async()=>{
+ const api=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');
+ const started=[],finish={};
+ const pending=name=>{started.push(name);return new Promise(resolve=>{finish[name]=resolve;});};
+ let rendered=false;
+ const c={state_view:'reports',loadSharedQueue:()=>pending('queue'),records:()=>pending('records'),request:()=>pending('appointments'),cache(){},originalReports:async queue=>{assert.equal(await queue,true);rendered=true;},toast(){throw Error('unexpected error');},escapeHtml:String};vm.createContext(c);
+ const start=api.indexOf('    renderReports=async function()'),end=api.indexOf('    renderTransactions=',start);vm.runInContext(api.slice(start,end),c);
+ const result=c.renderReports();assert.deepEqual(started,['queue','records','appointments']);
+ finish.records();finish.appointments({});finish.queue();await result;assert.equal(rendered,true);
+});

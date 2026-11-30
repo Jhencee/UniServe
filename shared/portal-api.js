@@ -179,8 +179,7 @@
   }
   if(staff&&typeof saveSettings==='function'){
     async function overview(){
-      if(state_view==='reports'&&typeof refreshSystemReportRecovery==='function')await refreshSystemReportRecovery();
-      const [result,catalog]=await Promise.all([request('/reports'),request('/services'),refreshPortalSettings(),typeof refreshAdmins==='function'?refreshAdmins():Promise.resolve()]);
+      const [result,catalog]=await Promise.all([request('/reports'),request('/services?metadata=1'),refreshPortalSettings(),typeof refreshAdmins==='function'?refreshAdmins():Promise.resolve(),state_view==='reports'&&typeof refreshSystemReportRecovery==='function'?refreshSystemReportRecovery():Promise.resolve()]);
       const db=loadDB();
       if(result.activityLog)serverAudit=result.activityLog;
       for(const key of ['activityLog','transactions','appointments','queues'])if(Array.isArray(result[key]))db[key]=result[key];
@@ -204,7 +203,7 @@
     const oldAudit=renderActivityLog;
     renderActivityLog=async function(){if(typeof renderCentralAudit==='function'){document.getElementById('content').innerHTML='';centralAuditPage=1;await renderCentralAudit();return;}try{let result=await request('/audit');const db=loadDB();db.activityLog=result.data.map(e=>({id:e.id,user:e.actor_name,role:'Staff',action:e.action,category:e.category,target:e.target,changes:e.changes,ts:e.created_at}));saveDB(db);oldAudit();}catch(e){toast(escapeHtml(e.message),'err');}};
     const oldSettings=renderSettings;
-    renderSettings=async function(){try{const data=await request('/settings');settingsRevision=data.revision;cache(data);await overview();oldSettings();}catch(e){toast(escapeHtml(e.message),'err');}};
+    renderSettings=async function(){try{await overview();if(state_view==='settings')oldSettings();}catch(e){if(state_view==='settings')toast(escapeHtml(e.message),'err');}};
     saveSettings=async function(){try{const db=loadDB(),s={...db.systemSettings,orgName:document.getElementById('stOrg').value,supportEmail:document.getElementById('stEmail').value,supportPhone:document.getElementById('stPhone').value,maintenanceMode:document.getElementById('stMaint').checked,allowParallelService:document.getElementById('stParallel').checked,appointmentOffices:[...new Set(document.getElementById('stAppointmentOffices').value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean))],appointmentSlotCapacity:Number(document.getElementById('stSlotCapacity').value),sessionTimeout:Number(document.getElementById('stTimeout').value),gracePeriodMinutes:Number(document.getElementById('stGraceMin').value),noShowThresholdMinutes:Number(document.getElementById('stNoShowMin').value),queuePrefixStudent:document.getElementById('stQPrefixStudent').value.toUpperCase(),queuePrefixGuest:document.getElementById('stQPrefixGuest').value.toUpperCase()};const data=await request('/settings','PUT',{settings:s,revision:settingsRevision});settingsRevision=data.revision;cache(data);if(typeof markSuperSettingsSaved==='function')markSuperSettingsSaved();toast(s.maintenanceMode?'Settings saved. Maintenance mode is on; new visits are unavailable.':'Settings saved. Maintenance mode is off.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
   }
   if(staff&&typeof renderMessages==='function'){

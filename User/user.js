@@ -1619,7 +1619,7 @@ function renderHistoryStep() {
   const head=f.step!=='verified' ? `<div class="modal-head"><h3>Verify your email</h3><button type="button" class="close-x" aria-label="Cancel verification" onclick="${f.step==='code'?'changeHistoryEmail()':'visitorSectionBack()'}">&times;</button></div>` : `<div class="chat-contact-head"><h3>Your visit history</h3><p>Visits associated with ${escapeHtml(f.email)}</p></div>`;
   const error='<div class="field-error" id="historyInlineError" role="alert" hidden></div>';
   let body='';
-  if(f.step==='email')body=`<div class="modal-body"><p class="field-hint">Verify your email to view your past visits.</p><div class="field"><label for="hsEmail">Email</label><input id="hsEmail" type="email" autocomplete="email" placeholder="name@gmail.com" value="${escapeHtml(f.email)}" aria-describedby="historyInlineError" onkeydown="if(event.key==='Enter')sendHistoryCode()">${error}</div>${VisitorTurnstile.markup('historySecurity')}<p class="field-hint">Use the email address you provided when starting your visit.</p></div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="visitorSectionBack()">Cancel</button><button type="button" id="historySendCodeButton" class="btn btn-primary" onclick="sendHistoryCode()">Send Code</button></div>`;
+  if(f.step==='email')body=`<div class="modal-body"><p class="field-hint">Verify your email to view your past visits.</p><div class="field"><label for="hsEmail">Email</label><input id="hsEmail" type="email" autocomplete="email" placeholder="name@gmail.com" value="${escapeHtml(f.email)}" aria-describedby="historyInlineError" onkeydown="if(event.key==='Enter')sendHistoryCode()">${error}</div><p class="field-hint">Use the email address you provided when starting your visit.</p></div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="visitorSectionBack()">Cancel</button><button type="button" id="historySendCodeButton" class="btn btn-primary" onclick="sendHistoryCode()">Send Code</button></div>`;
   else if(f.step==='code')body=`<div class="modal-body"><div class="history-code-note"><p>A verification code has been requested for ${escapeHtml(f.email)}.</p></div><div class="field history-code-field"><label class="verification-code-label" for="hsCode">Verification code</label><input id="hsCode" class="verification-code-input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="historyInlineError" oninput="clearHistoryCodeError(this)" onkeydown="if(event.key==='Enter')verifyHistoryCode()">${error}</div><div class="history-resend-row"><button class="btn btn-ghost btn-sm resend-text" onclick="resendHistoryCode()">Resend code</button></div></div><div class="modal-foot"><button class="btn btn-ghost" onclick="changeHistoryEmail()">Cancel</button><button id="hsVerifyButton" class="btn btn-primary history-verify-button" onclick="verifyHistoryCode()">Verify</button></div>`;
   else {
     const db=loadDB(),rows=visitorHistoryFor(db,f.email);
@@ -1630,7 +1630,6 @@ function renderHistoryStep() {
     body+='<div class="visitor-history-footer"><button class="btn btn-ghost btn-sm" onclick="openVisitorSessions()">Manage sessions</button><button class="btn btn-ghost btn-sm" onclick="changeHistoryEmail()">Use a different email</button></div>';
   }
   wrap.innerHTML=`<div class="card card-pad visitor-page-wrap history-page${f.step!=='verified'?' history-code-page':''}">${head}${body}</div>`;
-  if(f.step==='email')VisitorTurnstile.mount('historySecurity');
   if(f.step==='code')window.CodeCooldown?.bind(document.querySelector('#visitorContent button[onclick="resendHistoryCode()"]'),'visitor:'+f.email);
   document.getElementById(f.step==='code'?'hsCode':'hsEmail')?.focus();
 }
@@ -1656,10 +1655,7 @@ async function issueHistoryCode() {
   const sendButton=document.getElementById('historySendCodeButton');
   if(sendButton)sendButton.textContent='Preparing code...';
   try {
-    const turnstileToken=await VisitorTurnstile.getToken('historySecurity');
-    let result;
-    try { result=await UniServeUX.request('/history/code','POST',{email:f.email,turnstileToken}); }
-    finally { VisitorTurnstile.reset('historySecurity'); }
+    const result=await UniServeUX.request('/history/code','POST',{email:f.email});
     if (historyFlow !== f) return false;
     f.challengeId = result.challengeId; f.expiresAt = Date.now()+result.expiresIn*1000; f.sentAt = Date.now(); f.attempts=0;
     window.CodeCooldown?.start('visitor:'+f.email);
@@ -1681,7 +1677,7 @@ async function sendHistoryCode() {
 async function resendHistoryCode() {
   const f=historyFlow,wait=f.sentAt+HISTORY_RESEND_COOLDOWN_MS-Date.now();
   if(wait>0){visitorFormError(`Please wait ${Math.ceil(wait/1000)} seconds before requesting a new code.`,'historyInlineError');return;}
-  openModal('Resend verification code', '<p class="field-hint">Send a new code to '+escapeHtml(f.email)+'.</p>'+VisitorTurnstile.markup('historySecurity'),[
+  openModal('Resend verification code', '<p class="field-hint">Send a new code to '+escapeHtml(f.email)+'.</p>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Send code',cls:'btn-primary',action:async()=>{
       if(historyFlow!==f)return;
@@ -1689,7 +1685,6 @@ async function resendHistoryCode() {
       closeModal();toast('A new verification code has been requested for '+escapeHtml(f.email)+'.','ok');renderHistoryStep();
     }}
   ]);
-  VisitorTurnstile.mount('historySecurity');
 }
 function clearVisitorIdentity() {
   window.replacementFiles?.clear();window.replacementPickerVisit=null;

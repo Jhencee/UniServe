@@ -1,5 +1,5 @@
 (() => {
-  let config,widget,token='',loading,scriptLoading;
+  let config,widget,token='',loading,scriptLoading,configLoading;
   const box=()=>document.getElementById('loginTurnstile');
   const status=()=>document.getElementById('loginTurnstileStatus');
   const retry=()=>document.getElementById('loginTurnstileRetry');
@@ -12,6 +12,14 @@
     }).catch(error=>{scriptLoading=null;throw error;});
     return scriptLoading;
   }
+  function loadConfig(){
+    if(config)return Promise.resolve(config);
+    if(!configLoading)configLoading=(async()=>{
+      const response=await fetch(UniServeConfig.apiBase+'/login/challenge',{headers:{Accept:'application/json'},signal:AbortSignal.timeout(20000)});
+      const result=await response.json();if(!response.ok)throw Error(result.message||'Cannot load the security check.');config=result;return result;
+    })().finally(()=>{configLoading=null;});
+    return configLoading;
+  }
   async function init(){
     if(loading)return loading;
     loading=(async()=>{
@@ -20,10 +28,7 @@
       if(retry())retry().hidden=true;
       // Start the script and configuration request together; the server still decides whether verification is required.
       const scriptResult=loadCloudflare().then(()=>null,error=>error);
-      if(!config){
-        const response=await fetch(UniServeConfig.apiBase+'/login/challenge',{headers:{Accept:'application/json'},signal:AbortSignal.timeout(20000)});
-        const result=await response.json();if(!response.ok)throw Error(result.message||'Cannot load the security check.');config=result;
-      }
+      await loadConfig();
       if(!config.enabled){box().hidden=true;return;}
       if(window.location?.protocol==='file:')throw Error('Open UniServe using its website address to complete sign-in verification. A downloaded HTML file cannot complete this check.');
       const scriptError=await scriptResult;if(scriptError)throw scriptError;
@@ -48,6 +53,7 @@
     try{await loading;}finally{loading=null;}
   }
   window.LoginTurnstile={
+    warmup(){loadCloudflare().catch(()=>{});loadConfig().catch(()=>{});},
     async init(){try{await init();}catch(e){box().hidden=false;status().textContent=e.name==='TimeoutError'?'Security check took too long to load. Please try again.':e.message;if(retry())retry().hidden=false;}},
     async getToken(){await init();if(config.enabled&&!token)throw Error('Complete the security check before signing in.');return token;},
     reset(){token='';if(widget!==undefined&&window.turnstile)window.turnstile.reset(widget);},

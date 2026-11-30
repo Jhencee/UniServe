@@ -52,7 +52,7 @@
   }
   function verify(onSuccess, context={}) {
     const description=context.purpose==='submission'?'Verify the email in your details before submitting. We will email you a six-digit code.':context.purpose==='cancellation'?'To cancel your appointment, verify its email address. We will email you a six-digit verification code.':context.purpose==='chat'?'Verify your email to send a question or concern to OSS, or reopen your conversation.':'Verify your email to securely access your visits and requests.';
-    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@gmail.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>${VisitorTurnstile.markup('appointmentSecurity')}`,[
+    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@gmail.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>`,[
       {label:'Cancel',cls:'btn-ghost',action:closeModal},
       {label:'Send Code',cls:'btn-primary',action:async()=>{
         const input=document.getElementById('appointmentEmail');
@@ -72,10 +72,7 @@
         button.disabled=true;button.textContent='Sending…';
         status.textContent='Requesting your verification code…';
         try {
-          const turnstileToken=await VisitorTurnstile.getToken('appointmentSecurity');
-          let challenge;
-          try { challenge=await request('/history/code','POST',{email,turnstileToken}); }
-          finally { VisitorTurnstile.reset('appointmentSecurity'); }
+          const challenge=await request('/history/code','POST',{email});
           window.CodeCooldown?.start(cooldownKey);
           openModal('Verify your email', `<p class="field-hint">A verification code has been requested for ${escapeHtml(email)}.</p><div class="field"><label class="verification-code-label" for="appointmentCode">Verification code</label><input id="appointmentCode" class="verification-code-input" placeholder="000000" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div><div id="appointmentResend" style="display:flex;justify-content:center;margin-top:12px"></div>`,[
             {label:'Cancel',cls:'btn-ghost',action:closeModal},
@@ -95,7 +92,6 @@
         finally{if(button.isConnected){button.disabled=false;button.textContent='Send Code';}}
       }}
     ]);
-    VisitorTurnstile.mount('appointmentSecurity');
     const emailInput=document.getElementById('appointmentEmail');
     const bindSend=()=>window.CodeCooldown?.bind(document.getElementById('modalBtn1'),'visitor:'+emailInput.value.trim(),'Send Code');
     emailInput.addEventListener('input',bindSend);bindSend();
@@ -301,17 +297,18 @@
       const version=++dashboardFetchVersion,availability={queue:'loading',appointments:'loading',records:'loading'};
       window.adminDashboardAvailability=availability;
       window.adminDashboardLoading=true;
-      const update=()=>{if(state_view==='dashboard'&&version===dashboardFetchVersion)originalDashboard();};
+      const hasSnapshot=!!document.querySelector?.('.staff-page-snapshot');
+      const update=(finished=false)=>{if(state_view==='dashboard'&&version===dashboardFetchVersion&&(!hasSnapshot||finished))originalDashboard();};
       update();
       const settle=async(key,operation)=>{try{await operation();availability[key]='ready';}catch(_){availability[key]='failed';}update();};
       try { await Promise.all([
         settle('records',()=>records()),
         settle('appointments',async()=>cache(await request('/appointments?metadata=1','GET',undefined,{signal:AbortSignal.timeout(30000)}))),
         settle('queue',async()=>{try{await loadSharedQueue();}catch(_){await loadSharedQueue();}})
-      ]); } finally { if(version===dashboardFetchVersion)window.adminDashboardLoading=false; }
+      ]); } finally { if(version===dashboardFetchVersion){window.adminDashboardLoading=false;if(hasSnapshot)update(true);} }
     };
     const originalReports=renderReports;
-    renderReports=async function(){try{await Promise.all([records(),request('/appointments?metadata=1').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
+    renderReports=async function(){const queueRefresh=loadSharedQueue().then(()=>true,()=>false);try{await Promise.all([records(),request('/appointments?metadata=1').then(cache)]);if(state_view==='reports')await originalReports(queueRefresh);}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
     renderVisitorLogbook=async function(keep,initial=false){
       const pending=initial||!document.getElementById('logBody');

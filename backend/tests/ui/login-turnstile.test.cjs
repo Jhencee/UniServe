@@ -1,4 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+test('warming up shares the pending configuration request with sign-in',async()=>{
+ let finish,requests=0,renders=0;
+ const elements={loginTurnstile:{hidden:true},loginTurnstileStatus:{textContent:''},loginTurnstileRetry:{hidden:true}};
+ const c={window:{turnstile:{render:()=>{renders++;return 1;}}},AbortSignal,UniServeConfig:{apiBase:'/api'},fetch:()=>{requests++;return new Promise(resolve=>finish=resolve);},document:{getElementById:id=>elements[id],documentElement:{dataset:{}}}};
+ vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/login-turnstile.js'),'utf8'),c);
+ c.window.LoginTurnstile.warmup();const pending=c.window.LoginTurnstile.init();assert.equal(requests,1);finish({ok:true,json:async()=>({enabled:true,siteKey:'public'})});await pending;assert.equal(renders,1);
+});
 test('Cloudflare starts loading while the configuration request is pending',async()=>{
  let finishConfig,scriptStarted=false;
  const elements={loginTurnstile:{hidden:true},loginTurnstileStatus:{textContent:''},loginTurnstileRetry:{hidden:true}};

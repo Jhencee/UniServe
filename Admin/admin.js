@@ -761,7 +761,7 @@ let staffNavigationVersion=0;
 // Keep only previously rendered page HTML in this tab, never in browser storage.
 const staffPageSnapshots=new Map();
 function saveStaffPageSnapshot(key,content) {
-  if(!['queue','appointments','calendar','logbook','transactions','messages','feedback','services','reports','notifications'].includes(key))return;
+  if(!['dashboard','queue','appointments','calendar','logbook','transactions','messages','feedback','services','reports','notifications'].includes(key))return;
   // Do not retain screens while confidential records are unlocked.
   if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return;}
   if(!content.cloneNode||content.querySelector('.staff-page-pending, [role="alert"], .err-box'))return;
@@ -2288,10 +2288,10 @@ async function deleteService(key) {
 }
 
 let reportPeriod = 'Daily';
-async function renderReports() {
+async function renderReports(queueRefresh) {
   const reportDb = loadDB(); if (sweepNoShows(reportDb)) saveDB(reportDb);
   let reportRefreshFailed = false;
-  try { await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
+  try { if(queueRefresh){if(!await queueRefresh)reportRefreshFailed=true;}else await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
     <div class="card reports-page"><section class="reports-controls no-print"><div class="reports-filter"><span class="reports-filter-label">Report period</span><div class="subnav" aria-label="Report period">${['Daily', 'Weekly', 'Monthly', 'Quarterly'].map(p => `<button class="${p===reportPeriod?'active':''}" aria-pressed="${p===reportPeriod}" onclick="setReportPeriod('${p}',this)">${p}</button>`).join('')}</div><p id="reportRange" class="field-hint"></p></div><div class="reports-heading"><div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="downloadReportExcel()">${icon('download', 14)} Download Excel</button></div></div></section>
