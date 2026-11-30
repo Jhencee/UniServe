@@ -5,7 +5,7 @@ function setup(request){
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf("  if(staff&&typeof renderNotifications==='function')"),source.indexOf('  let realtimeRefreshBusy=')),c);return {c,calls};
 }
 test('notifications refresh appointment and record data before rendering',async()=>{
- const {c,calls}=setup();await c.renderNotifications();assert.ok(calls.includes('/appointments'));assert.ok(calls.includes('records'));assert.ok(calls.indexOf('fresh-waitlist')<calls.indexOf('render'));
+ const {c,calls}=setup();await c.renderNotifications();assert.ok(calls.includes('/appointments?metadata=1'));assert.ok(calls.includes('records'));assert.ok(calls.indexOf('fresh-waitlist')<calls.indexOf('render'));
 });
 test('a late notification response cannot redraw another staff screen',async()=>{
  let resolve;const {c,calls}=setup(()=>new Promise(r=>resolve=r));const pending=c.renderNotifications();c.state_view='messages';resolve({appointments:[{earlierSlotOptIn:true}]});await pending;assert.ok(!calls.includes('render'));

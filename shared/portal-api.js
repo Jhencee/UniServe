@@ -103,7 +103,7 @@
     function refreshNotificationData(){
       if(!notificationDataRefresh)notificationDataRefresh=Promise.all([
         refreshAccessApprovals(),
-        SharedAppointments.request('/appointments').then(SharedAppointments.cache),
+        SharedAppointments.request('/appointments?metadata=1').then(SharedAppointments.cache),
         SharedAppointments.reloadRecords()
       ]).finally(()=>{notificationDataRefresh=null;});
       return notificationDataRefresh;
