@@ -244,11 +244,24 @@ function saveDB(s) {
   }
 }
 let sharedQueueLoading = false;
+let sharedQueueFetch = null;
+function fetchSharedQueue(reuse = false) {
+  const token = loadSession().token || '';
+  if (reuse && sharedQueueFetch && sharedQueueFetch.token === token) return sharedQueueFetch.promise;
+  const entry = { token };
+  entry.promise = (async () => {
+    const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + token } });
+    const result = await response.json();
+    if (!response.ok) { const error = new Error(result.message || 'Could not load the queue.'); error.status = response.status; throw error; }
+    return result;
+  })().finally(() => { if (sharedQueueFetch === entry) sharedQueueFetch = null; });
+  sharedQueueFetch = entry;
+  return entry.promise;
+}
 async function loadSharedQueue() {
   const snapshotsAtStart = new Map(sharedQueueSnapshot);
-  const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') } });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.message || 'Could not load the queue.');
+  const response = await fetchSharedQueue();
+  const result = { ...response, queues: [...response.queues] };
   const db = loadDB();
   // A read started before a confirmed action must not restore its older status.
   result.queues = result.queues.map(q => {

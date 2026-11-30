@@ -9,7 +9,7 @@ test('an in-flight queue refresh cannot restore Serving after completion is conf
   localStorage:{setItem:(key,value)=>{db=JSON.parse(value);}},
   fetch:()=>new Promise(resolve=>{resolveRead=resolve;})};
  vm.createContext(c);
- vm.runInContext('const sharedQueueSnapshot=new Map();'+source.slice(source.indexOf('async function loadSharedQueue()'),source.indexOf('function loadSession()')),c);
+ vm.runInContext('const sharedQueueSnapshot=new Map();'+source.slice(source.indexOf('let sharedQueueFetch = null;'),source.indexOf('function loadSession()')),c);
  c.serving=serving;c.completed=completed;
  vm.runInContext("sharedQueueSnapshot.set('q',JSON.stringify(serving))",c);
  const pending=c.loadSharedQueue();

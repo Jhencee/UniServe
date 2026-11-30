@@ -30,11 +30,8 @@
     const token=loadSession().token;if(!token)return;
     busy=true;
     try{
-      const response=await fetch((globalThis.UniServeConfig?.apiBase||'/api')+'/queue',{headers:{Accept:'application/json',Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
-      if(response.status===401){stop();return;}
-      if(!response.ok)throw Error('Queue unavailable');
-      const result=await response.json();if(!stopped)update(result.queues||[]);
-    }catch(_){}finally{busy=false;}
+      const result=await fetchSharedQueue(true);if(!stopped)update(result.queues||[]);
+    }catch(error){if(error.status===401)stop();}finally{busy=false;}
   }
   async function toggle(){enabled=!enabled;localStorage.setItem(key,enabled?'on':'off');paint();try{await unlock();if(enabled)chime();}catch(_){enabled=false;localStorage.setItem(key,'off');paint();}}
   const timer=setInterval(refresh,15000);
