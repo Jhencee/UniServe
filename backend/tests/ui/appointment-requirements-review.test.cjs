@@ -1,20 +1,26 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
+test('a lightweight appointment fetches full details before opening',async()=>{
+ let appointment={id:'a',shared:true,detailsIncomplete:true},calls=0;
+ const c={loadDB:()=>({appointments:[appointment]}),SharedAppointments:{request:async path=>{calls++;assert.equal(path,'/appointments/visit/a');return {appointment:{id:'a',shared:true,attachments:[{dataUrl:'data:application/pdf;base64,QUJD'}]}};},cache:result=>{appointment=result.appointment;}},escapeHtml:String,toast(){}};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('async function loadAppointmentDetailsIfNeeded('),source.indexOf('async function openApptDetail(')),c);
+ assert.equal(await c.loadAppointmentDetailsIfNeeded('a'),true);assert.equal(calls,1);assert.ok(appointment.attachments[0].dataUrl);assert.equal(await c.loadAppointmentDetailsIfNeeded('a'),true);assert.equal(calls,1);
+});
 function setup(extra={}){
  const appointment={id:'a',name:'Visitor',service:'Service',shared:true,status:'Requested',attachments:[{name:'ID.pdf'}],...extra};
  let modal,editable,notice;
- const c={loadDB:()=>({appointments:[appointment]}),escapeHtml:String,icon:()=>'',closeModal(){},toast:message=>notice=message,documentReviewHtml:(a,edit)=>{editable=edit;return '<section>Uploaded requirements</section>';},openModal:(title,body,buttons)=>modal={title,body,buttons}};
+ const c={loadAppointmentDetailsIfNeeded:async()=>true,loadDB:()=>({appointments:[appointment]}),escapeHtml:String,icon:()=>'',closeModal(){},toast:message=>notice=message,documentReviewHtml:(a,edit)=>{editable=edit;return '<section>Uploaded requirements</section>';},openModal:(title,body,buttons)=>modal={title,body,buttons}};
  vm.createContext(c);
  vm.runInContext(source.slice(source.indexOf('function appointmentActionsHtml('),source.indexOf('async function openAppointmentVisit(')),c);
  return {c,appointment,read:()=>({modal,editable,notice})};
 }
-test('requested and booked appointments have a separate editable requirements review',()=>{
- for(const status of ['Requested','Booked']){const s=setup({status});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);assert.match(s.read().modal.body,/Uploaded requirements/);assert.doesNotMatch(s.read().modal.body,/mApptDate|mApptTime/);}
+test('requested and booked appointments have a separate editable requirements review',async()=>{
+ for(const status of ['Requested','Booked']){const s=setup({status});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);assert.match(s.read().modal.body,/Uploaded requirements/);assert.doesNotMatch(s.read().modal.body,/mApptDate|mApptTime/);}
 });
-test('restricted appointments cannot expose uploaded files',()=>{const s=setup({restricted:true});assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);s.c.reviewAppointmentRequirements('a');assert.equal(s.read().modal,undefined);assert.match(s.read().notice,/Confidential/);});
-test('missing uploads and closed appointments do not offer document review',()=>{
+test('restricted appointments cannot expose uploaded files',async()=>{const s=setup({restricted:true});assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().modal,undefined);assert.match(s.read().notice,/Confidential/);});
+test('missing uploads and closed appointments do not offer document review',async()=>{
  for(const extra of [{attachments:[]},{status:'Cancelled'},{status:'Completed',attachments:[{name:'ID.pdf',review:{status:'Accepted'}}]}]){const s=setup(extra);assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);}
- const s=setup({status:'Completed'});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);
+ const s=setup({status:'Completed'});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);
 });
 
 test('document review uses one decision dropdown and save action with conditional correction fields',()=>{

@@ -1480,7 +1480,8 @@ function openAppointmentFollowUps(id){
   const content=visitExtrasHtml(appointment,true,'tasks')||'<p class="field-hint">No follow-up tasks yet.</p>';
   openModal('Visit follow-up',`<div class="appointment-detail-panel"><p class="field-hint">${escapeHtml(appointment.name)} &middot; ${escapeHtml(appointment.service)}</p>${content}</div>`,[]);
 }
-function reviewAppointmentRequirements(id){
+async function reviewAppointmentRequirements(id){
+  if(!await loadAppointmentDetailsIfNeeded(id))return;
   const appointment=loadDB().appointments.find(record=>record.id===id);
   if(!appointment)return;
   if(appointment.restricted){toast('Confidential access required.','err');return;}
@@ -1491,7 +1492,15 @@ function reviewAppointmentRequirements(id){
 async function openAppointmentVisit(id){
   try{await loadSharedQueue();if(typeof SharedAppointments!=='undefined'){const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id));SharedAppointments.cache(result);}openApptDetail(id,false,true);}catch(error){toast(escapeHtml(error.message),'err');}
 }
-function openApptDetail(id, editSchedule = false, viewOnly = false) {
+async function loadAppointmentDetailsIfNeeded(id) {
+  const appointment=loadDB().appointments.find(record=>record.id===id);
+  if(!appointment||appointment.restricted)return !!appointment;
+  if(!appointment.detailsIncomplete)return true;
+  try{const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id));SharedAppointments.cache(result);return true;}
+  catch(error){toast(escapeHtml(error.message||'Could not load appointment details. Please try again.'),'err');return false;}
+}
+async function openApptDetail(id, editSchedule = false, viewOnly = false) {
+  if(!await loadAppointmentDetailsIfNeeded(id))return;
   const db = loadDB(), r = db.appointments.find(x => x.id === id);
   if (!r) return;
   const linkedVisit=(db.queues||[]).find(q=>q.id===r.queueId||q.appointmentId===r.id);
