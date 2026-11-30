@@ -9,6 +9,11 @@ class QueueDayClosure
   if(!Schema::hasTable('queues'))return 0;
   $now=CarbonImmutable::now('Asia/Manila');$today=$now->toDateString();$count=0;
   foreach(DB::table('queues')->whereIn('status',['Waiting','Called','Serving','Skipped'])->get() as $candidate){
+   // Most active visits are from today and do not need a transaction or row lock.
+   // Older candidates are checked again inside the lock before any changes.
+   $current=QueueData::read($candidate->portal_payload);
+   $started=$current['checkedInAt']??$current['createdAt']??$candidate->created_at??null;
+   if(!$started||CarbonImmutable::parse($started,'Asia/Manila')->setTimezone('Asia/Manila')->toDateString()>=$today)continue;
    $count+=DB::transaction(function()use($candidate,$today,$now){
     $row=DB::table('queues')->where('id',$candidate->id)->lockForUpdate()->first();
     if(!$row||!in_array($row->status,['Waiting','Called','Serving','Skipped']))return 0;
