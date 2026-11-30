@@ -759,9 +759,24 @@ function restoreStaffView(key) {
 }
 let staffNavigationVersion=0;
 function showStaffPagePending(key) {
-  const sections={dashboard:['Overview'],queue:['Queue status','My Queue'],appointments:['Check in today','Scheduled Visits'],calendar:['Daily hours','Office calendar'],transactions:['All Transactions'],messages:['Conversations'],feedback:['Visitor Feedback'],services:['Service Catalog'],reports:['Report period','Transaction overview'],notifications:['Notifications']};
-  const names=sections[key];if(!names)return;
-  document.getElementById('content').innerHTML='<div class="staff-page-pending" role="status">'+names.map((name,index)=>'<section class="card"><div class="card-head"><h3>'+escapeHtml(name)+'</h3></div><div class="card-pad">'+(index===0?'<p class="field-hint">Retrieving current data...</p>':'')+'</div></section>').join('')+'</div>';
+  const card=(title,body='')=>'<section class="card"><div class="card-head"><h3>'+title+'</h3></div><div class="card-pad">'+body+'</div></section>';
+  const stats=labels=>'<div class="stat-grid">'+labels.map(label=>'<div class="stat-card"><div class="lbl">'+label+'</div><div class="val">&mdash;</div></div>').join('')+'</div>';
+  const table=labels=>'<div class="table-wrap"><table><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody></tbody></table></div>';
+  const search=placeholder=>'<div class="filter-bar"><div class="search-box"><input type="search" placeholder="'+placeholder+'" disabled></div></div>';
+  const button=label=>'<button type="button" class="btn btn-ghost btn-sm" disabled>'+label+'</button>';
+  const layouts={
+    queue:stats(['Currently Waiting','Currently Serving','Completed Today','Average Wait'])+card('My Queue',button('Assisted walk-in')+' '+button('Walk-in intake')+' '+button('Call Next'))+card('Waiting',table(['Ticket','Visitor','Service','Requirements','Entry','Actions'])),
+    appointments:card('Check in today','<p>Find a scheduled visitor and confirm their arrival.</p><input type="search" placeholder="Visit ID or name" disabled> '+button('Search'))+card('Scheduled Visits',button('Approve')+search('Name, code or visit ID')+'<div class="subnav">'+['All','Requested','Booked','Reschedule','Checked-in','Completed','Unfinished'].map(button).join(' ')+'</div>'+table(['Visit ID','Requestor','Service','Date','Time','Requirements','Visit status','Arrival','Actions'])),
+    calendar:card('Daily hours','<div class="calendar-week">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=>'<div class="calendar-weekday"><span class="calendar-weekday-name">'+day+'</span><div class="calendar-weekday-hours">&mdash;</div></div>').join('')+'</div><div class="calendar-lunch">Lunch break &mdash;</div>')+'<div class="calendar-layout">'+card('Office calendar',button('Previous month')+' '+button('Today')+' '+button('Next month'))+card('Coming up')+'</div>',
+    transactions:card('All Transactions',search('Search transactions')+table(['Code','Requestor','Service','Visit','Document status','Visit status','Logged','Actions'])),
+    messages:'<div class="staff-messages"><div class="chat-shell"><div class="chat-thread-list"><div class="thread-list-head"><span class="lbl">Conversations</span></div>'+search('Search conversations')+'</div><div class="chat-panel"><div class="staff-chat-empty"><h4>Your conversations</h4><p>Select a conversation to read and reply.</p></div></div></div></div>',
+    feedback:stats(['Responses','Average Rating','Satisfied (4–5 stars)'])+card('Visitor Feedback',table(['Visit','Visitor','Service','Rating','Comment','Date'])),
+    services:card('Service Catalog',button('Create service')+'<div class="svc-manage-grid"></div>'),
+    reports:card('Report period',['Daily','Weekly','Monthly','Quarterly'].map(button).join(' ')+' '+button('Print report')+' '+button('Download Excel'))+card('Transaction overview',stats(['Transactions','Completed','Pending / processing','Completion rate']))+card('Document pickup')+card('Visit timing'),
+    notifications:card('Notifications',search('Search notifications'))
+  };
+  if(!layouts[key])return;
+  document.getElementById('content').innerHTML='<div class="staff-page-pending" aria-busy="true" aria-label="Page data is being retrieved" inert>'+layouts[key]+'</div>';
 }
 async function navigate(key) {
   const navigation=++staffNavigationVersion;
@@ -1676,7 +1691,7 @@ function renderVisitorLogbook(keep, loading=false) {
       <div class="filter-bar">${dateRangeHtml('log')}<div class="search-box">${icon('search', 15)}<input id="logSearch" placeholder="Name, student number, ID type or Gmail" value="${escapeHtml(prev)}" oninput="renderLogbookTable()"></div></div>
       <div class="table-wrap visitor-log-table-wrap"><table class="visitor-log-table"><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Entry</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Gmail</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead><tbody id="logBody"></tbody></table></div></div>`;
   organizeStaffToolbar('logSearch');
-  if(loading){document.querySelector('.visitor-log-card').inert=true;document.getElementById('logBody').innerHTML='<tr><td colspan="12">Retrieving current visitor records...</td></tr>';}
+  if(loading){document.querySelector('.visitor-log-card').inert=true;document.getElementById('logBody').innerHTML='<tr><td colspan="12">&mdash;</td></tr>';}
   else renderLogbookTable();
 }
 function logbookRows(db, ascending) {

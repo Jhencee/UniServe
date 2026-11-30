@@ -23,5 +23,5 @@ test('sidebar navigation replaces the previous panel before waiting for data',as
  const c={TITLES:{appointments:['Appointments','']},state_view:'dashboard',currentUser:{id:'a'},staffViewMemory:{},sessionStorage:{setItem(){}},document:{getElementById:id=>elements[id]},escapeHtml:String,rememberStaffView(){},stopAdminQueuePolling(){},stopMessagesPolling(){},renderSidebar(){},restoreStaffView(){},renderAppointments:()=>new Promise(resolve=>finish=resolve)};
  for(const name of ['renderNotifications','renderCalendar','renderDashboard','renderQueueDashboard','renderVisitorLogbook','renderMessages','renderTransactions','renderFeedback','renderServicesManage','renderReports','renderProfile'])c[name]=()=>{};
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('let staffNavigationVersion='),source.indexOf('let notificationStatusFilter=')),c);
- const pending=c.navigate('appointments');assert.match(content.innerHTML,/Scheduled Visits/);assert.doesNotMatch(content.innerHTML,/Dashboard/);finish();await pending;
+ const pending=c.navigate('appointments');assert.match(content.innerHTML,/Scheduled Visits/);assert.match(content.innerHTML,/Check in today/);assert.match(content.innerHTML,/inert/);assert.doesNotMatch(content.innerHTML,/Retrieving current data|Dashboard/);finish();await pending;
 });
