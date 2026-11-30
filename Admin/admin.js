@@ -243,10 +243,10 @@ function saveDB(s) {
     }).catch(error => { toast(escapeHtml(error.message || 'Cannot reach the queue service.'), 'err'); });
   }
 }
-let sharedQueueLoading = false;
+let sharedQueueLoading = null;
 async function loadSharedQueue() {
   const snapshotsAtStart = new Map(sharedQueueSnapshot);
-  const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') } });
+  const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/queue', { signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') } });
   const result = await response.json();
   if (!response.ok) throw new Error(result.message || 'Could not load the queue.');
   const db = loadDB();
@@ -743,7 +743,9 @@ function restoreStaffView(key) {
   if(key==='logbook')renderLogbookTable();
   if(key==='transactions')renderTxnTable();
 }
+let staffNavigationVersion=0;
 async function navigate(key) {
+  const navigation=++staffNavigationVersion;
   rememberStaffView();
   if (!TITLES[key]) key = 'dashboard';
   if (key !== 'queue') stopAdminQueuePolling();
@@ -753,9 +755,15 @@ async function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  document.getElementById('content').innerHTML='<div class="card staff-loading" role="status" aria-label="Loading page"><span class="staff-loading-line staff-loading-title"></span><span class="staff-loading-line staff-loading-subtitle"></span><div class="staff-loading-filters"><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span></div><div class="staff-loading-rows"><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span><span class="staff-loading-line"></span></div></div>';
-  await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key]();
-  if(state_view===key)restoreStaffView(key);
+  const content=document.getElementById('content');
+  content.inert=true;
+  content.insertAdjacentHTML('beforeend','<span class="staff-page-pending" hidden></span>');
+  try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
+  catch (_) { /* Show a retry if the page did not render. */ }
+  if(state_view!==key||navigation!==staffNavigationVersion)return;
+  content.inert=false;
+  if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">Could not load this page. Check your connection and try again.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
+  restoreStaffView(key);
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
@@ -1012,12 +1020,10 @@ function closeUnservedVisit(id){
 }
 let lastQueueSnapshot='';
 async function renderQueueDashboard(background=false) {
-  if (sharedQueueLoading) return;
-  sharedQueueLoading = true;
+  if (!sharedQueueLoading) sharedQueueLoading = loadSharedQueue().finally(()=>{sharedQueueLoading=null;});
   let queueError = '';
-  try { await loadSharedQueue(); }
+  try { await sharedQueueLoading; }
   catch (_) { queueError = 'Cannot connect to UniServe. Please retry before changing a visit.'; }
-  finally { sharedQueueLoading = false; }
   if (state_view !== 'queue' || document.querySelector('.ux-secondary-actions[open], .kebab-menu:not([hidden])')) return;
   const db = loadDB(), stats = queueStats(db), mine = myQueueEntries(db, currentUser.id), waiting = waitingQueueSorted(db), nextUp = stats.next;
   const snapshot=JSON.stringify([stats,mine,waiting,queueError,db.systemSettings?.allowParallelService,db.queues.filter(q=>['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status)).length]);
@@ -2195,10 +2201,10 @@ async function deleteService(key) {
 }
 
 let reportPeriod = 'Daily';
-async function renderReports() {
+async function renderReports(queueLoaded) {
   const reportDb = loadDB(); if (sweepNoShows(reportDb)) saveDB(reportDb);
-  let reportRefreshFailed = false;
-  try { await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
+  let reportRefreshFailed = queueLoaded === false;
+  if(queueLoaded === undefined)try { await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
     <div class="card reports-page"><section class="reports-controls no-print"><div class="reports-filter"><span class="reports-filter-label">Report period</span><div class="subnav" aria-label="Report period">${['Daily', 'Weekly', 'Monthly', 'Quarterly'].map(p => `<button class="${p===reportPeriod?'active':''}" aria-pressed="${p===reportPeriod}" onclick="setReportPeriod('${p}',this)">${p}</button>`).join('')}</div><p id="reportRange" class="field-hint"></p></div><div class="reports-heading"><div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="downloadReportExcel()">${icon('download', 14)} Download Excel</button></div></div></section>

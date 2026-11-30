@@ -33,7 +33,7 @@
     const headers={Accept:'application/json','Content-Type':'application/json'};
     if(typeof visitorView==='undefined') headers.Authorization='Bearer '+(session.token||'');
     else headers['X-Visitor-Token']=sessionStorage.getItem('ossuniserve_visitor_token')||'';
-    const response=await fetch(API+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
+    const response=await fetch(API+path,{method,headers,...(method==='GET'?{signal:AbortSignal.timeout(12000)}:{}),...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json();
     if(!response.ok){const e=Error(Object.values(result.errors||{}).flat().join(' ')||result.message||'Request failed.');e.status=response.status;throw e;}
     return result;
@@ -298,7 +298,7 @@
     const originalDashboard=renderDashboard;
     renderDashboard=async function(){try{await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue()]);if(state_view==='dashboard')originalDashboard();}catch(e){if(state_view==='dashboard')toast(escapeHtml(e.message),'err');}};
     const originalReports=renderReports;
-    renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
+    renderReports=async function(){try{const [, , queueResult]=await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue().then(()=>true,()=>false)]);if(state_view==='reports')await originalReports(queueResult);}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
     renderVisitorLogbook=async function(keep){try{await records();if(state_view==='logbook')originalLog(keep);}catch(e){if(state_view==='logbook')toast(escapeHtml(e.message),'err');}};
     handleCompleteQueue=async function(id){
