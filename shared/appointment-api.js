@@ -296,7 +296,14 @@
     const oldLock=lockConfTxn;lockConfTxn=function(id){const hadAccess=confUnlocked.has(id);privateRecords.delete(id);attachmentCache.delete(id);oldLock(id);if(hadAccess){const db=loadDB(),record=db.transactions.find(t=>t.id===id);logActivity(db,currentUser,'Confidential record relocked',{category:'Confidential',target:record?.code||id});saveDB(db);}};
     const originalTransactions=renderTransactions, originalLog=renderVisitorLogbook;
     const originalDashboard=renderDashboard;
-    renderDashboard=async function(){try{await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue()]);if(state_view==='dashboard')originalDashboard();}catch(e){if(state_view==='dashboard')toast(escapeHtml(e.message),'err');}};
+    renderDashboard=async function(){
+      try{
+        const [, ,queueOk]=await Promise.all([records(),request('/appointments').then(cache),loadSharedQueue().then(()=>true,()=>false)]);
+        if(state_view!=='dashboard')return;
+        window.adminDashboardQueueAvailable=queueOk;originalDashboard();
+        if(!queueOk)loadSharedQueue().then(()=>{if(state_view==='dashboard'){window.adminDashboardQueueAvailable=true;originalDashboard();}}).catch(()=>{if(state_view==='dashboard'){const notice=document.querySelector('.analytics-dashboard [role="status"]');if(notice)notice.textContent='Queue data is unavailable. Open Queue to retry.';}});
+      }catch(e){if(state_view==='dashboard')toast(escapeHtml(e.message),'err');}
+    };
     const originalReports=renderReports;
     renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
