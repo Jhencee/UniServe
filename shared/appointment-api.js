@@ -311,7 +311,7 @@
       ]); } finally { if(version===dashboardFetchVersion)window.adminDashboardLoading=false; }
     };
     const originalReports=renderReports;
-    renderReports=async function(){try{await Promise.all([records(),request('/appointments').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
+    renderReports=async function(){try{await Promise.all([records(),request('/appointments?metadata=1').then(cache)]);if(state_view==='reports')await originalReports();}catch(e){if(state_view==='reports')toast(escapeHtml(e.message),'err');}};
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
     renderVisitorLogbook=async function(keep,initial=false){
       const pending=initial||!document.getElementById('logBody');
