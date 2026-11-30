@@ -51,6 +51,13 @@ class ServiceRecordController extends Controller {
    if($pickupRow&&($pickup['pickupTransactionId']??null)===($t['id']??null)&&($pickup['pickupOfVisitId']??null)===($original['visitId']??null))$t['pickupVisit']=$project($pickupRow,$pickup);
    return $t;
   });
-  return response()->json(['transactions'=>$transactions,'visitorLog'=>DB::table('shared_visitor_log')->get()->map(function($row)use($restricted,$u){$l=json_decode(Crypt::decryptString($row->payload),true);$queue=DB::table('queues')->where('id',$row->queue_id)->first();$data=$queue?\App\Support\QueueData::read($queue->portal_payload):[];if(!empty($data['checkedInAt']))$l['timeIn']=$data['checkedInAt'];$masked=$queue?\App\Support\QueueData::forStaff($data,$u):null;if(in_array($l['visitId'],$restricted)||($masked['restricted']??false))$l=array_intersect_key($l,array_flip(['id','timeIn','timeOut','shared']))+['name'=>'Restricted record','type'=>'','restricted'=>true];$transaction=DB::table('shared_transactions')->where('queue_id',$row->queue_id)->first();if($transaction){$t=json_decode(Crypt::decryptString($transaction->payload),true);if(\App\Support\ServicePrivacy::confidential($t['service']))$l['confidentialCaseId']=$transaction->id;}return $l;})]);
+  $visitorRows=DB::table('shared_visitor_log')->get();
+  $queueIds=$visitorRows->pluck('queue_id')->filter()->unique()->values();
+  $visitorQueues=collect();$visitorTransactions=collect();
+  foreach($queueIds->chunk(500) as $ids){
+   foreach(DB::table('queues')->whereIn('id',$ids->all())->get() as $queue)$visitorQueues->put($queue->id,$queue);
+   foreach(DB::table('shared_transactions')->whereIn('queue_id',$ids->all())->get() as $transaction)if(!$visitorTransactions->has($transaction->queue_id))$visitorTransactions->put($transaction->queue_id,$transaction);
+  }
+  return response()->json(['transactions'=>$transactions,'visitorLog'=>$visitorRows->map(function($row)use($restricted,$u,$visitorQueues,$visitorTransactions){$l=json_decode(Crypt::decryptString($row->payload),true);$queue=$visitorQueues->get($row->queue_id);$data=$queue?\App\Support\QueueData::read($queue->portal_payload):[];if(!empty($data['checkedInAt']))$l['timeIn']=$data['checkedInAt'];$masked=$queue?\App\Support\QueueData::forStaff($data,$u):null;if(in_array($l['visitId'],$restricted)||($masked['restricted']??false))$l=array_intersect_key($l,array_flip(['id','timeIn','timeOut','shared']))+['name'=>'Restricted record','type'=>'','restricted'=>true];$transaction=$visitorTransactions->get($row->queue_id);if($transaction){$t=json_decode(Crypt::decryptString($transaction->payload),true);if(\App\Support\ServicePrivacy::confidential($t['service']))$l['confidentialCaseId']=$transaction->id;}return $l;})]);
  }
 }
