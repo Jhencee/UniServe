@@ -954,7 +954,7 @@ it('loads history only after verification and only for the verified owner',funct
 it('issues the Visit ID only on scheduling and preserves the request reference',function(){
  \Illuminate\Support\Facades\Queue::fake();
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->assertJsonPath('appointment.visitId',null)->json('appointment');
- expect($a['requestReference'])->toStartWith('APT-');
+ expect($a['requestReference'])->toMatch('/^APT-[A-Z0-9]{6}$/');
  expect($a['ticketHtml'])->toContain('Request reference','Awaiting schedule confirmation')->not->toContain('VIS-');
  $booked=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],appointmentHeaders())->assertOk()->json('appointment');
  expect($booked['visitId'])->toStartWith('VIS-');
@@ -965,6 +965,16 @@ it('issues the Visit ID only on scheduling and preserves the request reference',
  $email=\App\Support\OfficeMail::html('Appointment confirmation','');
  expect($email)->not->toContain('ticket-v2','ticket-number');
  \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendVisitTicket::class);
+});
+
+it('still finds existing eight-character appointment references',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $legacy='APT-K7M29QXA';
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();
+ $payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ $payload['id']=$legacy;$payload['code']=$legacy;$payload['requestReference']=$legacy;
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['id'=>$legacy,'visit_id'=>$legacy,'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $this->getJson('/api/appointments/visit/'.$legacy,['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.requestReference',$legacy);
 });
 
 it('reserves requested slots and releases them on cancellation',function(){

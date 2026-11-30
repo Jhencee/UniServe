@@ -15,9 +15,8 @@
 @if($greeting)<p style="margin:0 0 10px;font-size:14px;line-height:1.6">{{ $greeting['salutation'] }} <strong>{{ $greeting['name'] }}</strong>,</p>@endif
 @if($body !== '')<div style="font-size:14px;line-height:1.6">{!! nl2br(e($body)) !!}</div>@endif
 @if($code)<div style="margin:18px 0 12px;padding:10px 0;text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#800000">{{ $code }}</div><p style="font-size:13px;color:#667085">{{ $codeNotice ?? 'This code expires in five minutes. Never share it with anyone.' }}</p>@endif
-@if($details)<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0">@foreach($details as $label=>$value)@if(!in_array($label,['Request reference','Correction needed'],true))<tr><td style="padding:4px 14px 4px 0;font-size:14px;color:#667085;vertical-align:top;width:72px">{{ $label }}</td><td style="padding:4px 0;font-size:14px;font-weight:bold;color:#243040;overflow-wrap:anywhere">{{ $value }}</td></tr>@endif @endforeach</table>@endif
+@if($details)<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0">@foreach($details as $label=>$value)@if($label !== 'Correction needed')<tr><td style="padding:4px 14px 4px 0;font-size:14px;color:#667085;vertical-align:top;width:72px">{{ $label }}</td><td style="padding:4px 0;font-size:14px;font-weight:bold;color:#243040;overflow-wrap:anywhere">{{ $value }}</td></tr>@endif @endforeach</table>@endif
 @if(isset($details['Correction needed']))<p style="margin:14px 0 4px;font-size:14px;line-height:1.6;overflow-wrap:anywhere">Correction needed: <strong>{{ $details['Correction needed'] }}</strong></p>@endif
-@if(isset($details['Request reference']))<p style="margin:4px 0 16px;font-size:14px;line-height:1.6;overflow-wrap:anywhere">Request reference: <strong>{{ $details['Request reference'] }}</strong></p>@endif
 @if($pickup ?? false)
 <h2 style="margin:20px 0 10px;font-size:15px;color:#600000">{{ ($pickupHard ?? false)?'Collect your hard copy':'Choose how to receive your document' }}</h2>
 <ol style="margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:#243040">

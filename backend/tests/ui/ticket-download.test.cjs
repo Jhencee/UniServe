@@ -1,5 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../User/visitor-actions.js'),'utf8');
+test('ticket export embeds the displayed web fonts in the image',async()=>{
+ const c={document:{querySelector:()=>({href:'https://fonts.googleapis.com/css2?family=Inter'})},fetch:async url=>url.includes('googleapis')?{ok:true,text:async()=>"@font-face {font-family: Inter; src: url(https://fonts.gstatic.com/inter.woff2);}"}:{ok:true,blob:async()=>({})},FileReader:class{readAsDataURL(){this.result='data:font/woff2;base64,abc';this.onload();}}};
+ vm.createContext(c);vm.runInContext(source.slice(0,source.indexOf('window.downloadVisitorTicket')),c);
+ const css=await c.ticketFontStyles();assert.match(css,/data:font\/woff2;base64,abc/);assert.doesNotMatch(css,/fonts\.gstatic/);
+});
 function setup(fail=false){
  const calls={},style={setProperty:()=>{}},copy={style,querySelectorAll:()=>[]};
  const ticket={dataset:{downloadApproved:"true"},getBoundingClientRect:()=>({width:300,height:500}),cloneNode:()=>copy,querySelectorAll:()=>[],querySelector:()=>({textContent:'VIS-TEST'})};

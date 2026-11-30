@@ -1,4 +1,21 @@
-// Rasterize the visible ticket with its styles and embedded logo into a PNG.
+// Rasterize the visible ticket with its styles and embedded assets into a PNG.
+async function ticketFontStyles() {
+  const href=document.querySelector('link[href^="https://fonts.googleapis.com/css"]')?.href;
+  if(!href)return '';
+  try {
+    const response=await fetch(href);if(!response.ok)throw Error('Font stylesheet unavailable');
+    let css=await response.text();
+    const urls=[...new Set([...css.matchAll(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/g)].map(match=>match[1]))];
+    if(!urls.length)return '';
+    const encoded=await Promise.all(urls.map(async url=>{
+      const font=await fetch(url);if(!font.ok)throw Error('Font unavailable');
+      const fontBlob=await font.blob();
+      return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Font unavailable'));reader.readAsDataURL(fontBlob);});
+    }));
+    urls.forEach((url,index)=>{css=css.split(url).join(encoded[index]);});
+    return css;
+  } catch (_) { return ''; }
+}
 window.downloadVisitorTicket = async function(button) {
   const ticket = document.querySelector('#visitorContent .printable-ticket');
   if (!ticket) { toast('Open a ticket before downloading it.', 'err'); return; }
@@ -10,13 +27,14 @@ window.downloadVisitorTicket = async function(button) {
     const bounds=ticket.getBoundingClientRect();
     const width=Math.ceil(bounds.width),height=Math.ceil(bounds.height);
     if(!width||!height)throw Error('Open a visible ticket before downloading it.');
+    const fontStyles=await ticketFontStyles();
     const copy=ticket.cloneNode(true);
     const original=[ticket,...ticket.querySelectorAll('*')],cloned=[copy,...copy.querySelectorAll('*')];
     original.forEach((node,index)=>{
       const computed=getComputedStyle(node);
       for(const property of computed)cloned[index].style.setProperty(property,computed.getPropertyValue(property));
-      // Use fonts available within the standalone SVG image, without remote font requests.
-      cloned[index].style.setProperty('font-family',computed.fontFamily.includes('mono')?'monospace':'Arial, sans-serif');
+      // Embedded web fonts let the standalone SVG use the same typography as the page.
+      if(!fontStyles)cloned[index].style.setProperty('font-family',computed.fontFamily.includes('mono')?'monospace':'Arial, sans-serif');
       cloned[index].style.setProperty('animation','none');
       cloned[index].style.setProperty('transition','none');
     });
@@ -29,6 +47,7 @@ window.downloadVisitorTicket = async function(button) {
         const element=document.createElement('span');
         for(const property of style)element.style.setProperty(property,style.getPropertyValue(property));
         element.style.setProperty('content','normal');
+        if(/^".*"$/.test(style.content))element.textContent=style.content.slice(1,-1);
         element.setAttribute('aria-hidden','true');
         if(pseudo==='::before')cloned[index].prepend(element);else cloned[index].append(element);
       }
@@ -50,6 +69,7 @@ window.downloadVisitorTicket = async function(button) {
     svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
     const content=document.createElementNS('http://www.w3.org/2000/svg','foreignObject');
     content.setAttribute('width',width);content.setAttribute('height',height);
+    if(fontStyles){const style=document.createElementNS('http://www.w3.org/1999/xhtml','style');style.textContent=fontStyles;content.appendChild(style);}
     content.appendChild(copy);svg.appendChild(content);
     const serialized=new XMLSerializer().serializeToString(svg);
     const picture=new Image();
