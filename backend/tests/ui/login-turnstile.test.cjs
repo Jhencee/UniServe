@@ -1,4 +1,12 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+test('Cloudflare starts loading while the configuration request is pending',async()=>{
+ let finishConfig,scriptStarted=false;
+ const elements={loginTurnstile:{hidden:true},loginTurnstileStatus:{textContent:''},loginTurnstileRetry:{hidden:true}};
+ const c={window:{},AbortSignal,UniServeConfig:{apiBase:'/api'},fetch:()=>new Promise(resolve=>finishConfig=resolve),document:{getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild:script=>{scriptStarted=true;c.window.turnstile={render:()=>1};script.onload();}},documentElement:{dataset:{}}}};
+ vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/login-turnstile.js'),'utf8'),c);
+ const pending=c.window.LoginTurnstile.init();assert.equal(scriptStarted,true);finishConfig({ok:true,json:async()=>({enabled:true,siteKey:'public'})});await pending;
+ assert.match(elements.loginTurnstileStatus.textContent,/Complete the security check/);
+});
 test('Turnstile renders automatically after script load',async()=>{
   const elements={loginTurnstile:{hidden:true},loginTurnstileStatus:{textContent:''},loginErr:{textContent:'Complete the security check before signing in.',hidden:false},loginTurnstileStart:{disabled:false,hidden:false}};
   let rendered=0,resets=0;
@@ -17,7 +25,7 @@ test('Turnstile renders automatically after script load',async()=>{
 });
 test('security check shows progress and can retry a failed configuration request',async()=>{
  const elements={loginTurnstile:{hidden:true},loginTurnstileStatus:{textContent:''},loginTurnstileRetry:{hidden:true}};let fail,attempt=0;
- const c={window:{},AbortSignal,UniServeConfig:{apiBase:'/api'},fetch:()=>{attempt++;return attempt===1?new Promise((_,reject)=>fail=reject):Promise.resolve({ok:true,json:async()=>({enabled:false})});},document:{getElementById:id=>elements[id]}};
+ const c={window:{turnstile:{}},AbortSignal,UniServeConfig:{apiBase:'/api'},fetch:()=>{attempt++;return attempt===1?new Promise((_,reject)=>fail=reject):Promise.resolve({ok:true,json:async()=>({enabled:false})});},document:{getElementById:id=>elements[id]}};
  vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/login-turnstile.js'),'utf8'),c);
  const pending=c.window.LoginTurnstile.init();assert.equal(elements.loginTurnstile.hidden,false);assert.match(elements.loginTurnstileStatus.textContent,/Loading/);fail(Error('Network unavailable'));await pending;assert.equal(elements.loginTurnstileRetry.hidden,false);
  await c.window.LoginTurnstile.init();assert.equal(attempt,2);assert.equal(elements.loginTurnstile.hidden,true);
