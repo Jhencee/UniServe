@@ -315,7 +315,7 @@
     renderTransactions=async function(){try{await records();if(state_view==='transactions')originalTransactions();}catch(e){if(state_view==='transactions')toast(escapeHtml(e.message),'err');}};
     renderVisitorLogbook=async function(keep,initial=false){
       const pending=initial||!document.getElementById('logBody');
-      if(pending&&state_view==='logbook')originalLog(keep,true);
+      if(pending&&state_view==='logbook'&&!document.querySelector?.('.staff-page-snapshot'))originalLog(keep,true);
       try{await records();if(state_view==='logbook')originalLog(keep);}
       catch(e){if(state_view==='logbook'){if(pending)document.getElementById('content').innerHTML='<div class="card card-pad"><p role="alert">Could not refresh visitor records.</p><button type="button" class="btn btn-primary btn-sm" onclick="renderVisitorLogbook(false,true)">Retry</button></div>';else toast('Could not refresh visitor records. Please try again.','err');}}
     };

@@ -758,6 +758,24 @@ function restoreStaffView(key) {
   if(key==='transactions'&&document.getElementById('txnBody'))renderTxnTable();
 }
 let staffNavigationVersion=0;
+// Keep only previously rendered page HTML in this tab, never in browser storage.
+const staffPageSnapshots=new Map();
+function saveStaffPageSnapshot(key,content) {
+  if(!['queue','appointments','calendar','logbook','transactions','messages','feedback','services','reports','notifications'].includes(key))return;
+  // Do not retain screens while confidential records are unlocked.
+  if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return;}
+  if(!content.cloneNode||content.querySelector('.staff-page-pending, [role="alert"], .err-box'))return;
+  const clone=content.cloneNode(true);
+  // An inactive copy must not be mistaken for the active page by renderers.
+  clone.querySelectorAll('[id]').forEach(element=>element.removeAttribute('id'));
+  staffPageSnapshots.set(key,clone.innerHTML);
+}
+function showStaffPageSnapshot(key) {
+  if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return false;}
+  const html=staffPageSnapshots.get(key);if(!html)return false;
+  document.getElementById('content').innerHTML='<div class="staff-page-pending staff-page-snapshot"><p class="field-hint" role="status">Previously loaded data; updating.</p><div inert>'+html+'</div></div>';
+  return true;
+}
 function showStaffPagePending(key) {
   const bar=(size='medium')=>'<span class="staff-skeleton staff-skeleton--'+size+'" aria-hidden="true"></span>';
   const card=(title,body='')=>'<section class="card"><div class="card-head"><h3>'+title+'</h3></div><div class="card-pad">'+body+'<div class="staff-skeleton-lines">'+bar('wide')+bar('medium')+'</div></div></section>';
@@ -790,13 +808,15 @@ async function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  showStaffPagePending(key);
+  if(!showStaffPageSnapshot(key))showStaffPagePending(key);
   try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
   catch (_) { /* Keep the selected page and offer a retry. */ }
   if(state_view!==key||navigation!==staffNavigationVersion)return;
   const content=document.getElementById('content');
+  if(content.querySelector('.staff-page-snapshot')){const status=content.querySelector('.staff-page-snapshot [role="status"]');if(status)status.textContent='Previously loaded data.';content.insertAdjacentHTML('afterbegin','<div class="card card-pad"><p role="alert">Could not update the data. Previously loaded data is shown below.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>');return;}
   if(content.querySelector('.staff-page-pending')){content.innerHTML='<div class="card card-pad"><p role="alert">Could not retrieve current data.</p><button type="button" class="btn btn-primary btn-sm" onclick="navigate(state_view)">Retry</button></div>';return;}
   restoreStaffView(key);
+  saveStaffPageSnapshot(key,content);
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
@@ -1842,6 +1862,7 @@ function isTxnLocked(t) {
 }
 function lockConfTxn(id) {
   confUnlocked.delete(id);
+  if(typeof staffPageSnapshots!=='undefined')staffPageSnapshots.clear();
   if (confTimers[id]) { clearTimeout(confTimers[id]); delete confTimers[id]; }
   const m = document.getElementById('activeModal');
   if (m && m.dataset.conf === id) closeModal();
