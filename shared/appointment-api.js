@@ -306,7 +306,7 @@
       const settle=async(key,operation)=>{try{await operation();availability[key]='ready';}catch(_){availability[key]='failed';}update();};
       try { await Promise.all([
         settle('records',()=>records()),
-        settle('appointments',async()=>cache(await request('/appointments','GET',undefined,{signal:AbortSignal.timeout(30000)}))),
+        settle('appointments',async()=>cache(await request('/appointments?metadata=1','GET',undefined,{signal:AbortSignal.timeout(30000)}))),
         settle('queue',async()=>{try{await loadSharedQueue();}catch(_){await loadSharedQueue();}})
       ]); } finally { if(version===dashboardFetchVersion)window.adminDashboardLoading=false; }
     };
