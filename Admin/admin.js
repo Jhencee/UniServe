@@ -1064,9 +1064,32 @@ async function reviewRemainingVisits(status){
   }catch(e){toast(escapeHtml(e.message),'err');}
 }
 function arrangeFollowUp(id){
-  openModal('Arrange another visit','<p class="field-hint">Keep the same Visit ID, details and uploaded documents. This visit will leave the queue and appear under appointment requests for scheduling.</p>'+reasonSelectHtml('followUpReason',['Additional requirements needed','Follow-up consultation','Further case review','Referred to another service','Visitor requested another visit'])+'',[
+  openModal('Arrange another visit','<div class="field"><label for="followUpReturnMode">Return option</label><select id="followUpReturnMode"><option value="walkin">Return as walk-in when ready</option><option value="appointment">Schedule an appointment</option></select></div>'+reasonSelectHtml('followUpReason',['Additional requirements needed','Follow-up consultation','Further case review','Referred to another service','Visitor requested another visit'])+'',[
     {label:'Back',cls:'btn-ghost',action:()=>openQueueVisitDetail(id)},
-    {label:'Arrange another visit',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request('/queue/'+id+'/follow-up','POST',{reason:readSelectedReason('followUpReason')});SharedAppointments.cache(result);closeModal();navigate('appointments');toast('Details retained. Confirm a new schedule.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+    {label:'Arrange another visit',cls:'btn-primary',action:async()=>{try{const returnMode=document.getElementById('followUpReturnMode').value;const result=await SharedAppointments.request('/queue/'+encodeURIComponent(id)+'/follow-up','POST',{reason:readSelectedReason('followUpReason'),returnMode});SharedAppointments.cache(result);closeModal();if(returnMode==='appointment'){await navigate('appointments');toast('Details retained. Confirm a new schedule.','ok');}else{await renderQueueDashboard();toast('Visit saved as unfinished. The visitor can return as a walk-in.','ok');}}catch(e){toast(escapeHtml(e.message),'err');}}}
+  ]);
+  const closeButton=document.getElementById('modalCloseX');if(closeButton)closeButton.hidden=true;
+}
+function openReturnVisitor() {
+  openModal('Return visitor','<p class="field-hint">Enter the visitor’s Visit ID to find their unfinished walk-in return.</p><div class="field"><label for="returnVisitId">Visit ID</label><input id="returnVisitId" type="search" autocomplete="off" placeholder="VIS-123456"></div>',[
+    {label:'Cancel',cls:'btn-ghost',action:closeModal},
+    {label:'Find visit',cls:'btn-primary',action:async()=>{
+      const reference=document.getElementById('returnVisitId').value.trim().toUpperCase();
+      if(!reference){toast('Enter a Visit ID.','err');return;}
+      try{
+        await loadSharedQueue();const q=loadDB().queues.find(row=>String(row.visitId||'').toUpperCase()===reference);
+        if(!q){toast('No visit found with that Visit ID.','err');return;}
+        if(q.restricted){const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);await requireConfUnlock({id:caseId,code:q.visitId,service:q.serviceKey},async()=>{await loadSharedQueue();const updated=loadDB().queues.find(row=>row.id===q.id);if(updated&&!updated.restricted)confirmReturnVisitor(updated);},'view',false);return;}
+        confirmReturnVisitor(q);
+      }catch(e){toast(escapeHtml(e.message),'err');}
+    }}
+  ]);
+}
+function confirmReturnVisitor(q){
+  if(q.status!=='Unfinished'||q.returnPlan!=='walkin'){toast('This visit is not waiting to return as a walk-in. Review its current status or appointment.','err');return;}
+  openModal('Return visitor','<p class="field-hint">Confirm this visitor is ready to rejoin the walk-in queue.</p><div class="kv"><span>Visit ID</span><strong>'+escapeHtml(q.visitId)+'</strong></div><div class="kv"><span>Visitor</span><strong>'+escapeHtml(q.name||'Visitor')+'</strong></div><div class="kv"><span>Service</span><strong>'+escapeHtml(q.serviceLabel||'')+'</strong></div>',[
+    {label:'Back',cls:'btn-ghost',action:openReturnVisitor},
+    {label:'Add to queue',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request('/queue/'+encodeURIComponent(q.id)+'/return-walkin','POST',{});SharedAppointments.cache(result);closeModal();await renderQueueDashboard();toast('Visitor added to the walk-in queue.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
   ]);
 }
 function closeUnservedVisit(id){
@@ -1105,7 +1128,7 @@ async function renderQueueDashboard(background=false) {
     <div class="admin-queue-layout">
       <div class="card">
         <div class="card-head"><div><h3>My Queue</h3><div class="desc">${escapeHtml(currentUser.fullName)} &mdash; OSS Admin</div></div>
-          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openAssistedIntake()">${icon('plus',14)} Assisted walk-in</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||mine.length>=2 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
+          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openAssistedIntake()">${icon('plus',14)} Assisted walk-in</button><button type="button" class="btn btn-ghost btn-sm" onclick="openReturnVisitor()">${icon('users',14)} Return visitor</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||mine.length>=2 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
         <div class="card-pad">
           ${mine.length>=2?'<p class="queue-call-guidance">You have two active visitors. Finish, transfer, or mark one absent before calling another.</p>':''}
           ${mine.length ? mine.map(q => renderMyQueueCard(db, q)).join('') : `<div class="helper-empty" style="padding:30px 10px;">${icon('ticket', 30)}<p>${waiting.length && !nextUp ? 'Everyone waiting is scheduled for a later time.' : "You're not currently serving anyone. Click Call Next to bring up the next visit."}</p></div>`}
@@ -1430,7 +1453,7 @@ function renderApptTable() {
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>
-    <td><div class="appointment-status-list">${statusPill(r.status)} ${r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
+    <td><div class="appointment-status-list">${r.status==='Requested'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview)?'':statusPill(r.status)} ${r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
     <td class="act-cell appointment-action-cell">${appointmentActionsHtml(r)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="10">${db.appointments.length?'No appointments match these filters.':'No appointments yet.'}</td></tr>`;
   syncAppointmentSelection();
@@ -1550,7 +1573,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
       <div class="reschedule-visitor"><strong>${escapeHtml(r.name)}</strong><span>${escapeHtml(r.service)} &middot; ${escapeHtml(r.office||'Office of Student Services')}</span><small>${escapeHtml(r.visitId||r.code||'')}</small></div>
       <div class="reschedule-current"><span>${r.status==='Requested'?'Requested schedule':'Current schedule'}</span><strong>${r.date?escapeHtml(r.date)+' &middot; '+escapeHtml(UniServeUX.timeLabel(r.time)):'Not scheduled'}</strong></div>
       ${UniServeUX.conflict(r)?'<p class="reschedule-notice" role="note">'+escapeHtml(UniServeUX.conflict(r))+'</p>':''}
-      ${r.rescheduleRequested?'<p class="reschedule-notice"><strong>Visitor requested a change</strong><span>'+escapeHtml(r.rescheduleReason||'Please arrange another visit.')+'</span></p>':''}
+      ${r.rescheduleRequested?'<p class="reschedule-notice reschedule-reason"><strong>Visitor requested a change</strong><span>'+escapeHtml(r.rescheduleReason||'Please arrange another visit.')+'</span></p>':''}
       ${r.preferredDate?'<p class="reschedule-preference">Preferred date: '+escapeHtml(r.preferredDate)+'</p>':''}
       <section class="reschedule-fields"><h4>${r.status==='Requested'?'Choose a schedule':'New schedule'}</h4><div class="form-row">
         <div class="field"><label for="mApptDate">Date</label><input onchange="refreshStaffAppointmentSlots()" id="mApptDate" type="date" value="${r.date||''}" min="${today()}"></div>

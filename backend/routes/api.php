@@ -96,6 +96,7 @@ Route::get('/queue', [QueueController::class, 'index'])->middleware('throttle:12
 Route::post('/queue/call-next', [QueueController::class,'callNext'])->middleware('throttle:30,1,api-route-43');
 Route::patch('/queue/{id}/requirements', [QueueController::class,'checkRequirement'])->middleware('throttle:60,1,queue-requirements');
 Route::post('/queue/{id}/follow-up', [QueueController::class,'followUp'])->middleware('throttle:20,1,queue-follow-up');
+Route::post('/queue/{id}/return-walkin', [QueueController::class,'returnWalkIn'])->middleware('throttle:20,1,queue-return-walkin');
 Route::patch('/queue/{id}', [QueueController::class, 'update'])->middleware('throttle:120,1,api-route-44');
 
 Route::post('/password/reset-code', [\App\Http\Controllers\StaffPasswordResetController::class,'send'])->middleware('throttle:5,1,staff-reset-send');

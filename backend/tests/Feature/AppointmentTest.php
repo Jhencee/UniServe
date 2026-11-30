@@ -260,6 +260,28 @@ function readyFlowVisit(string $service='good_moral'):array{
  if(\App\Support\ServicePrivacy::confidential($service))\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:appointment:'.$a['id'].':view',true,300);
  return test()->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk()->json();
 }
+it('returns an unfinished appointment as a walk-in without creating another visit',function(){
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];$count=DB::table('queues')->count();
+ $this->postJson($path.'/follow-up',['reason'=>'Bring the remaining requirements','returnMode'=>'walkin'],$h)->assertOk()->assertJsonPath('queue.returnPlan','walkin');
+ expect(DB::table('shared_appointments')->where('visit_id',$q['visitId'])->value('status'))->toBe('Unfinished');
+ $this->patchJson($path,['status'=>'Waiting'],$h)->assertConflict();
+ $this->postJson($path.'/return-walkin',[])->assertUnauthorized();
+ $returned=$this->postJson($path.'/return-walkin',[],$h)->assertOk()->assertJsonPath('queue.visitId',$q['visitId'])->assertJsonPath('queue.status','Waiting')->assertJsonPath('queue.source','Walk-in')->json('queue');
+ expect($returned['number'])->not->toBeEmpty();expect(DB::table('queues')->count())->toBe($count);
+ expect(DB::table('shared_appointments')->where('visit_id',$q['visitId'])->value('status'))->toBe('Checked-in');
+ $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
+});
+it('does not return a visitor when walk-in intake is closed or the appointment changes',function(){
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $this->postJson($path.'/follow-up',['reason'=>'Bring the remaining requirements','returnMode'=>'walkin'],$h)->assertOk();
+ DB::table('shared_appointments')->where('visit_id',$q['visitId'])->update(['status'=>'Booked']);
+ $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
+ DB::table('shared_appointments')->where('visit_id',$q['visitId'])->update(['status'=>'Unfinished']);
+ \Illuminate\Support\Facades\Cache::put('walk-in-manual-cutoff:2026-10-13',true,300);
+ $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
+ expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Unfinished');
+ \Illuminate\Support\Facades\Cache::forget('walk-in-manual-cutoff:2026-10-13');
+});
 it('handles a verified document pickup without creating a second transaction',function(){
  Schema::table('queues',fn(Blueprint $table)=>$table->dropColumn('updated_at'));
  $q=readyFlowVisit()['queue'];$staff=appointmentHeaders();$visitor=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];$path='/api/queue/'.$q['id'];

@@ -3819,6 +3819,7 @@ html[data-theme="dark"] { --trend-color: var(--accent); }
 .reschedule-fields .form-row { margin-bottom:0; }
 .reschedule-fields #calendarApptWarning:empty { display:none; }
 .reschedule-notice { display:flex; flex-direction:column; gap:5px; margin:0; padding:10px 12px; border-left:2px solid var(--accent); background:var(--surface-2); font-size:.78rem; line-height:1.6; color:var(--text); }
+body #content .reschedule-notice.reschedule-reason { padding:10px 14px; gap:3px; line-height:1.4; }
 .reschedule-preference,.reschedule-help { margin:0; color:var(--text-soft); font-size:.75rem; line-height:1.65; }
 
 /* One compact check-in list; searching replaces the same rows. */

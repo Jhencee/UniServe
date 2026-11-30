@@ -248,6 +248,7 @@ class QueueController extends Controller
             if($row->status==='Called'&&$data['status']==='Waiting')abort_unless(isset($data['serviceKey']),409,'Choose a service to transfer this called visit.');
             abort_unless(in_array($data['status'],$transitions[$row->status]??[]),409,'This queue transition is not allowed.');
             $stored=\App\Support\QueueData::read($row->portal_payload);
+            abort_if($row->status==='Unfinished'&&$data['status']==='Waiting'&&($stored['returnPlan']??null)==='walkin',409,'Use Return visitor to add this visit to the walk-in queue.');
             abort_if(!empty($data['documentPreparation'])&&($data['status']!=='Completed'||!empty($stored['pickupTransactionId'])),422,'Document preparation can only be set when completing the original visit.');
             if($row->status==='Unfinished'&&!empty($stored['appointmentId'])){
                 $appointment=DB::table('shared_appointments')->where('id',$stored['appointmentId'])->first();
@@ -363,7 +364,7 @@ class QueueController extends Controller
     public function followUp(Request $request, string $id)
     {
         $actor=StaffAuth::user($request,'ADMIN');
-        $d=$request->validate(['reason'=>'required|string|min:5|max:500']);
+        $d=$request->validate(['reason'=>'required|string|min:5|max:500','returnMode'=>'sometimes|in:walkin,appointment']);
         $result=DB::transaction(function()use($request,$id,$actor,$d){
             $row=DB::table('queues')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
             abort_unless(in_array($row->status,['Waiting','Called','Serving','Skipped','Unfinished']),409,'This visit has already ended.');
@@ -374,7 +375,21 @@ class QueueController extends Controller
             \App\Support\VisitFlow::closeLog($q,'Another visit requested');
             $q['status']='Unfinished';$q['unfinishedAt']=now()->toIso8601String();$q['followUpReason']=$d['reason'];
             $appointment=DB::table('shared_appointments')->where('visit_id',$q['visitId'])->lockForUpdate()->first();
-            abort_if($row->status==='Unfinished'&&$appointment&&in_array($appointment->status,['Requested','Booked']),409,'Another visit is already arranged. Update its appointment instead.');
+            abort_if($row->status==='Unfinished'&&$appointment&&in_array($appointment->status,['Requested','Booked'])&&($d['returnMode']??'appointment')!=='walkin',409,'Another visit is already arranged. Update its appointment instead.');
+            if(($d['returnMode']??'appointment')==='walkin'){
+                $q['returnPlan']='walkin';
+                if($appointment){
+                    $a=AppointmentController::present($appointment);unset($a['ticketHtml']);
+                    $a['scheduleHistory'][]=['date'=>$appointment->date,'time'=>$appointment->time,'status'=>$row->status,'changedAt'=>now()->toIso8601String(),'changedBy'=>$actor->full_name];
+                    $a['returnPlan']='walkin';$a['rescheduleRequested']=false;$a['rescheduleReason']=$d['reason'];
+                    DB::table('shared_appointments')->where('id',$appointment->id)->update(['status'=>'Unfinished','date'=>null,'time'=>null,'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);
+                }
+                DB::table('queues')->where('id',$id)->update(['status'=>'Unfinished','portal_payload'=>\App\Support\QueueData::write($q)]);
+                DB::table('notification_outbox')->where('visit_id',$q['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'superseded','updated_at'=>now()]);
+                \App\Support\SystemAudit::record($actor,'Queue','Return as walk-in arranged',$q['visitId']);
+                return ['queue'=>\App\Support\QueueData::forStaff($q,$actor)];
+            }
+            $q['returnPlan']='appointment';
             $a=$appointment?AppointmentController::present($appointment):[
                 'id'=>'A'.bin2hex(random_bytes(8)),'code'=>'APT-'.strtoupper(bin2hex(random_bytes(4))),
                 'visitId'=>$q['visitId'],'type'=>$q['visitorType'],'name'=>$q['name'],'email'=>$q['email'],'contact'=>$q['contact'],
@@ -385,7 +400,12 @@ class QueueController extends Controller
             ];
             $a['scheduleHistory'][]=['date'=>$appointment->date??null,'time'=>$appointment->time??null,'status'=>$row->status,'changedAt'=>now()->toIso8601String(),'changedBy'=>$actor->full_name];
             $a['serviceHistory']=$q['serviceHistory']??[];$a['rescheduleRequested']=true;$a['rescheduleReason']=$d['reason'];
+            unset($a['returnPlan']);
             DB::table('shared_appointments')->updateOrInsert(['id'=>$a['id']],['visit_id'=>$q['visitId'],'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$q['serviceKey'],'status'=>'Requested','date'=>null,'time'=>null,'queue_id'=>$id,'revision'=>($appointment->revision??0)+1,'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($a)),'created_at'=>$appointment->created_at??now(),'updated_at'=>now()]);
+            if(!$appointment){
+                $case=DB::table('confidential_cases')->where('id','queue:'.$id)->first();
+                if($case&&$case->assigned_admin_id)DB::table('confidential_cases')->insertOrIgnore(['id'=>'appointment:'.$a['id'],'code'=>$q['visitId'],'assigned_admin_id'=>$case->assigned_admin_id,'created_at'=>now(),'updated_at'=>now()]);
+            }
             $q['appointmentId']=$a['id'];
             DB::table('queues')->where('id',$id)->update(['status'=>'Unfinished','portal_payload'=>\App\Support\QueueData::write($q)]);
             DB::table('notification_outbox')->where('visit_id',$q['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'superseded','updated_at'=>now()]);
@@ -393,5 +413,40 @@ class QueueController extends Controller
             return ['queue'=>$q,'appointment'=>AppointmentController::present(DB::table('shared_appointments')->where('id',$a['id'])->first())];
         });
         return response()->json($result);
+    }
+
+    public function returnWalkIn(Request $request,string $id)
+    {
+        $actor=StaffAuth::user($request,'ADMIN');
+        \App\Support\QueueDayClosure::run();
+        $queue=DB::transaction(function()use($id,$actor){
+            DB::table('office_calendar')->where('id',1)->lockForUpdate()->first();
+            $row=DB::table('queues')->where('id',$id)->lockForUpdate()->first();abort_unless($row&&$row->portal_payload,404,'Visit not found.');
+            $q=\App\Support\QueueData::read($row->portal_payload);
+            abort_unless($row->status==='Unfinished'&&($q['returnPlan']??null)==='walkin',409,'This visit is not waiting to return as a walk-in.');
+            abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$q),403,'An assigned and unlocked confidential case is required.');
+            if(!empty($q['appointmentId'])){
+                $appointment=DB::table('shared_appointments')->where('id',$q['appointmentId'])->lockForUpdate()->first();
+                abort_unless($appointment&&$appointment->status==='Unfinished',409,'Review the linked appointment before returning this visitor as a walk-in.');
+            }
+            $email=strtolower(trim($q['email']??''));$active=$this->activeWalkIn($email);
+            abort_if($active&&$active['id']!==$id,409,'This visitor already has an active walk-in visit.');
+            \App\Support\Availability::requireOpen();$capacity=\App\Support\WalkInCapacity::status();abort_unless($capacity['accepting'],409,$capacity['message']);
+            $settings=\App\Support\VisitFlow::settings();$day=now('Asia/Manila')->toDateString();
+            $prefix=($q['visitorType']??'')==='Student'?($settings['queuePrefixStudent']??'A'):($settings['queuePrefixGuest']??'G');
+            DB::table('queue_counters')->insertOrIgnore(['day_key'=>$day,'prefix'=>$prefix,'last_seq'=>0]);
+            $counter=DB::table('queue_counters')->where('day_key',$day)->where('prefix',$prefix)->lockForUpdate()->first();$seq=$counter->last_seq+1;
+            DB::table('queue_counters')->where('day_key',$day)->where('prefix',$prefix)->update(['last_seq'=>$seq]);
+            $q['number']=$prefix.'-'.str_pad($seq,3,'0',STR_PAD_LEFT);$q['prefix']=$prefix;$q['seq']=$seq;
+            $q['source']='Walk-in';$q['status']='Waiting';$q['checkedInAt']=now()->toIso8601String();$q['queueEnteredAt']=$q['checkedInAt'];
+            $q['recoveryHistory'][]=['previousStatus'=>'Unfinished','recoveredAt'=>$q['checkedInAt'],'adminName'=>$actor->full_name];
+            foreach(['calledAt','servingAt','completedAt','scheduledAt','assignedAdminId','assignedAdminName'] as $field)$q[$field]=null;
+            $q['returnPlan']=null;
+            if(!empty($q['appointmentId'])&&isset($appointment)&&$appointment)DB::table('shared_appointments')->where('id',$appointment->id)->update(['status'=>'Checked-in','revision'=>$appointment->revision+1,'updated_at'=>now()]);
+            DB::table('queues')->where('id',$id)->update(['status'=>'Waiting','queue_number'=>$q['number'],'prefix'=>$prefix,'seq'=>$seq,'source'=>'Walk-in','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
+            \App\Support\SystemAudit::record($actor,'Queue','Returning walk-in joined the queue',$q['visitId']);
+            return \App\Support\QueueData::forStaff($q,$actor);
+        });
+        return response()->json(['queue'=>$queue]);
     }
 }
