@@ -59,21 +59,46 @@ test('table exposes every Admin action while protecting Super Admin', async () =
   const app = setup();
   await app.context.renderUsers();
   const html = app.elements.get('userBody').innerHTML;
-  for (const action of ['Edit Account', 'Confidential Access', 'Reset Password', 'Deactivate', 'Remove']) assert.ok(html.includes(action));
+  for (const action of ['Edit Account', 'Confidential access', 'Reset Password', 'Deactivate', 'Remove']) assert.ok(html.includes(action));
   assert.ok(html.includes('Manage in My Profile'));
   assert.ok(!html.includes("openEditUserModal('u1')"));
+});
+
+test('one confidential menu offers assignment and requests for an active Admin',()=>{
+  const app=setup();app.context.openConfidentialManagement('u2');
+  assert.equal(app.modal().title,'Confidential access');
+  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Review requests','Assign case']);
+  app.context.loadDB().users[1].confidentialAccess=true;
+  app.context.openConfidentialManagement('u2');
+  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Review requests','Remove access','Assign case']);
+});
+
+test('account review shows only that Admin’s confidential requests',async()=>{
+  const app=setup();
+  app.context.fetch=async()=>({ok:true,json:async()=>({requests:[
+    {id:'one',requester_id:'u2',requester_name:'Sam',status:'Pending',code:'CASE-1',scope:'view',reason:'Review'},
+    {id:'two',requester_id:'u3',requester_name:'Jhen',status:'Pending',code:'CASE-2',scope:'view',reason:'Review'}
+  ]})});
+  app.context.openConfidentialManagement('u2');await app.modal().buttons.find(button=>button.label==='Review requests').action();
+  assert.match(app.modal().body,/Sam/);assert.doesNotMatch(app.modal().body,/Jhen/);
+  await app.context.openConfidentialRequests();assert.match(app.modal().body,/Sam/);assert.match(app.modal().body,/Jhen/);
+});
+test('canceling case assignment returns to that Admin’s confidential options',async()=>{
+  const app=setup();app.context.fetch=async()=>({ok:true,json:async()=>({cases:[{id:'case1',code:'CASE-1'}]})});
+  await app.context.openConfidentialAssignment('u2');assert.equal(app.modal().title,'Assign confidential case');
+  app.modal().buttons.find(button=>button.label==='Cancel').action();
+  assert.equal(app.modal().title,'Confidential access');assert.match(app.modal().body,/Staff/);
 });
 
 test('create button sends account fields to MySQL API', async () => {
   const app = setup();
   app.context.openUserForm();
   for (const [id, value] of Object.entries({ mUsFirst: 'New', mUsLast: 'Staff', mUsUser: 'New.staff', mUsEmail: 'staff@example.com', mUsPass: 'TestPassword123!' })) app.context.document.getElementById(id).value = value;
-  app.context.document.getElementById('mUsConf').checked = true;
   await app.modal().buttons[1].action();
   assert.equal(app.calls[0].method, 'POST');
   const data = JSON.parse(app.calls[0].body);
   assert.equal(data.username, 'New.staff');
-  assert.equal(data.confidentialAccess, true);
+  assert.equal(data.confidentialAccess, false);
   assert.equal(app.closed(), 1);
 });
 

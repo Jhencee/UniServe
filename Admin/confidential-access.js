@@ -41,13 +41,13 @@
     const items=[];
     if(r.requester_id===currentUser.id){
       items.push(['Unlock',`openRequestRecord('${r.id}','view')`,!approved]);
-      if(!r.case_id.startsWith('appointment:'))items.push(['Print',`openRequestRecord('${r.id}','print')`,!approved||r.scope!=='print']);
+      if(!r.case_id.startsWith('appointment:')&&!r.case_id.startsWith('queue:'))items.push(['Print',`openRequestRecord('${r.id}','print')`,!approved||r.scope!=='print']);
     }
     return items.length?accessMenu('access_'+r.id,items):'&mdash;';
   }
   window.requestTransactionAccess=function(id){const record=loadDB().transactions.find(t=>t.id===id);if(record)requestConfidentialAccess(record,'view');};
   window.viewAccessRequest=function(id){const r=accessData.requests.find(item=>item.id===id);if(!r)return;const expired=r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')<=new Date();openModal('Access request',`<div class="access-request-summary"><strong>${escapeHtml(r.requester_name)}</strong><div class="access-request-meta"><span class="mono">${escapeHtml(r.code)}</span>${statusPill(expired?'Expired':r.status)}</div><div class="access-request-reason"><span>Reason</span><p>${escapeHtml(r.reason)}</p></div></div><div class="kv"><span>Access</span><span>${r.scope==='print'?'View and Print':'View'}</span></div><div class="kv"><span>Expires</span><span>${r.expires_at?accessTime(r.expires_at):'&mdash;'}</span></div>${r.decision_note?`<p class="field-hint">${escapeHtml(r.decision_note)}</p>`:''}`,[{label:'Done',cls:'btn-ghost',action:closeModal}]);};
-  window.openRequestRecord=async function(id,action){const request=accessData.requests.find(r=>r.id===id);if(!request)return;try{if(request.case_id.startsWith('appointment:')){const appointmentId=request.case_id.slice(12);const record={id:request.case_id,code:request.code,service:'concern'};await requireConfUnlock(record,async()=>{navigate('appointments');await renderAppointments(true);const appointment=loadDB().appointments.find(a=>a.id===appointmentId);if(appointment&&!appointment.restricted)openApptDetail(appointmentId,true);},'view');return;}await SharedAppointments.reloadRecords();const record=loadDB().transactions.find(t=>t.id===request.case_id);if(!record)throw Error('Record unavailable. Refresh transactions and try again.');if(action==='request')requestConfidentialAccess(record,request.scope);else if(action==='print'){if(request.scope==='print')printTransaction(record.id);else requestConfidentialAccess(record,'print');}else openTxnDetail(record.id);}catch(e){toast(escapeHtml(e.message),'err');}};
+  window.openRequestRecord=async function(id,action){const request=accessData.requests.find(r=>r.id===id);if(!request)return;try{if(request.case_id.startsWith('queue:')){const record={id:request.case_id,code:request.code,service:'concern'};await requireConfUnlock(record,async()=>{await navigate('queue');},'view');return;}if(request.case_id.startsWith('appointment:')){const appointmentId=request.case_id.slice(12);const record={id:request.case_id,code:request.code,service:'concern'};await requireConfUnlock(record,async()=>{await navigate('appointments');const appointment=loadDB().appointments.find(a=>a.id===appointmentId);if(appointment&&!appointment.restricted)openApptDetail(appointmentId,true);},'view');return;}await SharedAppointments.reloadRecords();const record=loadDB().transactions.find(t=>t.id===request.case_id);if(!record)throw Error('Record unavailable. Refresh transactions and try again.');if(action==='request')requestConfidentialAccess(record,request.scope);else if(action==='print'){if(request.scope==='print')printTransaction(record.id);else requestConfidentialAccess(record,'print');}else openTxnDetail(record.id);}catch(e){toast(escapeHtml(e.message),'err');}};
   window.isAssignedConfidentialRecord=function(id){return accessData?.cases?.some(c=>c.id===id&&c.assigned_admin_id===currentUser.id)||false;};
   function selectAccessTab(index){document.querySelectorAll(".confidential-access-tabs button").forEach((button,i)=>{button.classList.toggle("active",i===index);button.setAttribute("aria-selected",String(i===index));});}
   window.paintConfidentialRequests = function () {
@@ -72,13 +72,13 @@
   window.unlockConfidentialQueue=async function(id){
     const q=loadDB().queues.find(item=>item.id===id);if(!q)return;
     const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);
-    await requireConfUnlock({id:caseId,code:q.visitId||q.id,service:q.serviceKey},async()=>{await renderQueueDashboard();},'view');
+    await requireConfUnlock({id:caseId,code:q.visitId||q.id,service:q.serviceKey},async()=>{await renderQueueDashboard();},'view',false);
   };
-  window.requireConfUnlock = async function(record, onOk, scope='view') {
+  window.requireConfUnlock = async function(record, onOk, scope='view', allowRequest=true) {
     if (!record.id.startsWith('appointment:') && !record.id.startsWith('queue:') && !isConfidentialTxn(record)) {onOk();return;}
     const report=record.id.startsWith('rpt:')||record.id.startsWith('svc:');
     if(report){toast('Print confidential records individually after approval.','err');return;}
-    try{await api('/cases/'+encodeURIComponent(record.id)+'/status?scope='+encodeURIComponent(scope));}catch(e){if(e.status===403){requestConfidentialAccess(record,scope);return;}toast(escapeHtml(e.message),'err');return;}
+    try{await api('/cases/'+encodeURIComponent(record.id)+'/status?scope='+encodeURIComponent(scope));}catch(e){if(e.status===403){if(allowRequest)requestConfidentialAccess(record,scope);else toast('Ask the Super Admin to assign this confidential visit to you.','err');return;}toast(escapeHtml(e.message),'err');return;}
     openModal((scope==='print'?'Unlock print access: ':'Unlock ')+escapeHtml(record.code), `<p class="field-hint">${scope==='print'?'Print access is locked. Your permission is valid; enter your password to unlock and print.':'Access granted. Enter your password to open this record.'}</p><div class="field"><label for="confPassword">Your password</label><div class="profile-password-input"><input id="confPassword" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('confPassword',this)">${profilePasswordEye(true)}</button></div></div>`,[
       {label:'Cancel',cls:'btn-ghost',action:closeModal},
       {label:'Unlock',cls:'btn-primary',action:async()=>{

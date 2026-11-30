@@ -73,12 +73,22 @@ class ConfidentialAccessController extends Controller {
     }
     public function assign(Request $r,string $id) {
         $u=StaffAuth::user($r,'SUPER_ADMIN');
-        $d=$r->validate(['adminId'=>'required|string']);
-        abort_unless(DB::table('staff_users')->where('id',$d['adminId'])->where('role','ADMIN')->where('is_active',true)->where('confidential_access',true)->exists(),422,'Select an active Admin with confidential access.');
-        abort_unless(DB::table('confidential_cases')->where('id',$id)->exists(),404);
-        DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>$d['adminId'],'updated_at'=>now()]);
-        DB::table('confidential_requests')->where('case_id',$id)->where('status','Approved')->update(['status'=>'Revoked','updated_at'=>now()]);
-        SystemAudit::record($u,'Confidential','Confidential case assigned',$id,[['field'=>'Assigned Admin','from'=>'','to'=>DB::table('staff_users')->where('id',$d['adminId'])->value('full_name')]]);
+        $d=$r->validate(['adminId'=>'required|string','password'=>'required|string|max:255']);
+        abort_unless(Hash::check($d['password'],$u->password_hash),422,'Incorrect Super Admin password.');
+        DB::transaction(function()use($d,$id,$u){
+            $admin=DB::table('staff_users')->where('id',$d['adminId'])->where('role','ADMIN')->where('is_active',true)->lockForUpdate()->first();
+            abort_unless($admin,422,'Select an active Admin.');
+            $case=DB::table('confidential_cases')->where('id',$id)->lockForUpdate()->first();abort_unless($case,404);
+            if(!$admin->confidential_access){
+                abort_if(DB::table('confidential_cases')->where('assigned_admin_id',$admin->id)->where('id','!=',$id)->exists(),409,'This Admin has other existing case assignments. Review those assignments before restoring access.');
+                abort_if(DB::table('confidential_requests')->where('requester_id',$admin->id)->where('case_id','!=',$id)->where('status','Approved')->where('expires_at','>',now())->exists(),409,'This Admin has other active approvals. Review those approvals before restoring access.');
+                DB::table('staff_users')->where('id',$admin->id)->update(['confidential_access'=>true,'updated_at'=>now()]);
+                SystemAudit::record($u,'Confidential','Confidential access enabled for case assignment',$id,[['field'=>'Admin','from'=>'','to'=>$admin->full_name]]);
+            }
+            DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>$admin->id,'updated_at'=>now()]);
+            DB::table('confidential_requests')->where('case_id',$id)->where('status','Approved')->update(['status'=>'Revoked','updated_at'=>now()]);
+            SystemAudit::record($u,'Confidential','Confidential case assigned',$id,[['field'=>'Assigned Admin','from'=>$case->assigned_admin_id??'','to'=>$admin->full_name]]);
+        });
         return response()->json(['saved'=>true]);
     }
     public function store(Request $r) {
@@ -111,7 +121,16 @@ class ConfidentialAccessController extends Controller {
         $d=$r->validate(['scope'=>'sometimes|in:view,print','decision'=>'required|in:Approved,Denied,Revoked','minutes'=>'required|integer|min:5|max:120','note'=>'sometimes|nullable|string|max:500']);
         DB::transaction(function()use($u,$d,$id){
             $row=DB::table('confidential_requests')->where('id',$id)->lockForUpdate()->first(); abort_unless($row,404);
-            if($d['decision']==='Approved') abort_unless(DB::table('staff_users')->where('id',$row->requester_id)->where('role','ADMIN')->where('is_active',true)->where('confidential_access',true)->exists(),422,'Grant confidential access to this active Admin before approving the request.');
+            if($d['decision']==='Approved'){
+                $admin=DB::table('staff_users')->where('id',$row->requester_id)->where('role','ADMIN')->where('is_active',true)->lockForUpdate()->first();
+                abort_unless($admin,422,'The requesting Admin must be active.');
+                if(!$admin->confidential_access){
+                    abort_if(DB::table('confidential_cases')->where('assigned_admin_id',$admin->id)->where('id','!=',$row->case_id)->exists(),409,'This Admin has other existing case assignments. Review those assignments before restoring access.');
+                    abort_if(DB::table('confidential_requests')->where('requester_id',$admin->id)->where('case_id','!=',$row->case_id)->where('status','Approved')->where('expires_at','>',now())->exists(),409,'This Admin has other active approvals. Review those approvals before restoring access.');
+                    DB::table('staff_users')->where('id',$admin->id)->update(['confidential_access'=>true,'updated_at'=>now()]);
+                    SystemAudit::record($u,'Confidential','Confidential access enabled for approved request',$row->case_id,[['field'=>'Admin','from'=>'','to'=>$admin->full_name]]);
+                }
+            }
             abort_if($row->requester_id===$u->id,403,'Another approver must review your request.');
             abort_unless(in_array($row->status,['Pending','Approved','Denied','Revoked','Expired']),409,'This request cannot be reviewed.');
             abort_if($d['decision']==='Revoked'&&$row->status!=='Approved',422,'Only approved access can be revoked.');

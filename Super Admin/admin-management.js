@@ -42,8 +42,7 @@ function renderUserTable() {
     <td>${user.active ? 'Active' : 'Disabled'}</td><td class="act-cell super-account-actions">${user.role === 'ADMIN' ? `<button class="icon-btn kebab-btn" title="Account actions" aria-haspopup="true" onclick="toggleKebab(event,'${user.id}')">${icon('dots', 16)}</button>
     <div class="kebab-menu" id="kebab_${user.id}" hidden>
       <button class="kebab-item" onclick="closeKebabs();openEditUserModal('${user.id}')">${icon('edit',14)} Edit Account</button>
-      <button class="kebab-item" onclick="closeKebabs();openConfAccessModal('${user.id}')">${icon('lock',14)} Confidential Access</button>
-      ${user.active&&user.confidentialAccess?`<button class="kebab-item" onclick="closeKebabs();openConfidentialAssignment('${user.id}')">${icon('users',14)} Assign confidential case</button>`:''}
+      <button class="kebab-item" onclick="closeKebabs();openConfidentialManagement('${user.id}')">${icon('lock',14)} Confidential access</button>
       <button class="kebab-item" onclick="closeKebabs();openResetAdminPassword('${user.id}')">${icon('lock',14)} Reset Password</button>
       <button class="kebab-item" onclick="closeKebabs();toggleUser('${user.id}')">${icon(user.active?'x':'check',14)} ${user.active ? 'Deactivate' : 'Activate'}</button>
       <button class="kebab-item" onclick="closeKebabs();deleteUser('${user.id}')">${icon('trash',14)} Remove</button>
@@ -76,33 +75,42 @@ function accountById(id) { return loadDB().users.find(user => user.id === id && 
 function adminAccountSummary(user,status,statusClass='') {
   return `<div class="admin-account-summary"><div><span class="admin-account-label">Admin account</span><strong>${escapeHtml(user.fullName)}</strong></div><span class="admin-account-status ${statusClass}">${escapeHtml(status)}</span></div>`;
 }
+function openConfidentialManagement(id) {
+  const user=accountById(id);if(!user)return;
+  openModal('Confidential access',`<div class="conf-access-form">${adminAccountSummary(user,user.confidentialAccess?'Authorized':'No access',user.confidentialAccess?'is-positive':'')}</div>`,[
+    {label:'Close',cls:'btn-ghost',action:closeModal},
+    {label:'Review requests',cls:'btn-ghost',action:()=>openConfidentialRequests(id)},
+    ...(user.confidentialAccess?[{label:'Remove access',cls:'btn-ghost',action:()=>openConfAccessModal(id)}]:[]),
+    ...(user.active?[{label:'Assign case',cls:'btn-primary',action:()=>openConfidentialAssignment(id)}]:[])
+  ]);
+}
 async function confidentialRequest(path='',method='GET',data) {
   const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/confidential'+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},...(data?{body:JSON.stringify(data)}:{})});
   const result=await response.json();if(!response.ok)throw Error(result.message||'Unable to process confidential access.');return result;
 }
-async function openConfidentialRequests(){
+async function openConfidentialRequests(adminId=''){
   try{
-    const data=await confidentialRequest();const requests=data.requests.filter(r=>r.status==='Pending'||(r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')>new Date()));
+    const data=await confidentialRequest();const requests=data.requests.filter(r=>(!adminId||String(r.requester_id)===String(adminId))&&(r.status==='Pending'||(r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')>new Date())));
     openModal('Confidential access requests',requests.length?`<div class="conf-requests"><p class="conf-requests-hint">Select requests to approve, deny or revoke. Approved access lasts 60 minutes.</p><div class="conf-requests-list">${requests.map(r=>`<label class="conf-request-row"><input type="checkbox" class="conf-request-choice" data-status="${escapeHtml(r.status)}" value="${escapeHtml(r.id)}"><span class="conf-request-content"><span class="conf-request-heading"><strong>${escapeHtml(r.requester_name)}</strong><span class="conf-request-status" data-status="${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></span><span class="conf-request-meta">${escapeHtml(r.code)} <span aria-hidden="true">&middot;</span> ${r.scope==='print'?'View and print':'View'}</span><span class="conf-request-reason">${escapeHtml(r.reason)}</span></span></label>`).join('')}</div></div>`:'<p class="conf-requests-empty">No pending or active requests.</p>',[
-      {label:'Close',cls:'btn-ghost',action:closeModal},...(requests.length?[{label:'Deny selected',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Denied')},{label:'Revoke selected',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Revoked')},{label:'Approve selected',cls:'btn-primary',action:()=>reviewConfidentialRequests('Approved')}]:[])
+      {label:adminId?'Back':'Close',cls:'btn-ghost',action:()=>adminId?openConfidentialManagement(adminId):closeModal()},...(requests.length?[{label:'Deny selected',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Denied',adminId)},{label:'Revoke selected',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Revoked',adminId)},{label:'Approve selected',cls:'btn-primary',action:()=>reviewConfidentialRequests('Approved',adminId)}]:[])
     ]);
   }catch(error){toast(escapeHtml(error.message),'err');}
 }
-async function reviewConfidentialRequests(decision){
+async function reviewConfidentialRequests(decision,adminId=''){
   const selected=Array.from(document.querySelectorAll('.conf-request-choice:checked'));if(!selected.length){toast('Select at least one request.','err');return;}
   const required=decision==='Revoked'?'Approved':'Pending';if(selected.some(el=>el.dataset.status!==required)){toast(`Select only ${required.toLowerCase()} requests for this action.`,'err');return;}
   let changed=0;for(const el of selected){try{await confidentialRequest('/requests/'+encodeURIComponent(el.value),'PATCH',{decision,minutes:60});changed++;}catch(error){toast(escapeHtml(error.message),'err');}}
-  toast(`${changed} of ${selected.length} requests ${decision.toLowerCase()}.`,changed===selected.length?'ok':'err');await openConfidentialRequests();
+  toast(`${changed} of ${selected.length} requests ${decision.toLowerCase()}.`,changed===selected.length?'ok':'err');await openConfidentialRequests(adminId);
 }
 async function openConfidentialAssignment(adminId=''){
   try{
-    const data=await confidentialRequest();const admins=loadDB().users.filter(u=>u.role==='ADMIN'&&u.active&&u.confidentialAccess),target=adminId?admins.find(u=>String(u.id)===String(adminId)):null;
-    if(!data.cases.length||(!adminId&&!admins.length)){toast('An existing confidential case and an authorized active Admin are required.','err');return;}
-    if(adminId&&!target){toast('This Admin must be active and authorized for confidential access before a case can be assigned.','err');return;}
-    const assignedAdmin=target?`<p class="field-hint">Assigning a case to <strong>${escapeHtml(target.fullName)}</strong>.</p>`:'';
+    const data=await confidentialRequest();const admins=loadDB().users.filter(u=>u.role==='ADMIN'&&u.active),target=adminId?admins.find(u=>String(u.id)===String(adminId)):null;
+    if(!data.cases.length||(!adminId&&!admins.length)){toast('An existing confidential case and an active Admin are required.','err');return;}
+    if(adminId&&!target){toast('This Admin must be active before a case can be assigned.','err');return;}
+    const assignedAdmin=target?adminAccountSummary(target,target.confidentialAccess?'Authorized':'No access',target.confidentialAccess?'is-positive':''):'';
     const adminSelector=target?'':`<div class="field"><label for="confAdminSelect">Admin</label><select id="confAdminSelect">${admins.map(a=>`<option value="${escapeHtml(a.id)}">${escapeHtml(a.fullName)}</option>`).join('')}</select></div>`;
-    openModal('Assign confidential case',`${assignedAdmin}<div class="field"><label for="confCaseSelect">Case</label><select id="confCaseSelect">${data.cases.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.code)}</option>`).join('')}</select></div>${adminSelector}`,[
-      {label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Assign',cls:'btn-primary',action:async()=>{try{await confidentialRequest('/cases/'+encodeURIComponent(document.getElementById('confCaseSelect').value),'PATCH',{adminId:target?.id||document.getElementById('confAdminSelect').value});closeModal();toast('Case assigned.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
+    openModal('Assign confidential case',`<div class="conf-access-form">${assignedAdmin}<div class="field"><label for="confCaseSelect">Case</label><select id="confCaseSelect"><option value="">Select a case</option>${data.cases.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.code)}</option>`).join('')}</select></div>${adminSelector}<div class="field"><label for="confAssignPassword">Confirm with Super Admin password</label><input id="confAssignPassword" type="password" autocomplete="current-password"><p class="field-hint">The Admin must use their own password to unlock the assigned case.</p></div></div>`,[
+      {label:'Cancel',cls:'btn-ghost',action:()=>adminId?openConfidentialManagement(adminId):closeModal()},{label:'Assign case',cls:'btn-primary',action:async()=>{try{const caseId=document.getElementById('confCaseSelect').value;if(!caseId)throw Error('Select a case to assign.');await confidentialRequest('/cases/'+encodeURIComponent(caseId),'PATCH',{adminId:target?.id||document.getElementById('confAdminSelect').value,password:document.getElementById('confAssignPassword').value});closeModal();try{await refreshAdmins();}catch(_){}toast('Case assigned.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
     ]);
   }catch(error){toast(escapeHtml(error.message),'err');}
 }
@@ -132,7 +140,7 @@ function openAdminForm(user) {
       <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" oninput="capitalizeAccountInput(this)" autocomplete="off" maxlength="50" value="${escapeHtml(user?.username || '')}"></div>
       <div class="field"><label for="mUsEmail">Email</label><input id="mUsEmail" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(user?.email || '')}"></div>
     </div>
-    ${user ? '' : `<div class="field"><label for="mUsPass">Temporary Password</label><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="mUsPassHint"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div></div><div class="field account-access"><label for="mUsConf"><input id="mUsConf" type="checkbox" aria-describedby="mUsConfHint"> Confidential access</label><div class="field-hint" id="mUsConfHint">Allow this Admin to open confidential records.</div></div>`}`, [
+    ${user ? '' : `<div class="field"><label for="mUsPass">Temporary Password</label><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="mUsPassHint"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div></div>`}`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
     { label: user ? 'Save changes' : 'Create admin account', cls: 'btn-primary', action: () => {
       const firstName=accountCapital(document.getElementById('mUsFirst').value.trim()),lastName=accountCapital(document.getElementById('mUsLast').value.trim());
@@ -140,7 +148,7 @@ function openAdminForm(user) {
       const data = { firstName,lastName,fullName: firstName+' '+lastName, username: accountCapital(document.getElementById('mUsUser').value.trim()), email: document.getElementById('mUsEmail').value.trim() || null };
       if (!data.fullName || !data.username) { toast('Name and username are required.', 'err'); return; }
       if (!document.getElementById('mUsEmail').checkValidity()) { toast('Enter a valid email.', 'err'); return; }
-      if (!user) { data.password = document.getElementById('mUsPass').value; data.confidentialAccess = document.getElementById('mUsConf').checked; }
+      if (!user) { data.password = document.getElementById('mUsPass').value; data.confidentialAccess = false; }
       return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.username}`);
     } }
   ]);
@@ -150,7 +158,7 @@ function openConfAccessModal(id) {
   openModal('Handle confidential visits', `<div class="conf-access-form">${adminAccountSummary(user,user.confidentialAccess?'Authorized':'No access',user.confidentialAccess?'is-positive':'')}
     ${user.confidentialAccess ? '' : reasonSelectHtml('mCaReason',['Assigned to confidential cases','Covering for another authorized Admin','Official case review','Authorized audit or compliance'],200)}
     <div class="field"><label for="mCaPass">Confirm with Super Admin password</label><input id="mCaPass" type="password" autocomplete="current-password"><p class="field-hint">Required to change this Admin’s confidential access.</p></div></div>`, [
-    { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
+    { label: 'Cancel', cls: 'btn-ghost', action: () => openConfidentialManagement(id) },
     { label: user.confidentialAccess ? 'Remove Access' : 'Grant Access', cls: 'btn-primary', action: () => applyConfAccess(id, !user.confidentialAccess) }
   ]);
 }
