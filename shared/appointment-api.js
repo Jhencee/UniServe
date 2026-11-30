@@ -243,8 +243,8 @@
       }}
     ]);
   };
-  async function services(){const result=await request('/services'),db=loadDB();db.services=result.services;(window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));}
-  services().then(()=>{if(typeof visitorView!=='undefined' && visitorView==='visit' && visitStep==='pick')renderVisitScreen();}).catch(()=>{});
+  async function services(metadata=false){const result=await request(metadata?'/services?metadata=1':'/services'),db=loadDB();db.services=result.services;(window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));}
+  services(typeof visitorView==='undefined').then(()=>{if(typeof visitorView!=='undefined' && visitorView==='visit' && visitStep==='pick')renderVisitScreen();}).catch(()=>{});
   window.cancelSharedAppointment=async function(id){
     try {
       const a=loadDB().appointments.find(a=>a.id===id);
