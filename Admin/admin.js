@@ -2186,8 +2186,18 @@ function numberServiceRequirements(textarea) {
   const nextCaret=numbered.slice(0,lineIndex).reduce((sum,line)=>sum+line.length+1,0)+String(lineIndex+1).length+2+contentColumn;
   textarea.setSelectionRange(nextCaret,nextCaret);
 }
-function openServiceForm(key) {
-  const db = loadDB(), editing = key ? db.services.find(s => s.key === key) : null;
+async function openServiceForm(key) {
+  const db = loadDB();
+  let editing = null;
+  if(key){
+    if(!db.services.some(s=>s.key===key)){toast('Service not found. Refresh the service list.','err');return;}
+    try{
+      const result=await SharedAppointments.request('/services/'+encodeURIComponent(key));
+      editing=result.service;
+      if(!editing||editing.key!==key||['templates','examples'].some(field=>!Array.isArray(editing[field]??[])||(editing[field]??[]).some(file=>typeof file.dataUrl!=='string'||!file.dataUrl)))throw Error('Service files could not be loaded. Please try again.');
+      if(state_view!=='services')return;
+    }catch(error){toast(escapeHtml(error.message||'Could not load the service. Please try again.'),'err');return;}
+  }
   svcFormTemplates = editing && editing.templates ? editing.templates.map(t => ({ ...t })) : [];
   svcFormExamples = editing && editing.examples ? editing.examples.map(t => ({ ...t })) : [];
   openModal(editing ? 'Edit service' : 'Create service', `

@@ -45,6 +45,11 @@ class AppointmentController extends Controller {
   if($request->boolean('metadata'))foreach(['templates','examples'] as $field)if(isset($service[$field])&&is_array($service[$field]))$service[$field]=array_map(function($file){unset($file['dataUrl']);return $file;},$service[$field]);
   return $service;
  })]);}
+ public function serviceDetails(Request $request,string $key) {
+  StaffAuth::user($request,'ADMIN');
+  $row=DB::table('service_catalog')->where('key',$key)->first();abort_unless($row,404,'Service not found.');
+  return response()->json(['service'=>json_decode($row->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($row->key)]]);
+ }
  public function saveService(Request $r,string $key) {
   $u=StaffAuth::user($r,'ADMIN');abort_unless(preg_match('/^[a-z0-9_\-]{1,50}$/',$key),422,'Invalid service key.');
   $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000']);

@@ -34,6 +34,7 @@ Route::patch('/chats/{id}',[SharedFlowController::class,'manageChat'])->middlewa
 Route::delete('/chats/{id}',[SharedFlowController::class,'deleteChat'])->middleware('throttle:10,1,api-route-12');
 Route::post('/queue/{id}/feedback',[SharedFlowController::class,'feedback'])->middleware('throttle:10,1,api-route-13');
 Route::get('/services', [AppointmentController::class,'services']);
+Route::get('/services/{key}', [AppointmentController::class,'serviceDetails']);
 Route::put('/services/{key}', [AppointmentController::class,'saveService']);
 Route::delete('/services/{key}', [AppointmentController::class,'deleteService']);
 Route::get('/service-records', [\App\Http\Controllers\ServiceRecordController::class,'index']);
