@@ -22,3 +22,29 @@ body #visitorApp .visitor-nav-chat .visitor-hub-label { flex:1; }
   body #visitorApp .visitor-hub-nav { max-width:420px; }
   body #visitorApp .visitor-hub-nav ul { column-gap:8px; row-gap:8px; }
 }
+
+/* Guided visitor home. */
+body #visitorApp .visitor-hub-nav { max-width:720px; }
+body #visitorApp .visitor-hub-nav ul { gap:10px 12px; }
+body #visitorApp .visitor-hub-heading { grid-column:1 / -1; }
+body #visitorApp .visitor-hub-heading h2 { margin:0; font-family:var(--font-body); font-size:.9rem; line-height:1.4; font-weight:700; color:var(--text); }
+body #visitorApp .visitor-manage-heading { margin-top:6px; padding-top:14px; border-top:1px solid var(--border); }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="documents"],
+body #visitorApp .visitor-hub-nav .nav-item[data-service="visit"] { display:flex; flex-direction:column; align-items:stretch; gap:9px; min-height:0; padding:15px 18px; text-align:left; border-radius:10px; }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="documents"],
+body #visitorApp .visitor-hub-nav .nav-item[data-service="documents"]:hover { background:#800000; border-color:#800000; color:#fff; }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="visit"],
+body #visitorApp .visitor-hub-nav .nav-item[data-service="visit"]:hover { background:var(--surface); border-color:#a54d48; color:var(--accent-strong); }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="documents"] .visitor-hub-label b { color:#fff; }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="documents"] .visitor-hub-label small { color:rgba(255,255,255,.9); }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="visit"] .visitor-hub-label small { color:var(--text-soft); }
+body #visitorApp .visitor-hub-nav .visitor-hub-label b { font-size:.95rem; line-height:1.4; }
+body #visitorApp .visitor-hub-nav .visitor-hub-label small { font-size:.8rem; line-height:1.5; }
+.visitor-step-caption { display:flex; align-items:center; gap:9px; font-size:.72rem; font-weight:600; text-transform:uppercase; letter-spacing:.02em; }
+.visitor-step-number { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:7px; background:rgba(128,0,0,.08); font-size:.8rem; }
+[data-service="documents"] .visitor-step-number { background:rgba(255,255,255,.18); }
+.visitor-step-action { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; box-sizing:border-box; padding:8px 12px; border-radius:7px; font-size:.82rem; font-weight:600; color:var(--accent-strong); }
+[data-service="documents"] .visitor-step-action { background:#fff; color:#800000; }
+[data-service="visit"] .visitor-step-action { padding-left:0; padding-bottom:0; }
+body #visitorApp .visitor-hub-nav .visitor-step-action .visitor-step-arrow { flex:none; color:var(--text-soft); }
+body #visitorApp .visitor-hub-nav .nav-item[data-service="chat"] { min-height:68px; }

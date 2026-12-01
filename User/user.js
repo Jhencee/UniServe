@@ -751,10 +751,16 @@ function navigateVisitor(key,serviceKey='') {
 function renderVisitorSidebar() {
   const db = loadDB();
   const unread = currentPublicChatId ? (db.chats.find(c => c.id === currentPublicChatId)?.visitorUnread || 0) : 0;
-  const descriptions={visit:'Request an OSS service or transaction.',checkvisit:'Track your current visit.',history:'View your previous visits.',documents:'Find requirements and filled-out examples.',chat:'Ask a question or follow up with OSS.'};
-  document.getElementById('visitorNavList').innerHTML = VISITOR_NAV.map(n => {
+  const descriptions={visit:'Join the queue or request an appointment.',checkvisit:'Track your current transaction.',history:'View your previous transactions.',documents:'Find service requirements, forms, and filled-out examples.',chat:'Ask a question or follow up with OSS.'};
+  const order=['documents','visit','checkvisit','history','chat'];
+  document.getElementById('visitorNavList').innerHTML = order.map(key => {
+    const n=VISITOR_NAV.find(item=>item.key===key);
     const badge = n.key === 'chat' ? unread : 0;
-    return `<li class="visitor-nav-${n.key}"><button data-service="${n.key}" class="nav-item ${!visitorHubOpen&&visitorView === n.key ? 'active' : ''}" ${!visitorHubOpen&&visitorView===n.key?'aria-current="page"':''} onclick="navigateVisitor('${n.key}')"><span class="visitor-hub-icon">${icon(n.ic,16)}</span><span class="visitor-hub-label"><b>${n.key==='chat'?'Need help?':n.label}</b><small>${descriptions[n.key]}</small></span>${badge ? `<span class="nav-badge">${badge}</span>` : ''}${n.key==='chat'||n.key==='documents'?'<span class="visitor-help-chevron" aria-hidden="true">&#8250;</span>':''}</button></li>`;
+    const step=n.key==='documents'||n.key==='visit';
+    const heading=n.key==='documents'?'<li class="visitor-hub-heading"><h2>Get started</h2></li>':n.key==='checkvisit'?'<li class="visitor-hub-heading visitor-manage-heading"><h2>Manage your visits</h2></li>':'';
+    const marker=step?`<span class="visitor-step-caption"><span class="visitor-step-number">${n.key==='documents'?'1':'2'}</span>${n.key==='documents'?'Prepare your requirements':'Ready to proceed?'}</span>`:`<span class="visitor-hub-icon">${icon(n.ic,16)}</span>`;
+    const action=step?`<span class="visitor-step-action">${n.key==='documents'?'Browse Services':'Start Transaction'}<svg class="visitor-step-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5 7 7-7 7M19 12H5"/></svg></span>`:'';
+    return `${heading}<li class="visitor-nav-${n.key}"><button data-service="${n.key}" class="nav-item ${!visitorHubOpen&&visitorView === n.key ? 'active' : ''}" ${!visitorHubOpen&&visitorView===n.key?'aria-current="page"':''} onclick="navigateVisitor('${n.key}')">${marker}<span class="visitor-hub-label"><b>${n.key==='chat'?'Need help?':n.label}</b><small>${descriptions[n.key]}</small></span>${badge ? `<span class="nav-badge">${badge}</span>` : ''}${action}</button></li>`;
   }).join('');
 }
 
