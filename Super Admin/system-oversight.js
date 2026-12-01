@@ -59,7 +59,8 @@ async function mountSystemOversight() {
 }
 function oversightPage(title, description, retry) {
   const generation=++oversightGeneration;
-  document.getElementById('content').innerHTML=`<div class="oversight-page"><div class="oversight-section-head"><div><h2>${title}</h2><p class="field-hint">${description}</p></div><button type="button" class="btn btn-ghost btn-sm" onclick="${retry}()">Refresh</button></div><div id="oversightPageBody" role="status">Loading server information…</div></div>`;
+  const loading=retry==='renderSystemHealth'?'<div class="health-loading"><span class="health-loading-spinner" aria-hidden="true"></span><span><strong>Checking system health</strong><small>Looking at services and recent activity…</small></span></div>':'Loading server information…';
+  document.getElementById('content').innerHTML=`<div class="oversight-page"><div class="oversight-section-head"><div><h2>${title}</h2><p class="field-hint">${description}</p></div><button type="button" class="btn btn-ghost btn-sm" onclick="${retry}()">Refresh</button></div><div id="oversightPageBody" role="status">${loading}</div></div>`;
   return {generation,target:document.getElementById('oversightPageBody')};
 }
 function oversightUsesLocalApi() {

@@ -22,6 +22,13 @@
 .oversight-facts dd { margin:0; }
 .oversight-page td > small { display:block; margin-top:4px; font-size:.72rem; color:var(--text-soft); }
 .oversight-empty { padding:16px; font-size:.8rem; line-height:1.7; }
+.health-loading { display:flex; align-items:center; gap:12px; padding:18px 0; }
+.health-loading-spinner { flex:0 0 20px; width:20px; height:20px; box-sizing:border-box; border:2px solid var(--border); border-top-color:var(--accent-strong); border-radius:50%; animation:health-loading-spin 1s linear infinite; }
+.health-loading strong,.health-loading small { display:block; }
+.health-loading strong { color:var(--text); font-size:.82rem; font-weight:600; }
+.health-loading small { margin-top:3px; color:var(--text-soft); font-size:.75rem; }
+@keyframes health-loading-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .health-loading-spinner { animation:none; } }
 .oversight-checklist { padding-left:20px; font-size:.8rem; line-height:1.8; }
 .oversight-page .analytics-link, .oversight-attention .analytics-link { min-height:36px; padding:6px 0; border:0; background:transparent; color:var(--accent-strong); font:inherit; font-size:.76rem; cursor:pointer; text-align:left; }
 .oversight-page .analytics-link:hover, .oversight-attention .analytics-link:hover { text-decoration:underline; text-underline-offset:4px; }
