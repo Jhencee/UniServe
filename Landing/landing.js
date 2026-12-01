@@ -670,8 +670,6 @@ function renderLandingLive() {
   applyPortalAvailability();
   renderOfficeStatus();
   renderServicesPreview();
-  refreshLandingFeedback();
-  renderFeedbackSection();
   renderLandingInfo();
 }
 

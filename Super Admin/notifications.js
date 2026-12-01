@@ -10,11 +10,12 @@ function superNotificationItems(data) {
     return {...a,auditContext,id:day+':'+(hash>>>0).toString(16)};
   });
 }
+function superNotificationTime(value){if(!value)return 0;const text=String(value),normalized=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text)?text.replace(' ','T')+'Z':text;const time=Date.parse(normalized);return Number.isFinite(time)?time:0;}
 (function(){
   if(typeof currentUser==='undefined'||currentUser.role!=='SUPER_ADMIN')return;
   const host=document.querySelector('.admin-header-controls');if(!host)return;
   const seenKey='super-notifications-seen:'+currentUser.id,archiveKey='super-notifications-archived:'+currentUser.id,deletedKey='super-notifications-deleted:'+currentUser.id;
-  let seen=new Set(),archived=new Set(),deleted=new Set(),selected=new Set(),items=[],busy=false,loaded=false,unavailable=false,partial=false,ended=false,category='all',status='all',selectionMode=false;
+  let seen=new Set(),archived=new Set(),deleted=new Set(),items=[],busy=false,loaded=false,unavailable=false,partial=false,ended=false,category='all',status='all';
   try{seen=new Set(JSON.parse(sessionStorage.getItem(seenKey)||'[]'));archived=new Set(JSON.parse(sessionStorage.getItem(archiveKey)||'[]'));deleted=new Set(JSON.parse(sessionStorage.getItem(deletedKey)||'[]'));}catch(_){}
   const tabs=[['all','All'],['requests','Requests'],['security','Security'],['backups','Backups'],['accounts','Accounts'],['system','System']];
   const categoryFor=item=>item.category||({activitylog:'security',backup:'backups',users:'accounts'})[item.page]||'system';
@@ -35,24 +36,6 @@ function superNotificationItems(data) {
     popup.querySelector('[data-mark-all]').onclick=()=>{visible.forEach(item=>seen.add(item.id));save();};popup.querySelector('.staff-popover-all').onclick=()=>{closePopup();navigate('notifications');};
   }
   function save(){try{sessionStorage.setItem(seenKey,JSON.stringify([...seen].slice(-500)));sessionStorage.setItem(archiveKey,JSON.stringify([...archived].slice(-500)));sessionStorage.setItem(deletedKey,JSON.stringify([...deleted].slice(-500)));}catch(_){}paint();}
-  function syncSelection(){
-    const feed=document.getElementById('superNotificationFeed'),toolbar=feed?.querySelector('.notification-bulk-toolbar'),page=toolbar?.closest('.notifications-page');if(!toolbar)return;
-    const rows=[...feed.querySelectorAll('.notification-entry:not([hidden])')],count=rows.filter(row=>selected.has(row.dataset.notificationId)).length;
-    selectionMode=count>0;
-    page.classList.toggle('is-selecting',selectionMode);
-    const all=toolbar.querySelector('.notification-select-all');if(all){all.checked=rows.length>0&&count===rows.length;all.indeterminate=count>0&&count<rows.length;}
-    toolbar.querySelector('.notification-selected-count').textContent=count+' selected';
-    toolbar.querySelector('.notification-select-all-label').hidden=!selectionMode;
-    toolbar.querySelector('.notification-selected-count').hidden=!selectionMode;
-    page.querySelector('.notification-bulk-action').hidden=!selectionMode;
-    toolbar.hidden=!rows.length||!selectionMode;
-  }
-  function applyBulkAction(){
-    const page=document.querySelector('#superNotificationFeed')?.closest('.notifications-page'),action=page?.querySelector('.notification-bulk-action')?.value,ids=[...selected];if(!action||!ids.length)return;
-    if(action==='delete'&&!window.confirm('Delete '+ids.length+' selected notification'+(ids.length===1?'':'s')+' from your notification list?'))return;
-    ids.forEach(id=>{if(action==='read')seen.add(id);else if(action==='unread')seen.delete(id);else if(action==='archive')archived.add(id);else if(action==='restore')archived.delete(id);else if(action==='delete')deleted.add(id);});
-    selected.clear();selectionMode=false;save();
-  }
   function drawFeed(){
     const feed=document.getElementById('superNotificationFeed');if(!feed||state_view!=='notifications')return;
     document.querySelectorAll('.notification-tab').forEach(tab=>{
@@ -63,14 +46,10 @@ function superNotificationItems(data) {
     if(unavailable){feed.innerHTML='<p class="notification-empty" role="status">Notifications could not be loaded. Check your connection and try again.</p>';return;}
     if(!loaded){feed.innerHTML='<p class="notification-empty" role="status">Checking system updates...</p>';return;}
     const filtered=items.filter(item=>matchesStatus(item)&&(category==='all'||categoryFor(item)===category));
-    feed.innerHTML='<div class="notification-bulk-toolbar"><label class="notification-select-all-label" hidden><input class="notification-select-all" type="checkbox" aria-label="Select all visible notifications"> Select all visible</label><span class="notification-selected-count" hidden>0 selected</span><select class="notification-bulk-action" aria-label="Action for selected notifications" hidden><option value="">Choose action</option><option value="read">Mark read</option><option value="unread">Mark unread</option><option value="archive">Archive</option><option value="restore">Restore</option><option value="delete">Delete</option></select></div>'+((filtered.map(item=>'<article class="notification-entry" data-notification-id="'+escapeHtml(item.id)+'" data-read="'+seen.has(item.id)+'"><label class="notification-select-control"><input class="notification-select" type="checkbox" aria-label="Select notification: '+escapeHtml(item.title)+'" '+(selected.has(item.id)?'checked':'')+'></label><div class="notification-entry-copy"><small class="notification-entry-label">'+tabs.find(t=>t[0]===categoryFor(item))[1]+' &middot; '+(seen.has(item.id)?'Read':'Unread')+'</small><p>'+escapeHtml(item.title)+'</p><span>'+escapeHtml(item.note)+'</span></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-super-notification="'+escapeHtml(item.id)+'">'+escapeHtml(item.action)+'</button><div class="notification-state-actions"><button type="button" data-state-id="'+escapeHtml(item.id)+'" data-state-action="read">Mark as '+(seen.has(item.id)?'unread':'read')+'</button><button type="button" data-state-id="'+escapeHtml(item.id)+'" data-state-action="archive">'+(archived.has(item.id)?'Restore':'Archive')+'</button></div></div></article>').join(''))||'<p class="notification-empty" role="status">No notifications in this view.</p>');
+    feed.innerHTML='' + ((filtered.map(item=>'<article class="notification-entry" data-notification-id="'+escapeHtml(item.id)+'" data-read="'+seen.has(item.id)+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><small class="notification-entry-label">'+tabs.find(t=>t[0]===categoryFor(item))[1]+' &middot; '+(seen.has(item.id)?'Read':'Unread')+'</small><p>'+escapeHtml(item.title)+'</p><span>'+escapeHtml(item.note)+'</span></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-super-notification="'+escapeHtml(item.id)+'">'+escapeHtml(item.action)+'</button><div class="notification-state-actions"><button type="button" data-state-id="'+escapeHtml(item.id)+'" data-state-action="read">Mark as '+(seen.has(item.id)?'unread':'read')+'</button><button type="button" data-state-id="'+escapeHtml(item.id)+'" data-state-action="archive">'+(archived.has(item.id)?'Restore':'Archive')+'</button></div></div></article>').join(''))||'<p class="notification-empty" role="status">No notifications in this view.</p>');
     if(partial)feed.insertAdjacentHTML('afterbegin','<p class="notification-empty" role="status">Some notifications could not be loaded. Check your connection.</p>');
     feed.querySelectorAll('[data-super-notification]').forEach(button=>button.addEventListener('click',()=>{const item=items.find(n=>n.id===button.dataset.superNotification);if(!item)return;seen.add(item.id);save();if(item.kind==='confidential-access'){openConfidentialRequests();return;}if(item.page==='activitylog')window.centralAuditReview=item.auditContext?{...item.auditContext,locate:true,scroll:true}:null;navigate(item.page);}));
-    feed.querySelectorAll('[data-state-id]').forEach(button=>button.addEventListener('click',()=>{const set=button.dataset.stateAction==='read'?seen:archived;const id=button.dataset.stateId;set.has(id)?set.delete(id):set.add(id);selected.clear();save();}));
-    feed.querySelectorAll('.notification-select').forEach(input=>input.addEventListener('change',()=>{const id=input.closest('.notification-entry').dataset.notificationId;input.checked?selected.add(id):selected.delete(id);syncSelection();}));
-    const all=feed.querySelector('.notification-select-all');all?.addEventListener('change',()=>{feed.querySelectorAll('.notification-entry:not([hidden])').forEach(row=>{const input=row.querySelector('.notification-select');input.checked=all.checked;all.checked?selected.add(row.dataset.notificationId):selected.delete(row.dataset.notificationId);});syncSelection();});
-    const action=feed.querySelector('.notification-bulk-action')||document.querySelector('.notification-status-filter .notification-bulk-action');action?.addEventListener('change',()=>{if(action.value)applyBulkAction();else syncSelection();});
-    syncSelection();
+    feed.querySelectorAll('[data-state-id]').forEach(button=>button.addEventListener('click',()=>{const set=button.dataset.stateAction==='read'?seen:archived;const id=button.dataset.stateId;set.has(id)?set.delete(id):set.add(id);save();}));
   }
   function paint(){
     const count=items.filter(item=>!deleted.has(item.id)&&!seen.has(item.id)&&!archived.has(item.id)).length;
@@ -84,16 +63,16 @@ function superNotificationItems(data) {
       if(oversight.status==='rejected'&&access.status==='rejected'&&attention.status==='rejected')throw new Error('Notifications unavailable');
       const next=[];
       if(oversight.status==='fulfilled')next.push(...superNotificationItems(oversight.value));
-      if(access.status==='fulfilled')next.push(...(access.value.requests||[]).map(request=>({id:'confidential-access:'+request.id,title:'Confidential access requested',note:request.requester_name+' - '+request.code+' - '+(request.scope==='print'?'View and Print':'View'),page:'users',category:'requests',action:'Review request',kind:'confidential-access'})));
-      if(attention.status==='fulfilled')next.push(...(attention.value.notifications||[]).map(item=>({id:'attention:'+item.id,title:item.title,note:item.detail,page:'systemhealth',category:'system',action:'Review system health'})));
-      items=next;loaded=true;unavailable=false;partial=[oversight,access,attention].some(result=>result.status==='rejected');}
+      if(access.status==='fulfilled')next.push(...(access.value.requests||[]).map(request=>({id:'confidential-access:'+request.id,title:'Confidential access requested',note:request.requester_name+' - '+request.code+' - '+(request.scope==='edit'?'View and edit':request.scope==='print'?'View and Print':'View'),page:'users',category:'requests',action:'Review request',kind:'confidential-access',occurredAt:request.created_at})));
+      if(attention.status==='fulfilled')next.push(...(attention.value.notifications||[]).map(item=>({id:'attention:'+item.id,title:item.title,note:item.detail,page:'systemhealth',category:'system',action:'Review system health',occurredAt:item.occurredAt})));
+      items=next.sort((a,b)=>superNotificationTime(b.occurredAt)-superNotificationTime(a.occurredAt));loaded=true;unavailable=false;partial=[oversight,access,attention].some(result=>result.status==='rejected');}
     catch(_){items=[];unavailable=true;}finally{busy=false;if(!ended)paint();}
   }
   window.renderSuperNotifications=function(){
     document.getElementById('content').innerHTML='<section class="notifications-page" aria-label="Notifications"><div class="notification-status-filter"><label for="superNotificationStatus">Show</label><select id="superNotificationStatus"><option value="all">All active</option><option value="unread">Unread</option><option value="read">Read</option><option value="archived">Archived</option></select></div><div class="notification-tabs" role="tablist" aria-label="Notification categories">'+tabs.map(([key,label])=>'<button type="button" class="notification-tab" id="super-notification-tab-'+key+'" role="tab" aria-controls="superNotificationFeed" data-category="'+key+'">'+label+' <span class="notification-tab-count">0</span></button>').join('')+'</div><div class="notifications-page-feed" id="superNotificationFeed" role="tabpanel"></div></section>';
-    const select=document.getElementById('superNotificationStatus');select.value=status;select.addEventListener('change',()=>{status=select.value;selected.clear();paint();});
+    const select=document.getElementById('superNotificationStatus');select.value=status;select.addEventListener('change',()=>{status=select.value;paint();});
     const buttons=[...document.querySelectorAll('.notification-tab')];buttons.forEach((button,index)=>{
-      button.addEventListener('click',()=>{category=button.dataset.category;selected.clear();paint();});
+      button.addEventListener('click',()=>{category=button.dataset.category;paint();});
       button.addEventListener('keydown',event=>{let next;if(event.key==='ArrowRight')next=(index+1)%buttons.length;else if(event.key==='ArrowLeft')next=(index+buttons.length-1)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;event.preventDefault();buttons[next].click();buttons[next].focus();});
     });paint();refresh();
   };

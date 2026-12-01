@@ -820,8 +820,6 @@ async function navigate(key) {
 }
 let notificationStatusFilter='all';
 let notificationCategoryFilter='all';
-let notificationSelectionMode=false;
-const selectedNotificationKeys=new Set();
 function notificationPreferences() {
   try { return JSON.parse(localStorage.getItem('uniserve-notifications:'+currentUser.id)||'{}')||{}; } catch (_) { return {}; }
 }
@@ -850,7 +848,6 @@ function changeNotificationState(button,action) {
   if(action==='read'||action==='unread')entry.read=action==='read';
   if(action==='archive'||action==='restore')entry.archived=action==='archive';
   preferences[row.dataset.key]=entry;
-  selectedNotificationKeys.clear();
   localStorage.setItem('uniserve-notifications:'+currentUser.id,JSON.stringify(preferences));
   renderNotifications();
 }
@@ -862,62 +859,32 @@ function notificationMatchesStatus(pref) {
   if(notificationStatusFilter==='archived')return !!pref.archived;
   return !pref.archived&&(notificationStatusFilter==='all'||(notificationStatusFilter==='read'?!!pref.read:!pref.read));
 }
-function filterNotificationStatus(value) { notificationStatusFilter=value; selectedNotificationKeys.clear(); renderNotifications(); }
-function updateNotificationSelection(input) {
-  if(input.checked)selectedNotificationKeys.add(input.value);else selectedNotificationKeys.delete(input.value);
-  syncNotificationSelectionUi();
-}
-function toggleAllNotificationSelection(input) {
-  const rows=[...document.querySelectorAll('#notificationTabPanel .notification-entry:not([hidden])')];
-  rows.forEach(row=>{const checkbox=row.querySelector('.notification-select');if(!checkbox)return;checkbox.checked=input.checked;if(input.checked)selectedNotificationKeys.add(checkbox.value);else selectedNotificationKeys.delete(checkbox.value);});
-  syncNotificationSelectionUi();
-}
-function syncNotificationSelectionUi() {
-  const toolbar=document.querySelector('.notification-bulk-toolbar'),page=toolbar?.closest('.notifications-page');if(!toolbar)return;
-  const rows=[...document.querySelectorAll('#notificationTabPanel .notification-entry:not([hidden])')];
-  const selected=rows.filter(row=>selectedNotificationKeys.has(row.dataset.key)).length;
-  notificationSelectionMode=selected>0;
-  page.classList.toggle('is-selecting',notificationSelectionMode);
-  const all=toolbar.querySelector('.notification-select-all');if(all){all.checked=rows.length>0&&selected===rows.length;all.indeterminate=selected>0&&selected<rows.length;}
-  const count=toolbar.querySelector('.notification-selected-count');if(count)count.textContent=selected+' selected';
-  toolbar.querySelector('.notification-select-all-label').hidden=!notificationSelectionMode;
-  toolbar.querySelector('.notification-selected-count').hidden=!notificationSelectionMode;
-  page.querySelector('.notification-bulk-action').hidden=!notificationSelectionMode;
-  toolbar.hidden=!rows.length||!notificationSelectionMode;
-}
-function handleNotificationBulkActionChange(select) { if(select.value)applyNotificationBulkAction();else syncNotificationSelectionUi(); }
-function applyNotificationBulkAction() {
-  const page=document.querySelector('.notifications-page'),action=page?.querySelector('.notification-bulk-action')?.value;
-  if(!action)return;
-  const preferences=notificationPreferences(),keys=[...selectedNotificationKeys];if(!keys.length)return;
-  if(action==='delete'&&!window.confirm('Delete '+keys.length+' selected notification'+(keys.length===1?'':'s')+' from your notification list?'))return;
-  keys.forEach(key=>{const entry=preferences[key]||{};if(action==='read')entry.read=true;else if(action==='unread')entry.read=false;else if(action==='archive')entry.archived=true;else if(action==='restore')entry.archived=false;else if(action==='delete')entry.deleted=true;preferences[key]=entry;});
-  selectedNotificationKeys.clear();notificationSelectionMode=false;localStorage.setItem('uniserve-notifications:'+currentUser.id,JSON.stringify(preferences));renderNotifications();
-}
+function filterNotificationStatus(value) { notificationStatusFilter=value; renderNotifications(); }
+function notificationTime(value){if(!value)return 0;const text=String(value);const normalized=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text)?text.replace(' ','T')+'Z':text;const time=Date.parse(normalized);return Number.isFinite(time)?time:0;}
 function staffNotificationItems(db=loadDB()) {
   const appointments=(db.appointments||[]).filter(a=>!a.restricted);
   const todayDate=OfficeCalendar.parts().date;
   const notifications=[];
-  (window.importantNotifications||[]).forEach(n=>notifications.push({category:n.kind==='case'?'followups':'requests',title:n.title,detail:n.detail,id:n.id,action:'View update',kind:'important'}));
-  (window.approvedAccessNotifications||[]).forEach(r=>notifications.push({category:'requests',title:'Access request approved',detail:r.code+' ? '+(r.scope==='print'?'View and Print':'View'),id:r.id,action:'Open record',kind:'approval'}));
+  (window.importantNotifications||[]).forEach(n=>notifications.push({category:n.kind==='case'?'followups':'requests',title:n.title,detail:n.detail,id:n.id,action:'View update',kind:'important',occurredAt:n.occurredAt}));
+  (window.approvedAccessNotifications||[]).forEach(r=>notifications.push({category:'requests',title:'Access request approved',detail:r.code+' ? '+(r.scope==='edit'?'View and edit':r.scope==='print'?'View and Print':'View'),id:r.id,action:'Open record',kind:'approval',occurredAt:r.updated_at}));
   appointments.forEach(a=>{
     const reference=a.visitId||a.requestReference||a.code||'Appointment';
     const detail=[reference,a.service].filter(Boolean).join(' ? ');
-    if(a.status==='Requested'||a.rescheduleRequested||a.calendarReview)notifications.push({category:'requests',title:a.calendarReview?'Appointment needs rescheduling':a.rescheduleRequested?'Schedule change requested':'Appointment awaiting review',detail,id:a.id,action:'Review',kind:'appointment'});
-    if(['Requested','Booked'].includes(a.status)&&a.earlierSlotOptIn)notifications.push({category:'waitlist',title:'Earlier appointment requested',detail,id:a.id,action:'Review schedule',kind:'appointment'});
+    if(a.status==='Requested'||a.rescheduleRequested||a.calendarReview)notifications.push({category:'requests',title:a.calendarReview?'Appointment needs rescheduling':a.rescheduleRequested?'Schedule change requested':'Appointment awaiting review',detail,id:a.id,action:'Review',kind:'appointment',occurredAt:a.calendarReview?null:a.rescheduleRequested?a.rescheduleRequestedAt:a.createdAt});
+    if(['Requested','Booked'].includes(a.status)&&a.earlierSlotOptIn)notifications.push({category:'waitlist',title:'Earlier appointment requested',detail,id:a.id,action:'Review schedule',kind:'appointment',occurredAt:a.waitlistJoinedAt});
     if(a.status!=='Cancelled')(a.followUpTasks||(a.followUpTask?[a.followUpTask]:[])).filter(t=>!t.completed&&t.dueDate<todayDate).forEach(t=>notifications.push({category:'followups',title:'Follow-up overdue',detail:detail+' · Due '+t.dueDate+(t.ownerName?' · '+t.ownerName:''),id:a.id,action:'View task',kind:'appointment'}));
   });
   (db.transactions||[]).filter(t=>t.caseStatus&&!['Resolved','Closed'].includes(t.caseStatus)).forEach(t=>notifications.push({category:'followups',title:'Case needs follow-up',detail:[t.code||t.id,t.caseStatus].filter(Boolean).join(' ? '),id:t.id,action:'View case',kind:'case'}));
   (db.transactions||[]).filter(t=>t.pickupStatus==='Preparing').forEach(t=>notifications.push({category:'followups',title:'Document needs preparation',detail:t.code||'Service record',id:t.id,action:'View pending',kind:'document'}));
   (db.transactions||[]).filter(t=>!t.restricted&&t.pickupStatus==='Ready').forEach(t=>{
     const format=t.deliveryFormat==='digital'?'Soft copy':t.deliveryFormat==='hard'?'Hard copy':'Format not selected';
-    notifications.push({category:'delivery',title:'Document ready',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery'});
+    notifications.push({category:'delivery',title:'Document ready',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.pickupUpdatedAt});
   });
   (db.transactions||[]).filter(t=>!t.restricted&&t.deliveryFormat&&t.deliveryFormatUpdatedAt).forEach(t=>{
     const digital=t.deliveryFormat==='digital';
-    notifications.push({category:'delivery',title:digital?'Visitor chose soft copy by email':'Visitor chose hard copy at OSS',detail:[t.visitId||t.code,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:String(t.id)+'-'+String(t.deliveryFormatUpdatedAt),targetId:t.id,action:'View transaction',kind:'delivery'});
+    notifications.push({category:'delivery',title:digital?'Visitor chose soft copy by email':'Visitor chose hard copy at OSS',detail:[t.visitId||t.code,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:String(t.id)+'-'+String(t.deliveryFormatUpdatedAt),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.deliveryFormatUpdatedAt});
   });
-  return notifications;
+  return notifications.sort((a,b)=>notificationTime(b.occurredAt)-notificationTime(a.occurredAt));
 }
 function refreshSidebarNotificationCount() {
   const preferences=notificationPreferences();
@@ -931,7 +898,6 @@ function refreshSidebarNotificationCount() {
   window.refreshStaffNotificationPopover?.();
 }
 function renderNotifications() {
-  selectedNotificationKeys.clear();
   const db=loadDB();
   const content=document.getElementById('content');
   const tabs=[['all','All'],['requests','Requests'],['waitlist','Waitlist'],['followups','Follow-ups'],['delivery','Document updates']];
@@ -943,9 +909,9 @@ function renderNotifications() {
   const rows=notifications.map(n=>{
     const key=notificationPreferenceKey(n),pref=notificationPreference(n,preferences);if(pref.deleted)return '';
     const action=n.kind==='important'?'openImportantNotification(this.dataset.id)':n.kind==='approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='document'?'openPendingDocuments()':n.kind==='case'?'openTxnDetail(this.dataset.id)':n.kind==='delivery'?'openTxnDetail(this.dataset.targetId)':n.category==='followups'?'openAppointmentFollowUps(this.dataset.id)':'openApptDetail(this.dataset.id,true)';
-    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><label class="notification-select-control"><input class="notification-select" type="checkbox" value="'+escapeHtml(key)+'" aria-label="Select notification: '+escapeHtml(n.title)+'" onchange="updateNotificationSelection(this)"></label><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);'+action+'">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
+    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);'+action+'">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
   }).join('');
-  content.querySelector('.notifications-page-feed').innerHTML='<div class="notification-bulk-toolbar"><label class="notification-select-all-label" hidden><input class="notification-select-all" type="checkbox" onchange="toggleAllNotificationSelection(this)"> Select all visible</label><span class="notification-selected-count" hidden>0 selected</span><select class="notification-bulk-action" aria-label="Action for selected notifications" onchange="handleNotificationBulkActionChange(this)" hidden><option value="">Choose action</option><option value="read">Mark read</option><option value="unread">Mark unread</option><option value="archive">Archive</option><option value="restore">Restore</option><option value="delete">Delete</option></select></div><div class="dashboard-notifications-items">'+rows+'</div><p class="notification-empty"'+(rows?' hidden':'')+'>No notifications.</p>';
+  content.querySelector('.notifications-page-feed').innerHTML='<div class="dashboard-notifications-items">'+rows+'</div><p class="notification-empty"'+(rows?' hidden':'')+'>No notifications.</p>';
   content.querySelector('.notification-tabs').insertAdjacentHTML('beforebegin','<div class="notification-status-filter"><label for="notificationStatus">Show</label><select id="notificationStatus" onchange="filterNotificationStatus(this.value)"><option value="all">All active</option><option value="unread">Unread</option><option value="read">Read</option><option value="archived">Archived</option></select></div>');
   content.querySelector('#notificationStatus').value=notificationStatusFilter;
   content.querySelectorAll('.notification-tab').forEach(tab=>{
@@ -957,11 +923,8 @@ function renderNotifications() {
   selectNotificationTab(content.querySelector('[data-category="'+notificationCategoryFilter+'"].notification-tab')||content.querySelector('.notification-tab'));
 }
 function selectNotificationTab(button) {
-  selectedNotificationKeys.clear();
   notificationCategoryFilter=button.dataset.category;
   const page=button.closest('.notifications-page');
-  page.querySelectorAll('.notification-select').forEach(input=>input.checked=false);
-  const bulkAction=page.querySelector('.notification-bulk-action');if(bulkAction)bulkAction.value='';
   page.querySelectorAll('[role="tab"]').forEach(tab=>{
     const selected=tab===button;
     tab.setAttribute('aria-selected',String(selected));
@@ -973,7 +936,6 @@ function selectNotificationTab(button) {
   });
   const empty=page.querySelector('.notification-empty');
   if(empty)empty.hidden=Array.from(page.querySelectorAll('.notification-entry')).some(item=>!item.hidden);
-  syncNotificationSelectionUi();
 }
 function notificationTabKeydown(event,button) {
   const tabs=Array.from(button.parentElement.querySelectorAll('[role="tab"]'));
@@ -1496,10 +1458,11 @@ async function bulkApproveAppointments(){
 }
 function appointmentActionsHtml(r){
   if(r.restricted)return `<button type="button" class="icon-btn kebab-btn" aria-label="Confidential access required" title="Confidential access required" data-appointment-id="${escapeHtml(r.id)}" onclick="showAppointmentAccess(this.dataset.appointmentId)">${icon('lock', 16)}</button>`;
+  const canEdit=r.permissions?.editAppointment!==false;
   const buttons=[`<button class="btn btn-ghost btn-sm" onclick="openAppointmentVisit('${r.id}')">View details</button>`];
-  if(r.shared&&!['Cancelled','Completed','No-show'].includes(r.status))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openFollowUpAction('${r.id}')">Follow-up tasks</button>`);
-  const editable=['Requested','Booked','No-show','Unfinished'].includes(r.status);
-  if(r.shared&&r.attachments?.length&&(['Requested','Booked'].includes(r.status)||(['Checked-in','Completed'].includes(r.status)&&r.attachments.some(f=>!f.review||f.review.status==='Pending review')))){const pending=r.attachments.some(f=>!f.review||f.review.status==='Pending review');buttons.push(`<button class="btn btn-ghost btn-sm" onclick="reviewAppointmentRequirements('${r.id}')">${pending?'Review requirements':'View requirements'}</button>`);}
+  if(canEdit&&r.shared&&!['Cancelled','Completed','No-show'].includes(r.status))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openFollowUpAction('${r.id}')">Follow-up tasks</button>`);
+  const editable=canEdit&&['Requested','Booked','No-show','Unfinished'].includes(r.status);
+  if(r.shared&&r.attachments?.length&&(['Requested','Booked'].includes(r.status)||(['Checked-in','Completed'].includes(r.status)&&r.attachments.some(f=>!f.review||f.review.status==='Pending review')))){const pending=canEdit&&r.attachments.some(f=>!f.review||f.review.status==='Pending review');buttons.push(`<button class="btn btn-ghost btn-sm" onclick="reviewAppointmentRequirements('${r.id}')">${pending?'Review requirements':'View requirements'}</button>`);}
   if(editable&&r.status==='Requested')buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Review request</button>`);
   if(editable&&r.status==='Booked'){
     buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Reschedule</button>`);
@@ -1517,7 +1480,7 @@ function showAppointmentAccess(id) {
   if(!appointment)return;
   const record=appointment.confidentialCase ? {...appointment.confidentialCase,service:appointment.serviceKey} : {id:'appointment:'+appointment.id,code:appointment.visitId || appointment.code,service:appointment.serviceKey};
   const actions=[{label:'Close',cls:'btn-ghost',action:closeModal}];
-  if(record && typeof requireConfUnlock==='function') actions.push({label:'Request access',cls:'btn-primary',action:()=>requireConfUnlock(record,async()=>{await SharedAppointments.reloadRecords();if(state_view==='appointments')await renderAppointments(true);},'view')});
+  if(record && typeof requireConfUnlock==='function') actions.push({label:'Continue',cls:'btn-primary',action:()=>requireConfUnlock(record,async()=>{await SharedAppointments.reloadRecords();if(state_view==='appointments')await openAppointmentVisit(id);},'view')});
   openModal('Confidential access required', '<p class="field-hint">Request access to this confidential appointment, or unlock it if access has already been granted.</p>', actions);
 }
 async function openFollowUpAction(id){
@@ -1544,9 +1507,11 @@ async function reviewAppointmentRequirements(id){
   const appointment=loadDB().appointments.find(record=>record.id===id);
   if(!appointment)return;
   if(appointment.restricted){toast('Confidential access required.','err');return;}
-  const editable=appointment.shared&&['Requested','Booked','Checked-in','Completed'].includes(appointment.status);
+  const editable=appointment.permissions?.editAppointment!==false&&appointment.shared&&['Requested','Booked','Checked-in','Completed'].includes(appointment.status);
   const pending=appointment.attachments?.some(file=>!file.review||file.review.status==='Pending review');
-  openModal(pending?'Review requirements':'View requirements',`<div class="appointment-detail-panel"><p class="field-hint">${escapeHtml(appointment.name)} &middot; ${escapeHtml(appointment.service)}<br>Open each file to check it, choose a review result, then save the review for that file.</p>${appointment.attachments?.length?documentReviewHtml(appointment,editable):'<p class="field-hint">No requirements uploaded.</p>'}</div>`,[]);
+  openModal(pending&&editable?'Review requirements':'View requirements',`<div class="appointment-detail-panel"><p class="field-hint">${escapeHtml(appointment.name)} &middot; ${escapeHtml(appointment.service)}<br>${editable?'Open each file to check it, choose a review result, then save the review for that file.':'View the uploaded files and their saved review results.'}</p>${appointment.attachments?.length?documentReviewHtml(appointment,editable):'<p class="field-hint">No requirements uploaded.</p>'}</div>`,[]);
+  const confidentialId='appointment:'+appointment.id;
+  if(typeof confUnlocked!=='undefined'&&confUnlocked.has(confidentialId)){const modal=document.getElementById('activeModal');if(modal)modal.dataset.conf=confidentialId;}
 }
 async function openAppointmentVisit(id){
   try{await loadSharedQueue();if(typeof SharedAppointments!=='undefined'){const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id));SharedAppointments.cache(result);}openApptDetail(id,false,true);}catch(error){toast(escapeHtml(error.message),'err');}
@@ -1562,6 +1527,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
   if(!await loadAppointmentDetailsIfNeeded(id))return;
   const db = loadDB(), r = db.appointments.find(x => x.id === id);
   if (!r) return;
+  if(r.permissions?.editAppointment===false){editSchedule=false;viewOnly=true;}
   const linkedVisit=(db.queues||[]).find(q=>q.id===r.queueId||q.appointmentId===r.id);
   const visitSummary=linkedVisit&&!linkedVisit.restricted?'<section class="appointment-summary"><h4>Visit and service</h4><div class="appointment-summary-grid"><div class="kv"><span>Queue status</span><span>'+statusPill(linkedVisit.status)+'</span></div><div class="kv"><span>Handled by</span><span>'+escapeHtml(linkedVisit.assignedAdminName||'Not assigned')+'</span></div>'+[['Arrival',linkedVisit.checkedInAt],['Called',linkedVisit.calledAt],['Service started',linkedVisit.servingAt],['Completed',linkedVisit.completedAt]].map(([label,value])=>'<div class="kv"><span>'+label+'</span><span>'+(value?escapeHtml(String(fmtDateTime(value)).replace(/&middot;/g,' / ')):'&mdash;')+'</span></div>').join('')+'</div>'+(linkedVisit.serviceHistory?.length&&typeof flowServiceHistory==='function'?flowServiceHistory(linkedVisit.serviceHistory):'')+'</section>':'';
   const inQueue = !!r.queueId && ['Checked-in','Completed','Cancelled'].includes(r.status), canSetSchedule = !inQueue && ['Requested','Booked','No-show','Unfinished'].includes(r.status);
@@ -1583,6 +1549,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
     </div>`:'';
   openModal(showSchedule ? (r.status === 'Requested' ? 'Approve or reschedule request' : 'Reschedule appointment') : 'Appointment details', showSchedule ? scheduleBody : `
     <div class="appointment-detail-panel record-detail-clean">
+    ${r.permissions?.editAppointment===false ? `<p class="field-hint" role="status">View-only access${confUnlocked.get('appointment:'+r.id)?' · unlock expires '+escapeHtml(String(fmtDateTime(new Date(confUnlocked.get('appointment:'+r.id)))).replace(/&middot;/g,' / ')):''}.</p>${!r.queueId&&r.status!=='Completed'&&typeof requestConfidentialAccess==='function'?`<button type="button" class="btn btn-ghost btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="requestAppointmentEditAccess(this.dataset.appointmentId)">Request editing access</button>`:''}` : ''}
     ${UniServeUX.conflict(r) ? `<div class="alert-banner warn"><b>Needs rescheduling</b>${escapeHtml(UniServeUX.conflict(r))}. Set a new date and time below.</div>` : ''}
     ${r.rescheduleRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
     ${r.noShowHistory?.length ? `<div class="info-banner warn"><b>No-show record</b>${r.noShowHistory.map(item=>`<p>${escapeHtml(item.reason||'No check-in recorded.')} Marked: ${escapeHtml(String(fmtDateTime(item.markedAt)).replace(/&middot;/g,' / '))}</p>`).join('')}</div>` : ''}
@@ -1635,6 +1602,8 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
         toast(escapeHtml(error.message),'err');
       }
     } }] : [])]);
+  const confidentialId='appointment:'+r.id;
+  if(typeof confUnlocked!=='undefined'&&confUnlocked.has(confidentialId)){const modal=document.getElementById('activeModal');if(modal)modal.dataset.conf=confidentialId;}
   if(showSchedule)refreshStaffAppointmentSlots();
 }
 

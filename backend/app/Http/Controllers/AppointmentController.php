@@ -31,7 +31,8 @@ class AppointmentController extends Controller {
   unset($record['permissions']);
   if(request()->bearerToken()){
    $staff=$staff??StaffAuth::user(request(),'ADMIN');
-   $record['permissions']=['editFollowUp'=>$row->status!=='Cancelled'&&\App\Support\CaseAccess::canEditAppointment($staff,$row)];
+   $canEdit=\App\Support\CaseAccess::canEditAppointment($staff,$row);
+   $record['permissions']=['editAppointment'=>$canEdit,'editFollowUp'=>$row->status!=='Cancelled'&&$canEdit];
   }
   return $record;
  }

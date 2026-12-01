@@ -22,15 +22,18 @@ class CaseAccess
             if ($caseId) return self::canEdit($user, $caseId);
             if (($queue['status'] ?? '') === 'Completed') return false;
         }
-        return $appointment->status !== 'Completed' && self::canEdit($user, 'appointment:'.$appointment->id);
+        $id = 'appointment:'.$appointment->id;
+        if ($appointment->status === 'Completed' || !self::canView($user, $id)) return false;
+        return self::canEdit($user, $id) || DB::table('confidential_requests')
+            ->where('case_id', $id)->where('requester_id', $user->id)
+            ->where('scope', 'edit')->where('status', 'Approved')->where('expires_at', '>', now())->exists();
     }
 
     public static function canView(object $user, string $id): bool
     {
         $case = DB::table('confidential_cases')->where('id', $id)->first();
         if (!$case) return false;
-        if (!($user->confidential_access ?? false)) return false;
-        $permitted = $case->assigned_admin_id === $user->id
+        $permitted = (($user->confidential_access ?? false) && $case->assigned_admin_id === $user->id)
             || DB::table('confidential_requests')->where('case_id', $id)
                 ->where('requester_id', $user->id)->where('status', 'Approved')
                 ->where('expires_at', '>', now())->exists();
@@ -59,7 +62,12 @@ class CaseAccess
 
     public static function canHandleQueue(object $user, array $queue): bool
     {
-        return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::walkInIntake($queue) || self::canEdit($user, self::queueCaseId($queue));
+        return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::activeQueue($queue) || self::canEdit($user, self::queueCaseId($queue));
+    }
+
+    public static function activeQueue(array $queue): bool
+    {
+        return in_array($queue['status'] ?? '', ['Waiting','Called','Serving','Skipped','Unfinished'], true);
     }
 
     public static function walkInIntake(array $queue): bool

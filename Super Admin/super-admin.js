@@ -967,4 +967,4 @@ async function saveProfile() {
 }
 
 renderSidebar();
-navigate(sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard');
+document.addEventListener('DOMContentLoaded',()=>navigate(sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard'),{once:true});

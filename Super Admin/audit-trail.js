@@ -23,11 +23,10 @@ async function renderCentralAudit() {
   if(control)control.outerHTML=auditIntegrityControlHtml();
   await loadCentralAudit();
 }
-async function loadCentralAudit(){
+async function loadCentralAudit(background=false){
   const requestNumber=++centralAuditRequest;
   const body=document.getElementById('centralAuditBody');if(!body)return;
-  centralAuditRows=[];
-  body.innerHTML='<tr><td colspan="6">Loading shared audit records…</td></tr>';
+  if(!background){centralAuditRows=[];body.innerHTML='<tr><td colspan="6">Loading shared audit records…</td></tr>';}
   try{
     const pending=globalThis.centralAuditReview;
     if(pending?.locate){
@@ -65,7 +64,7 @@ async function loadCentralAudit(){
       const row=body.querySelector?.('.audit-notification-match');
       if(row){row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({behavior:globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'});}
     }
-  }catch(error){if(body.isConnected&&requestNumber===centralAuditRequest)body.innerHTML=`<tr><td colspan="6" role="alert">${escapeHtml(error.message)} <button class="btn btn-ghost btn-sm" onclick="loadCentralAudit()">Retry</button></td></tr>`;}
+  }catch(error){if(body.isConnected&&requestNumber===centralAuditRequest){if(background){if(typeof toast==='function')toast('Could not refresh the audit trail. Previously loaded records are still shown.','err');}else body.innerHTML=`<tr><td colspan="6" role="alert">${escapeHtml(error.message)} <button class="btn btn-ghost btn-sm" onclick="loadCentralAudit()">Retry</button></td></tr>`;}}
 }
 function centralAuditParams(){const params=new URLSearchParams();for(const [id,key] of [['centralAuditQ','q'],['centralAuditCategory','category'],['centralAuditFrom','from'],['centralAuditTo','to']]){const value=document.getElementById(id)?.value;if(value)params.set(key,value);}return params;}
 let centralAuditExportBusy=false;

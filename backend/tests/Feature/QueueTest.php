@@ -147,12 +147,12 @@ it('validates checklist entries against the current service and refuses ended vi
     expect($stored['requirementChecks'][0]['checked'])->toBeTrue();
 });
 
-it('does not allow checklist changes after confidential access is removed',function(){
+it('allows the serving Admin to check requirements for a confidential walk-in without general confidential access',function(){
     [$q,$headers]=servingChecklistVisit($this);
     $service=DB::table('service_catalog')->where('key','good_moral')->first();$payload=json_decode($service->payload,true);$payload['confidential']=true;
     DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($payload)]);
     DB::table('staff_users')->where('username','queue.fixture')->update(['confidential_access'=>false]);
-    $this->patchJson('/api/queue/'.$q['id'].'/requirements',['serviceKey'=>'good_moral','requirement'=>'Clearance','checked'=>true],$headers)->assertForbidden();
+    $this->patchJson('/api/queue/'.$q['id'].'/requirements',['serviceKey'=>'good_moral','requirement'=>'Clearance','checked'=>true],$headers)->assertOk()->assertJsonPath('queue.requirementChecks.0.checked',true);
 });
 
 it('saves checklist items on existing queue tables without an updated timestamp column',function(){

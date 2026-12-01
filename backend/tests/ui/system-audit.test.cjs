@@ -5,6 +5,12 @@ function setup(request){
  vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/audit-trail.js'),'utf8'),c);return {c,elements,getExport:()=>exported};
 }
 function row(id){return {id,actor_name:'System',category:'System',action:'Event '+id,created_at:'2026-10-13 08:00:00',changes:[]};}
+test('restored Super Admin view starts only after the server-backed audit renderer is installed',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/super-admin.js'),'utf8');
+ let ready;const calls=[];const c={document:{addEventListener:(name,fn)=>{assert.equal(name,'DOMContentLoaded');ready=fn;}},renderSidebar(){},navigate:view=>calls.push(['legacy',view]),sessionStorage:{getItem:()=> 'activitylog'},currentUser:{id:'super'}};
+ vm.createContext(c);vm.runInContext(source.slice(source.lastIndexOf('renderSidebar();')),c);
+ assert.deepEqual(calls,[]);c.navigate=view=>calls.push(['server',view]);ready();assert.deepEqual(calls,[['server','activitylog']]);
+});
 test('audit filters and pagination use the server, including pages beyond 500 records',async()=>{
  let called;const {c,elements}=setup(async url=>{called=url;return {data:[row(501)],current_page:17,last_page:17,total:501}});
  elements.get('centralAuditQ').value='System';vm.runInContext('centralAuditPage=17',c);await c.loadCentralAudit();
@@ -37,6 +43,12 @@ test('an older audit response cannot replace the current filter results',async()
  const pending=[];const {c,elements}=setup(()=>new Promise(resolve=>pending.push(resolve)));
  const first=c.loadCentralAudit(),second=c.loadCentralAudit();pending[1]({data:[row('new')],current_page:1,last_page:1,total:1});await second;
  pending[0]({data:[row('old')],current_page:1,last_page:1,total:1});await first;assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event new'));assert.ok(!elements.get('centralAuditBody').innerHTML.includes('Event old'));
+});
+test('background refresh keeps existing audit records visible while loading or if it fails',async()=>{
+ let reject;const {c,elements}=setup(()=>new Promise((resolve,fail)=>{reject=fail;}));
+ const body=elements.get('centralAuditBody');body.innerHTML='<tr><td>Existing record</td></tr>';
+ const refresh=c.loadCentralAudit(true);assert.match(body.innerHTML,/Existing record/);
+ reject(Error('Network unavailable'));await refresh;assert.match(body.innerHTML,/Existing record/);
 });
 
 test('notification review highlights matching rows without filtering the normal table',async()=>{

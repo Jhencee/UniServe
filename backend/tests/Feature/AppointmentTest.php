@@ -175,12 +175,12 @@ it('requires a specific assignment and unlock before handling a confidential app
  DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>null]);
  $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
 });
-it('blocks queue handling after confidential assignment is removed',function(){
+it('allows active queue handling after confidential assignment is removed',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
  $q=readyFlowVisit('incident_report')['queue'];$case='appointment:'.$q['appointmentId'];
  DB::table('confidential_cases')->where('id',$case)->update(['assigned_admin_id'=>null]);
- $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],appointmentHeaders())->assertForbidden();
- expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting');
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],appointmentHeaders())->assertOk();
+ expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Called');
 });
 it('lets staff serve a confidential walk-in without exposing its completed case',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
@@ -560,7 +560,7 @@ it('blocks transferring a confidential visit through a public target service',fu
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
  $q=readyFlowVisit('incident_report')['queue'];assignQueueCase($q);
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
- $this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'other'],appointmentHeaders())->assertForbidden();
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'other'],appointmentHeaders())->assertConflict();
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'other'],appointmentHeaders())->assertConflict();
 });

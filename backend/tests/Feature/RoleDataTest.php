@@ -10,12 +10,29 @@ beforeEach(function(){
  Schema::create('queues',function(Blueprint $t){$t->string('id')->primary();$t->string('status');$t->text('portal_payload');$t->timestamps();});
  foreach(['2026_10_12_000003_office_calendar.php','2026_10_12_000004_audit_and_notifications.php','2026_10_14_000006_shared_appointments.php','2026_10_15_000008_remaining_flows.php'] as $file)(require database_path('migrations/'.$file))->up();
  Schema::create('confidential_cases',function(Blueprint $t){$t->string('id')->primary();$t->string('code');$t->string('assigned_admin_id')->nullable();$t->timestamps();});
- Schema::create('confidential_requests',function(Blueprint $t){$t->string('id')->primary();$t->string('case_id');$t->string('requester_id');$t->string('scope');$t->string('status');$t->timestamp('expires_at')->nullable();});
+ Schema::create('confidential_requests',function(Blueprint $t){$t->string('id')->primary();$t->string('case_id');$t->string('requester_id');$t->string('scope');$t->string('status');$t->timestamp('expires_at')->nullable();$t->timestamps();});
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
  foreach(['normal'=>'good_moral','private'=>'incident_report'] as $id=>$service){$q=['id'=>$id,'visitId'=>'VIS-'.strtoupper($id),'number'=>'A-'.$id,'status'=>'Waiting','serviceKey'=>$service,'serviceLabel'=>$service,'source'=>'Walk-in','name'=>'Private Visitor','email'=>'owner@gmail.com','contact'=>'09123456789','attachments'=>[['dataUrl'=>'private-file']],'createdAt'=>'2026-10-13T09:00:00+08:00'];DB::table('queues')->insert(['id'=>$id,'status'=>'Waiting','portal_payload'=>QueueData::write($q),'created_at'=>now(),'updated_at'=>now()]);}
 });
 afterEach(function(){CarbonImmutable::setTestNow();foreach(['confidential_requests','confidential_cases','queues','staff_users','office_calendar','calendar_audit','system_audit','notification_outbox','shared_appointments','shared_transactions','shared_visitor_log','shared_chats','shared_system_settings','service_catalog'] as $table)Schema::dropIfExists($table);});
 function roleDataHeaders($id){$headers=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];if($id==='super')test()->postJson('/api/password/confirm',['password'=>'RoleFixturePassword42!'],$headers)->assertOk();return $headers;}
+
+it('requires an active edit grant and unlock for confidential appointment editing',function(){
+ $user=DB::table('staff_users')->where('id','admin')->first();
+ $appointment=(object)['id'=>'edit-test','service_key'=>'incident_report','queue_id'=>null,'status'=>'Booked'];
+ DB::table('confidential_cases')->insert(['id'=>'appointment:edit-test','code'=>'VIS-EDIT','assigned_admin_id'=>'head']);
+ DB::table('confidential_requests')->insert(['id'=>'edit-grant','case_id'=>'appointment:edit-test','requester_id'=>'admin','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(5)]);
+ Cache::put('conf-unlock:admin:appointment:edit-test:view',true,300);
+ expect(\App\Support\CaseAccess::canViewAppointment($user,$appointment))->toBeTrue()
+  ->and(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
+ DB::table('confidential_requests')->where('id','edit-grant')->update(['scope'=>'edit']);
+ expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeTrue();
+ Cache::forget('conf-unlock:admin:appointment:edit-test:view');
+ expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
+ Cache::put('conf-unlock:admin:appointment:edit-test:view',true,300);
+ DB::table('confidential_requests')->where('id','edit-grant')->update(['expires_at'=>now()->subMinute()]);
+ expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
+});
 
 it('identifies locked visitor log cases and reveals details only after Head Admin unlock',function(){
  roleAuditAppointment();
@@ -79,6 +96,19 @@ it('resolves missing queue transaction links and fails closed when no case exist
  $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['email'])->toBe('owner@gmail.com');
  DB::table('shared_transactions')->where('id','private-case')->delete();
  $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['restricted'])->toBeTrue()->and(array_key_exists('email',$record))->toBeFalse();
+});
+
+it('allows active linked confidential visits in the queue without exposing their records',function(){
+ roleAuditAppointment();
+ $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));$q['status']='Waiting';$q['source']='Appointment';
+ DB::table('queues')->where('id','private')->update(['status'=>'Waiting','portal_payload'=>QueueData::write($q)]);
+ $user=DB::table('staff_users')->where('id','head')->first();
+ $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');
+ expect($record['name'])->toBe('Private Visitor')->and($record['restricted']??false)->toBeFalse()
+  ->and(array_key_exists('email',$record))->toBeFalse()->and(\App\Support\CaseAccess::canHandleQueue($user,$q))->toBeTrue();
+ $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('head'))->assertForbidden();
+ $this->getJson('/api/service-records',roleDataHeaders('head'))->assertOk();
+ $q['status']='Completed';expect(\App\Support\CaseAccess::canHandleQueue($user,$q))->toBeFalse();
 });
 
 it('names the required role in permission errors',function(){

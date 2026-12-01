@@ -1475,7 +1475,8 @@ body .topbar h1 { font-size: 0.9rem; }
   flex-shrink: 0;
 }
 .conf-requests-hint { margin:0 0 14px; color:var(--text-soft); font-size:.78rem; line-height:1.5; }
-.conf-requests-list { max-height:min(380px,50vh); overflow:auto; border-top:1px solid var(--border); }
+.conf-request-options { margin-bottom:16px; }
+.conf-requests-list { max-height:min(320px,40vh); overflow:auto; border-top:1px solid var(--border); }
 .conf-request-row { display:flex; align-items:flex-start; gap:12px; padding:14px 2px; border-bottom:1px solid var(--border); cursor:pointer; }
 .conf-request-row input.conf-request-choice { flex:0 0 auto; width:16px; height:16px; margin:3px 0 0; accent-color:var(--accent); }
 .conf-request-content { display:block; flex:1; min-width:0; }

@@ -10,6 +10,8 @@
 .notification-entry { display:flex; align-items:center; gap:14px; padding:18px 20px; border-bottom:1px solid var(--border); }
 .notification-entry:last-child { border-bottom:0; }
 .notification-entry-dot { flex:0 0 6px; width:6px; height:6px; border-radius:50%; background:var(--accent); }
+.notification-unread-dot { width:6px; height:6px; flex:0 0 6px; border-radius:50%; background:transparent; align-self:flex-start; margin-top:7px; }
+.notification-entry[data-read="false"] .notification-unread-dot { background:var(--accent); }
 .notification-entry-copy { flex:1; min-width:0; }
 .notification-entry-copy p { margin:0 0 4px; color:var(--text); font-size:.81rem; font-weight:500; }
 .notification-entry-copy > span { font-size:.74rem; color:var(--text-soft); line-height:1.6; overflow-wrap:anywhere; }

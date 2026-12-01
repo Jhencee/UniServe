@@ -137,7 +137,7 @@
         else if(state_view==='logbook')await renderVisitorLogbook(true);
         else if(state_view==='feedback'&&typeof renderFeedback==='function')await renderFeedback();
         else if(state_view==='transactions'){if(document.getElementById('confidentialAccessBody')&&typeof openConfidentialAccess==='function')await openConfidentialAccess();else if(typeof renderTxnCard==='function'){await SharedAppointments.reloadRecords();if(state_view==='transactions'&&!document.getElementById('confidentialAccessBody'))renderTxnCard(true);}else await renderTransactions();}
-        else if(state_view==='activitylog'&&typeof loadCentralAudit==='function')await loadCentralAudit();
+        else if(state_view==='activitylog'&&typeof loadCentralAudit==='function'&&!document.getElementById('activeModal'))await loadCentralAudit(true);
         else if(state_view==='users'&&typeof renderUsers==='function')await renderUsers();
         else if(state_view==='reports'&&typeof renderReports==='function')await renderReports();
         else if(state_view==='systemhealth'&&typeof renderSystemHealth==='function')await renderSystemHealth();

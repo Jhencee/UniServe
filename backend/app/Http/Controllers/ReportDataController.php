@@ -10,7 +10,7 @@ class ReportDataController extends Controller
     private function canPrint(object $u,string $id):bool {
         $case=DB::table('confidential_cases')->where('id',$id)->first();if(!$case)return false;
         $grant=DB::table('confidential_requests')->where('case_id',$id)->where('requester_id',$u->id)->where('status','Approved')->where('scope','print')->where('expires_at','>',now())->exists();
-        return ($u->confidential_access??false)&&$grant&&(bool)Cache::get('conf-unlock:'.$u->id.':'.$id.':print');
+        return $grant&&(bool)Cache::get('conf-unlock:'.$u->id.':'.$id.':print');
     }
     public function snapshot(Request $r){
         $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['kind'=>'required|in:combined,service,transaction,logbook,appointment','id'=>'nullable|string|max:80','serviceKey'=>'nullable|string|max:50','includeConf'=>'required|boolean']);

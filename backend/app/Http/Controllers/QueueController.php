@@ -189,7 +189,6 @@ class QueueController extends Controller
                     $identity=trim($data['identityCheck']??'');abort_unless(in_array($identity,['Student ID checked','Government-issued ID checked','Authorized representative ID and authorization checked'],true),422,'Select the ID checked.');
                     $recordRow=DB::table('shared_transactions')->where('id',$queue['pickupTransactionId'])->lockForUpdate()->first();abort_unless($recordRow,404,'Original record not found.');
                     $record=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($recordRow->payload),true);
-                    if(\App\Support\ServicePrivacy::confidential($record['service']??''))abort_unless(\App\Support\CaseAccess::canEdit($actor,$recordRow->id),403,'Assigned Admin and active confidential access are required.');
                     abort_unless(($record['pickupStatus']??'')==='Ready',409,'This document is not ready for pickup.');
                     $originalRow=DB::table('queues')->where('id',$recordRow->queue_id)->lockForUpdate()->first();abort_unless($originalRow,409,'Original visit not found.');
                     $original=\App\Support\QueueData::read($originalRow->portal_payload);abort_unless(($original['pickupQueueId']??'')===$id,409,'This pickup is no longer active.');
@@ -255,7 +254,7 @@ class QueueController extends Controller
                 abort_if($appointment&&in_array($appointment->status,['Requested','Booked']),409,'Another visit is already being arranged. Use the appointment to schedule or check in this visitor.');
             }
             if(\App\Support\ServicePrivacy::confidential($stored['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$stored),403,'An assigned and unlocked confidential case is required.');
-            if(!empty($stored['transactionId'])&&\App\Support\ServicePrivacy::confidential($stored['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canView($actor,$stored['transactionId']),403,'Confidential case access and an active unlock are required.');
+            if(!empty($stored['transactionId'])&&\App\Support\ServicePrivacy::confidential($stored['serviceKey']??'')&&!\App\Support\CaseAccess::activeQueue($stored))abort_unless(\App\Support\CaseAccess::canView($actor,$stored['transactionId']),403,'Confidential case access and an active unlock are required.');
             if(in_array($row->status,['Completed','Cancelled'])){
                 abort_if(isset($data['serviceKey'])&&$data['serviceKey']!==($stored['serviceKey']??null),409,'An ended visit cannot change service.');
                 request()->attributes->set('system_audit_recorded',true);
@@ -297,7 +296,7 @@ class QueueController extends Controller
                 if(!empty($queue['appointmentId']))DB::table('shared_appointments')->where('id',$queue['appointmentId'])->update(['status'=>'Cancelled','updated_at'=>now()]);
                 if(!empty($queue['appointmentId'])){ $appointment=DB::table('shared_appointments')->where('id',$queue['appointmentId'])->first();if($appointment)\App\Support\AppointmentNotifications::cancellation($appointment,$actor); }
             }
-            if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$queue),403,'An assigned and unlocked confidential case is required.');
+            if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??'')&&!\App\Support\CaseAccess::activeQueue($stored))abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$queue),403,'An assigned and unlocked confidential case is required.');
             if ($data['status']==='Called' && $queue['source']==='Appointment' && !empty($queue['scheduledAt'])) abort_if(\Carbon\CarbonImmutable::parse($queue['scheduledAt'])->isFuture(),409,'This appointment is scheduled for a later time.');
             if (in_array($row->status,['Completed','Cancelled']) && $data['status']!==$row->status) abort(409,'This visit has already ended.');
             if ($data['status']==='Serving' && !in_array($row->status,['Called','Serving'])) abort(409,'Call the visitor before beginning service.');

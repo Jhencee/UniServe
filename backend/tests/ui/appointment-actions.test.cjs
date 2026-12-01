@@ -32,6 +32,12 @@ test('restricted appointments expose only the access control', () => {
   assert.match(html,/Confidential access required/);
   assert.doesNotMatch(html,/Follow-up tasks|Review requirements|Reschedule/);
 });
+test('view-only staff cannot edit a confidential appointment or review its requirements', () => {
+  const actions = labels('Booked', {permissions:{editAppointment:false}, attachments:[{review:{status:'Pending review'}}]});
+  assert.ok(actions.includes('View details'));
+  assert.ok(actions.includes('View requirements'));
+  for (const action of ['Follow-up tasks','Review requirements','Reschedule','Cancel']) assert.ok(!actions.includes(action));
+});
 test('no-show appointments hide follow-up actions until rescheduled', () => {
   assert.ok(!labels('No-show', {followUpTasks:[{id:'task'}]}).includes('Follow-up tasks'));
   assert.ok(labels('Booked', {followUpTasks:[{id:'task'}]}).includes('Follow-up tasks'));
