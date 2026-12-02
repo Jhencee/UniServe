@@ -250,9 +250,10 @@ function reviveDates(obj) {
 }
 function loadDB() {
   const raw = localStorage.getItem(DB_KEY);
-  if (!raw) { const s = freshState(); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
+  if (!raw) { const s = freshState(); s.services.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
   try {
     const p = reviveDates(JSON.parse(raw));
+    p.services = (p.services || []).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
     p.visitorLog = p.visitorLog || [];
     p.appointments = p.appointments || [];
     if (p.visitCounter == null) p.visitCounter = 0;
@@ -783,7 +784,7 @@ function documentsChecklistHtml(service) {
   return `<fieldset class="documents-checklist"><legend>Requirements checklist</legend><p class="field-hint">Check the requirements you have prepared. This checklist is for your reference.</p>${service.requirements.map((requirement,index)=>`<label class="documents-checklist-item"><input type="checkbox" data-service-key="${escapeHtml(service.key)}" value="${index}" ${checked.has(String(index))?'checked':''} onchange="updateDocumentsChecklist(this)"><span>${escapeHtml(requirement)}</span></label>`).join('')}</fieldset>`;
 }
 function renderDocumentsPage() {
-  const services=[...(loadDB().services||[])].sort((a,b)=>(a.key==='other')-(b.key==='other')),service=services.find(s=>s.key===documentsServiceKey);
+  const services=loadDB().services||[],service=services.find(s=>s.key===documentsServiceKey);
   const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
   const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div>${requirementsBoxHtml(service)}${documentsFormsHtml(service)}${documentsExamplesListHtml(service)}${!service.requirements?.length&&!service.templates?.length&&!service.examples?.length?'<p class="field-hint">No requirements or forms are listed for this service.</p>':''}`:list;
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
@@ -851,7 +852,7 @@ function renderVisitPicker() {
     </div>
     <div class="ux-search">${icon('search', 18)}<input id="svcSearch" type="search" placeholder="Search services (e.g. good moral, ID, scholarship)" autocomplete="off" aria-label="Search services" oninput="filterServices(this.value)"></div>
     <div class="svc-list" id="svcList">
-      ${[...db.services].sort((a,b)=>(a.key==='other')-(b.key==='other')).map(s => `
+      ${db.services.map(s => `
         <button type="button" class="svc-item" data-q="${escapeHtml((s.label + ' ' + (s.desc || '')).toLowerCase())}" onclick="pickVisitService('${s.key}')">
           <span class="svc-item-ic">${icon(s.icon || 'home', 20)}</span>
           <span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc || '')}</small></span>
