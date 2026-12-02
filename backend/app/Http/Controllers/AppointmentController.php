@@ -41,7 +41,7 @@ class AppointmentController extends Controller {
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
- public function services(Request $request) {return response()->json(['services'=>DB::table('service_catalog')->orderBy('label')->orderBy('key')->get()->map(function($s)use($request){
+ public function services(Request $request) {return response()->json(['services'=>DB::table('service_catalog')->get()->sortBy([['label', 'asc'], ['key', 'asc']], SORT_NATURAL | SORT_FLAG_CASE)->values()->map(function($s)use($request){
   $service=json_decode($s->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($s->key)];
   if($request->boolean('metadata'))foreach(['templates','examples'] as $field)if(isset($service[$field])&&is_array($service[$field]))$service[$field]=array_map(function($file){unset($file['dataUrl']);return $file;},$service[$field]);
   return $service;
