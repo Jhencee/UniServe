@@ -185,10 +185,11 @@ function reviveDates(obj) {
 }
 function loadDB() {
   const raw = localStorage.getItem(DB_KEY);
-  if (!raw) { const s = freshState(); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
+  if (!raw) { const s = freshState(); s.services.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
   try {
     const p = reviveDates(JSON.parse(raw));
     p.visitorLog = p.visitorLog || []; p.appointments = p.appointments || [];
+    p.services = (p.services || []).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
     if (p.visitCounter == null) p.visitCounter = 0;
     if (p.systemSettings.gracePeriodMinutes == null) p.systemSettings.gracePeriodMinutes = DEFAULT_GRACE_MINUTES;
     if (p.systemSettings.noShowThresholdMinutes == null) p.systemSettings.noShowThresholdMinutes = DEFAULT_NOSHOW_MINUTES;
