@@ -346,7 +346,7 @@ function fmtHourRange(h) {
   return `${f(h)} &ndash; ${f((h + 1) % 24)}`;
 }
 function computeReadiness(svc, attachments) {
-  const requirements=[...new Set((svc?.requirements||[]).map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
+  const requirements=[...new Set((svc?.appointmentRequirements??svc?.requirements??[]).map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
   const accepted=files.filter(file=>file.review?.status==='Accepted');
   const covered=new Set(accepted.filter(file=>!svc?.key||file.review?.serviceKey===svc.key).map(file=>file.review?.requirement).filter(label=>requirements.includes(label)));
   const mapped=files.map(file=>file.requirement||file.review?.requirement).filter(label=>requirements.includes(label));
@@ -1130,7 +1130,7 @@ function rememberPickupIdentity(select) {
 }
 function queueRequirementState(db,q) {
   if(q.requirementReadiness)return q.requirementReadiness;
-  const labels=[...new Set((findService(db,q.serviceKey)?.requirements||[]).map(r=>String(r).trim()).filter(Boolean))];
+  const service=findService(db,q.serviceKey),labels=[...new Set(((q.appointmentId?service?.appointmentRequirements:service?.walkinRequirements)??service?.requirements??[]).map(r=>String(r).trim()).filter(Boolean))];
   const appointment=(db.appointments||[]).find(a=>a.id===q.appointmentId&&(a.serviceKey||a.service)===q.serviceKey);
   const accepted=(appointment?.attachments||[]).filter(f=>f.review?.status==='Accepted'&&f.review.serviceKey===q.serviceKey).map(f=>f.review.requirement);
   const items=labels.map(label=>{const source=accepted.includes(label)?'upload':(q.requirementChecks||[]).some(c=>c.serviceKey===q.serviceKey&&c.requirement===label&&c.checked)?'counter':null;return {label,source,checked:!!source};});
@@ -2170,7 +2170,7 @@ function renderSvcManageGrid() {
   grid.innerHTML = db.services.map(s => `<div class="svc-manage-card">
     <div class="top"><span class="ic">${icon(s.icon || 'home', 18)}</span><div style="display:flex; gap:6px;"><button class="icon-btn" title="Edit" onclick="openServiceForm('${s.key}')">${icon('edit', 14)}</button><button class="icon-btn" title="Delete" onclick="deleteService('${s.key}')">${icon('trash', 14)}</button></div></div>
     <h4>${escapeHtml(s.label)}</h4><div class="desc-txt">${escapeHtml(s.desc || '')}</div>
-    <div class="req-mini">${s.requirements && s.requirements.length ? s.requirements.length + ' requirement(s): ' + s.requirements.map(escapeHtml).join(', ') : 'No requirements set'}</div>
+    <div class="req-mini">Walk-in: ${escapeHtml((s.walkinRequirements??s.requirements??[]).join(', ') || 'None')}<br>Appointment: ${escapeHtml((s.appointmentRequirements??s.requirements??[]).join(', ') || 'None')}</div>
     ${(s.templates || []).length ? `<div class="req-mini">${icon('paperclip', 11)} ${s.templates.length} downloadable form(s)</div>` : ''}
     ${(s.examples || []).length ? `<div class="req-mini">${icon('paperclip', 11)} ${s.examples.length} filled-out example(s)</div>` : ''}
     <div class="req-mini mono">${countTxnForService(db, s.key)} transaction(s) logged</div></div>`).join('');
@@ -2239,7 +2239,8 @@ async function openServiceForm(key) {
     <div class="field"><label>Service Name</label><input id="mSvcLabel" value="${editing ? escapeHtml(editing.label) : ''}" placeholder="e.g. Good Moral Character"></div>
     <div class="field"><label>Short Description</label><textarea id="mSvcDesc" placeholder="Shown as the card blurb on the visitor portal">${editing ? escapeHtml(editing.desc || '') : ''}</textarea></div>
     <div class="field"><label for="mSvcNotice">Service announcement</label><textarea id="mSvcNotice" maxlength="1000" placeholder="Optional notice or deadline for visitors">${escapeHtml(editing?.announcement || '')}</textarea></div>
-    <div class="field"><label>Requirements</label><textarea id="mSvcReq" placeholder="1. Valid School ID">${editing ? escapeHtml((editing.requirements || []).map((requirement,index)=>(index+1)+'. '+requirement).join('\n')) : ''}</textarea></div>
+    <div class="field"><label for="mSvcWalkinReq">Walk-in requirements</label><textarea id="mSvcWalkinReq" placeholder="One requirement per line">${escapeHtml((editing?.walkinRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div>
+    <div class="field"><label for="mSvcAppointmentReq">Appointment requirements</label><textarea id="mSvcAppointmentReq" placeholder="One requirement per line">${escapeHtml((editing?.appointmentRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div>
     <div class="field"><label>Downloadable forms <span class="muted" style="font-weight:400;">(optional)</span></label>
       <input type="file" id="mSvcFiles" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" onchange="handleTemplateFiles(this)">
       <div id="svcTplList"></div><div class="field-hint">PDF, DOC, DOCX, XLS, XLSX, or image files. Up to 2 MB each.</div></div>
@@ -2255,23 +2256,23 @@ async function openServiceForm(key) {
       const privacyInput=document.getElementById('mSvcConfidential'),confidential=privacyInput?privacyInput.checked:(editing?.confidential ?? CONFIDENTIAL_SERVICES.includes(key));
       if(editing && privacyInput && confidential!==(editing.confidential ?? CONFIDENTIAL_SERVICES.includes(key)) && !await UniServeUX.confirm('Change service privacy', confidential?'Protect existing and new records for this service?':'Allow normal staff access to existing and new records for this service?', 'Confirm change'))return;
       const announcement=document.getElementById('mSvcNotice').value.trim();
-      const desc = document.getElementById('mSvcDesc').value.trim(), reqs = document.getElementById('mSvcReq').value.split('\n').map(s => s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+      const desc = document.getElementById('mSvcDesc').value.trim(), readRequirements=id=>document.getElementById(id).value.split('\n').map(s=>s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), walkinRequirements=readRequirements('mSvcWalkinReq'), appointmentRequirements=readRequirements('mSvcAppointmentReq'), reqs=appointmentRequirements;
       const iconEl = document.querySelector('input[name="mSvcIcon"]:checked'), iconVal = iconEl ? iconEl.value : 'home', db2 = loadDB();
       const serviceKey=editing?editing.key:slugify(label);
       if(!serviceKey){toast('Service name must include at least one English letter or number.','err');return;}
       if (editing) {
-        Object.assign(db2.services.find(s => s.key === editing.key), { label, desc, announcement, requirements: reqs, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
+        Object.assign(db2.services.find(s => s.key === editing.key), { label, desc, announcement, requirements: reqs, walkinRequirements, appointmentRequirements, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
         logActivity(db2, currentUser, `Updated service "${label}"`);
       } else {
         const k = serviceKey;
         if (db2.services.some(s => s.key === k)) { toast('A service with a similar name already exists.', 'err'); return; }
-        db2.services.push({ key: k, label, desc, announcement, requirements: reqs, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
+        db2.services.push({ key: k, label, desc, announcement, requirements: reqs, walkinRequirements, appointmentRequirements, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
         logActivity(db2, currentUser, `Created service "${label}"`);
       }
-      try { await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey), 'PUT', {label,desc,announcement,requirements:reqs,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2); } catch (e) { toast(escapeHtml(e.message), 'err'); return; }
+      try { await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey), 'PUT', {label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2); } catch (e) { toast(escapeHtml(e.message), 'err'); return; }
       closeModal(); renderSvcManageGrid(); renderSidebar();
     } }]);
-  document.getElementById('mSvcReq').addEventListener('input',event=>numberServiceRequirements(event.currentTarget));
+  for(const id of ['mSvcWalkinReq','mSvcAppointmentReq'])document.getElementById(id).addEventListener('input',event=>numberServiceRequirements(event.currentTarget));
   renderSvcTplList();
   renderServiceExamples();
 }

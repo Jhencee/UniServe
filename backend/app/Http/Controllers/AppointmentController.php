@@ -53,7 +53,7 @@ class AppointmentController extends Controller {
  }
  public function saveService(Request $r,string $key) {
   $u=StaffAuth::user($r,'ADMIN');abort_unless(preg_match('/^[a-z0-9_\-]{1,50}$/',$key),422,'Invalid service key.');
-  $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000']);
+  $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','walkinRequirements'=>'sometimes|array|max:30','walkinRequirements.*'=>'string|max:200','appointmentRequirements'=>'sometimes|array|max:30','appointmentRequirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000']);
   $before=\App\Support\ServicePrivacy::confidential($key);
   if(array_key_exists('confidential',$d)&&$d['confidential']!==$before)abort_unless($u->confidential_access??false,403,'Confidential access is required to change service confidentiality.');
   $d['confidential']=$d['confidential']??$before;
@@ -78,9 +78,10 @@ class AppointmentController extends Controller {
   DB::transaction(function()use($u,$key,$d,$before){
   $existing=DB::table('service_catalog')->where('key',$key)->lockForUpdate()->first();$old=$existing?json_decode($existing->payload,true):[];
   if(!array_key_exists('examples',$d))$d['examples']=$old['examples']??[];
+  foreach(['walkinRequirements','appointmentRequirements'] as $field)if(!array_key_exists($field,$d)&&array_key_exists($field,$old))$d[$field]=$old[$field];
   $changes=[];
   foreach(['label'=>'Name','desc'=>'Description','announcement'=>'Announcement','icon'=>'Icon'] as $field=>$label)if(($old[$field]??'')!==($d[$field]??''))$changes[]=['field'=>$label,'from'=>$field==='label'?($old[$field]??''):'','to'=>$field==='label'?($d[$field]??''):'Updated'];
-  foreach(['requirements'=>'Requirements','templates'=>'Blank forms','examples'=>'Filled-out examples'] as $field=>$label)if(($old[$field]??[])!==($d[$field]??[]))$changes[]=['field'=>$label,'from'=>count($old[$field]??[]).' items','to'=>count($d[$field]??[]).' items; updated'];
+  foreach(['requirements'=>'Requirements','walkinRequirements'=>'Walk-in requirements','appointmentRequirements'=>'Appointment requirements','templates'=>'Blank forms','examples'=>'Filled-out examples'] as $field=>$label)if(($old[$field]??[])!==($d[$field]??[]))$changes[]=['field'=>$label,'from'=>count($old[$field]??[]).' items','to'=>count($d[$field]??[]).' items; updated'];
   DB::table('service_catalog')->updateOrInsert(['key'=>$key],['label'=>$d['label'],'payload'=>json_encode($d+['key'=>$key])]);SystemAudit::record($u,'Settings','Saved service '.$d['label'],$key,$changes);
   if($before!==$d['confidential']){
    if($d['confidential'])foreach(DB::table('shared_transactions')->get() as $row){$t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);if(($t['service']??'')===$key)DB::table('confidential_cases')->insertOrIgnore(['id'=>$t['id'],'code'=>$t['code']??$t['id'],'created_at'=>now(),'updated_at'=>now()]);}
@@ -137,7 +138,7 @@ class AppointmentController extends Controller {
  public function offices() { return response()->json(['offices'=>\App\Support\AppointmentSlots::offices()]); }
  public function store(Request $r) {
   $r->merge(['contact'=>\App\Support\PhilippineContact::normalize($r->input('contact','')),'email'=>strtolower(trim((string)$r->input('email','')))]);
-  $d=$r->validate(['office'=>'required|string|max:150','date'=>'required|date_format:Y-m-d','time'=>'required|date_format:H:i','submissionKey'=>'nullable|uuid','type'=>'required|in:Student,Guest','name'=>['required','string','max:150','regex:/^[\p{L}\p{M}][\p{L}\p{M}\x{27}\x{2019}\x{2018} .-]*$/u'],'email'=>['required','email','max:120'],'contact'=>['required','regex:/^09[0-9]{9}$/'],'serviceKey'=>'required|string|exists:service_catalog,key','idNumber'=>'nullable|string|max:50','idType'=>'nullable|string|max:100','guestClass'=>'nullable|string|max:100','isSenior'=>'boolean','isPWD'=>'boolean','attachments'=>'required|array|min:1|max:60','attachments.*.name'=>'required|string|max:200','attachments.*.dataUrl'=>'required|string|max:7000000','attachments.*.requirement'=>'nullable|string|max:200'],['attachments.required'=>'Upload at least one supporting document.','attachments.min'=>'Upload at least one supporting document.']);
+  $d=$r->validate(['office'=>'required|string|max:150','date'=>'required|date_format:Y-m-d','time'=>'required|date_format:H:i','submissionKey'=>'nullable|uuid','type'=>'required|in:Student,Guest','name'=>['required','string','max:150','regex:/^[\p{L}\p{M}][\p{L}\p{M}\x{27}\x{2019}\x{2018} .-]*$/u'],'email'=>['required','email','max:120'],'contact'=>['required','regex:/^09[0-9]{9}$/'],'serviceKey'=>'required|string|exists:service_catalog,key','idNumber'=>'nullable|string|max:50','idType'=>'nullable|string|max:100','guestClass'=>'nullable|string|max:100','isSenior'=>'boolean','isPWD'=>'boolean','attachments'=>'present|array|max:60','attachments.*.name'=>'required|string|max:200','attachments.*.dataUrl'=>'required|string|max:7000000','attachments.*.requirement'=>'nullable|string|max:200']);
   if($d['type']==='Student' && !str_ends_with($d['email'],'@iskolarngbayan.pup.edu.ph'))throw \Illuminate\Validation\ValidationException::withMessages(['email'=>'Use your @iskolarngbayan.pup.edu.ph student email address.']);
   VisitorAccess::requireEmail($r,$d['email']);
   $result=DB::transaction(function()use($d){
@@ -148,7 +149,9 @@ class AppointmentController extends Controller {
    }
    \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],$d['office']);
    $svc=DB::table('service_catalog')->where('key',$d['serviceKey'])->first();
-   $requirements=array_map('trim',json_decode($svc->payload,true)['requirements']??[]);
+   $catalog=json_decode($svc->payload,true)??[];
+   $requirements=array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog,'appointment'));
+   if(!array_key_exists('appointmentRequirements',$catalog)&&empty($d['attachments']))throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload at least one supporting document.']);
    $files=[];$totalBytes=0;$requirementCounts=[];
    foreach($d['attachments']??[] as $f){
     abort_unless(preg_match('~^data:(application/pdf|image/png|image/jpeg);base64,([A-Za-z0-9+/=]+)$~',$f['dataUrl'],$m),422,'Upload PDF, PNG or JPEG files only.');
@@ -303,7 +306,7 @@ class AppointmentController extends Controller {
    $file=&$a['attachments'][(int)$index];$before=$file['review']['status']??'Pending review';
    $requirement=trim(array_key_exists('requirement',$d)?($d['requirement']??''):($file['review']['requirement']??''));
    $catalog=json_decode(DB::table('service_catalog')->where('key',$row->service_key)->value('payload')??'{}',true);
-   abort_if($requirement!==''&&!in_array($requirement,array_map('trim',$catalog['requirements']??[]),true),422,'Select a requirement listed for this service.');
+   abort_if($requirement!==''&&!in_array($requirement,array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog??[],'appointment')),true),422,'Select a requirement listed for this service.');
    $file['review']=['status'=>$d['status'],'reason'=>$d['status']==='Needs correction'?$reason:'','requirement'=>$requirement,'serviceKey'=>$row->service_key,'reviewedAt'=>now()->toIso8601String()];
    DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()]);
    if($d['status']==='Needs correction')\App\Support\VisitProcess::notify(DB::table('shared_appointments')->where('id',$id)->first(),'document-correction','A document needs correction: '.$reason);

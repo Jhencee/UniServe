@@ -201,7 +201,7 @@ class QueueController extends Controller
                 request()->attributes->set('system_audit_recorded',true);return $queue;
             }
             $service = DB::table('service_catalog')->where('key', $queue['serviceKey'])->first();
-            $requirements = array_values(array_unique(array_filter(array_map('trim', json_decode($service->payload ?? '{}', true)['requirements'] ?? []))));
+            $requirements = array_values(array_unique(array_filter(array_map('trim', \App\Support\ServiceRequirements::forVisit(json_decode($service->payload ?? '{}', true) ?? [], !empty($queue['appointmentId']) ? 'appointment' : 'walkin')))));
             abort_unless(in_array($data['requirement'], $requirements, true), 422, 'This requirement is no longer listed for this service. Refresh the checklist.');
             $checks = $queue['requirementChecks'] ?? [];
             $index = null;

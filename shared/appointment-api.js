@@ -124,7 +124,7 @@
   }
   function documentRequirementSelect(a,index,review) {
     const db=loadDB(),service=(db.services||[]).find(s=>s.key===(a.serviceKey||a.service)||s.label===a.service);
-    const requirements=[...new Set((service?.requirements||[]).map(label=>String(label).trim()).filter(Boolean))];
+    const requirements=[...new Set((service?.appointmentRequirements??service?.requirements??[]).map(label=>String(label).trim()).filter(Boolean))];
     if(!requirements.length)return '';
     return '<div class="field"><label for="documentRequirement'+index+'">Requirement covered</label><select id="documentRequirement'+index+'"><option value="">Select a requirement</option>'+requirements.map(label=>'<option value="'+escapeHtml(label)+'"'+(review.requirement===label&&review.serviceKey===service.key?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select><p class="field-hint">When accepted, this upload satisfies the selected requirement in Queue.</p></div>';
   }

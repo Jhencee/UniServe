@@ -346,8 +346,9 @@ function findService(db, key) { return db.services.find(x => x.key === key) || d
 function serviceLabel(db, key) { const s = db.services.find(x => x.key === key); return s ? s.label : key; }
 function serviceQueueLabel(db, e) { return e.serviceLabel || (e.serviceKey ? serviceLabel(db, e.serviceKey) : 'General Concern'); }
 
+function serviceRequirements(svc, type) { return (type==='appointment'?svc?.appointmentRequirements:svc?.walkinRequirements)??svc?.requirements??[]; }
 function computeReadiness(svc, attachments) {
-  const requirements=[...new Set((svc?.requirements||[]).map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
+  const requirements=[...new Set(serviceRequirements(svc,'appointment').map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
   const accepted=files.filter(file=>file.review?.status==='Accepted');
   const covered=new Set(accepted.filter(file=>!svc?.key||file.review?.serviceKey===svc.key).map(file=>file.review?.requirement).filter(label=>requirements.includes(label)));
   const mapped=files.map(file=>file.requirement||file.review?.requirement).filter(label=>requirements.includes(label));
@@ -771,7 +772,7 @@ function renderVisitorSidebar() {
   }).join('');
 }
 
-let documentsServiceKey='';
+let documentsServiceKey='', documentsVisitType='walkin';
 const documentsChecklist=new Map();
 function updateDocumentsChecklist(input) {
   const key=input.dataset.serviceKey,checked=documentsChecklist.get(key)||new Set();
@@ -786,7 +787,8 @@ function documentsChecklistHtml(service) {
 function renderDocumentsPage() {
   const services=loadDB().services||[],service=services.find(s=>s.key===documentsServiceKey);
   const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
-  const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div>${requirementsBoxHtml(service)}${documentsFormsHtml(service)}${documentsExamplesListHtml(service)}${!service.requirements?.length&&!service.templates?.length&&!service.examples?.length?'<p class="field-hint">No requirements or forms are listed for this service.</p>':''}`:list;
+  const selectedService=service?{...service,requirements:serviceRequirements(service,documentsVisitType)}:null;
+  const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div><div class="field"><label for="documentsVisitType">Visit type</label><select id="documentsVisitType" onchange="documentsVisitType=this.value;renderDocumentsPage()"><option value="walkin" ${documentsVisitType==='walkin'?'selected':''}>Walk-in</option><option value="appointment" ${documentsVisitType==='appointment'?'selected':''}>Appointment</option></select></div>${requirementsBoxHtml(selectedService)||'<p class="field-hint">No requirements listed for this visit type.</p>'}${documentsFormsHtml(service)}${documentsExamplesListHtml(service)}`:list;
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
 }
 function openDocumentService(key){documentsServiceKey=key;renderDocumentsPage();const button=document.querySelector('#visitorSectionBar button');if(button){const label=key?'Back to all services':'Back to services';button.setAttribute('aria-label',label);button.title=label;}}
@@ -973,7 +975,7 @@ function renderVisitWalkinForm() {
       <fieldset class="visitor-form-section"><legend>Contact details</legend><div class="form-row">
       <div class="field" id="fwQContact"><label for="qContact">Contact number ${uxReq}</label><div class="ph-phone-input"><span class="ph-phone-prefix" title="Philippines (+63)"><span class="ph-phone-flag" aria-hidden="true"><svg viewBox="0 0 30 20" width="24" height="16"><path fill="#0038a8" d="M0 0h30v10H0z"/><path fill="#ce1126" d="M0 10h30v10H0z"/><path fill="#fff" d="M0 0l17 10L0 20z"/><g fill="#fcd116"><circle cx="5.5" cy="10" r="2.2"/><path d="M5 6h1v8H5zM1.5 9.5h8v1h-8zM2.3 7.3l.7-.7 5.7 5.7-.7.7zM2.3 12.7L8 7l.7.7L3 13.4z"/><circle cx="2.4" cy="3.2" r=".8"/><circle cx="2.4" cy="16.8" r=".8"/><circle cx="13" cy="10" r=".8"/></g></svg></span><span class="sr-only">Philippines country code +63</span></span><input id="qContact" type="tel" inputmode="tel" autocomplete="tel" maxlength="17" placeholder="+63 917 123 4567" aria-label="Philippine mobile number, country code +63" onfocus="if (!this.value) this.value='+63'" oninput="formatContactInput(this)"></div><div class="field-error"></div></div>
       <div class="field" id="fwQEmail"><label for="qEmail">Email address ${uxReq}</label><input id="qEmail" type="email" autocomplete="email" placeholder="${isStudent ? 'name@iskolarngbayan.pup.edu.ph' : 'juan.delacruz@gmail.com'}" required><div class="field-error"></div></div>
-      </div></fieldset>${documentsChecklistHtml(svc)}<p class="field-hint" style="margin-bottom:14px;">* Required fields. Watch for your number and go to the assigned counter when called.</p>
+      </div></fieldset>${documentsChecklistHtml({...svc,requirements:serviceRequirements(svc,'walkin')})}<p class="field-hint" style="margin-bottom:14px;">* Required fields. Watch for your number and go to the assigned counter when called.</p>
       ${visitorTermsHtml('q')}
       <button class="btn btn-gold btn-block" onclick="confirmWalkInPrompt()">${icon('check', 16)} Review details</button>
     </div>`;
@@ -1049,7 +1051,7 @@ async function confirmWalkIn(possibleDuplicate, vals, name, isSenior) {
 
 function startSchedule() { captureVisitorDraft(); visitStep = 'schedule'; persistSession(); renderVisitScheduleForm(); }
 function renderVisitScheduleForm() {
-  const svc = visitSelectedService, isStudent = visitVisitorType === 'Student', reqs = svc.requirements || [];
+  const svc = visitSelectedService, isStudent = visitVisitorType === 'Student', reqs = serviceRequirements(svc,'appointment');
   document.getElementById('visitorContent').innerHTML = `
     ${stepperHtml(3)}
     ${selectedBarHtml('Request an appointment', svc)}
@@ -1063,10 +1065,10 @@ function renderVisitScheduleForm() {
         <div class="field" id="fwBkContact"><label for="bkContact">Contact number ${uxReq}</label><div class="ph-phone-input"><span class="ph-phone-prefix" title="Philippines (+63)"><span class="ph-phone-flag" aria-hidden="true"><svg viewBox="0 0 30 20" width="24" height="16"><path fill="#0038a8" d="M0 0h30v10H0z"/><path fill="#ce1126" d="M0 10h30v10H0z"/><path fill="#fff" d="M0 0l17 10L0 20z"/><g fill="#fcd116"><circle cx="5.5" cy="10" r="2.2"/><path d="M5 6h1v8H5zM1.5 9.5h8v1h-8zM2.3 7.3l.7-.7 5.7 5.7-.7.7zM2.3 12.7L8 7l.7.7L3 13.4z"/><circle cx="2.4" cy="3.2" r=".8"/><circle cx="2.4" cy="16.8" r=".8"/><circle cx="13" cy="10" r=".8"/></g></svg></span><span class="sr-only">Philippines country code +63</span></span><input id="bkContact" type="tel" inputmode="tel" autocomplete="tel" maxlength="17" placeholder="+63 917 123 4567" aria-label="Philippine mobile number, country code +63" onfocus="if (!this.value) this.value='+63'" oninput="formatContactInput(this)"></div><div class="field-error"></div></div>
         <div class="field" id="fwBkEmail"><label for="bkEmail">Email address ${uxReq}</label><input id="bkEmail" type="email" autocomplete="email" placeholder="${isStudent ? 'name@iskolarngbayan.pup.edu.ph' : 'juan.delacruz@gmail.com'}"><div class="field-error"></div></div>
       </div>
-      </fieldset><fieldset class="visitor-form-section"><legend>Upload requirements <span class="req" aria-hidden="true">*</span></legend>
+      </fieldset><fieldset class="visitor-form-section"><legend>Upload requirements ${reqs.length||!Array.isArray(svc.appointmentRequirements)?'<span class="req" aria-hidden="true">*</span>':'(optional)'}</legend>
       <div class="field">
         ${reqs.length?'<p class="field-hint">Upload at least one file for each requirement. OSS will review each file.</p><div id="bkRequirementUploads"></div>':`
-        <span class="visit-upload-label">Upload requirements <span aria-hidden="true">*</span></span>
+        <span class="visit-upload-label">Supporting documents ${Array.isArray(svc.appointmentRequirements)?'(optional)':'<span aria-hidden="true">*</span>'}</span>
         <label class="dropzone" for="bkFiles" ondragover="event.preventDefault(); this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="uxDropFiles(event)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.4 8.4a5.5 5.5 0 0 1-7.8-7.8l8.4-8.4a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.5 1.5 0 0 1-2.1-2.1l7.8-7.8"/></svg><span><b>Choose files</b> or drag them here</span><small>PDF, JPG or PNG &middot; 5 MB each, 40 MB total</small>
         </label>
@@ -1095,11 +1097,11 @@ async function refreshBookingSlots(){
   catch(error){if(version!==bookingSlotVersion||!input.isConnected)return;status.textContent=error.message;input.innerHTML='<option value="">Availability could not be loaded</option>';}
 }
 function missingAppointmentRequirements(service,files) {
-  return [...new Set((service.requirements||[]).map(r=>String(r).trim()).filter(Boolean))].filter(requirement=>!files.some(file=>String(file.requirement||'').trim()===requirement));
+  return [...new Set(serviceRequirements(service,'appointment').map(r=>String(r).trim()).filter(Boolean))].filter(requirement=>!files.some(file=>String(file.requirement||'').trim()===requirement));
 }
 function uxDropFiles(e) { e.preventDefault(); e.currentTarget.classList.remove('drag'); addScheduleFiles(e.dataTransfer.files); }
 function handleScheduleFilesChange(inputEl) { const files = Array.from(inputEl.files || []); inputEl.value = ''; return addScheduleFiles(files); }
-function handleRequirementFilesChange(inputEl) { const files=Array.from(inputEl.files||[]),requirement=visitSelectedService?.requirements?.[Number(inputEl.dataset.index)];inputEl.value='';if(requirement)return addScheduleFiles(files,requirement); }
+function handleRequirementFilesChange(inputEl) { const files=Array.from(inputEl.files||[]),requirement=serviceRequirements(visitSelectedService,'appointment')[Number(inputEl.dataset.index)];inputEl.value='';if(requirement)return addScheduleFiles(files,requirement); }
 async function addScheduleFiles(fileList,requirement='') {
   const accepted = [];
   for (const f of Array.from(fileList || [])) {
@@ -1123,7 +1125,7 @@ function updateScheduleAttachUI() {
   if (!prev) return;
   const requirementUploads=document.getElementById('bkRequirementUploads');
   if(requirementUploads){
-    requirementUploads.innerHTML=(visitSelectedService?.requirements||[]).map((requirement,index)=>{const files=scheduleAttachments.map((file,i)=>({file,i})).filter(item=>item.file.requirement===requirement);return `<div class="appointment-requirement-upload"><div class="appointment-requirement-title"><span class="appointment-requirement-label"><input type="checkbox" ${files.length?'checked':''} disabled aria-label="${escapeHtml(requirement)}: ${files.length?'file added':'no file added'}"><span>${escapeHtml(requirement)}</span></span>${files.length?'<span class="appointment-upload-status">File added</span>':''}</div>${files.map(({file,i})=>`<div class="attach-row">${attachChip(file)}<button type="button" class="attach-x" aria-label="Remove ${escapeHtml(file.name)}" onclick="removeScheduleFile(${i})">${icon('x',14)}</button></div>`).join('')}${files.length<2?`<button type="button" class="appointment-upload-button" data-index="${index}" aria-label="${files.length?'Add another file for':'Choose file for'} ${escapeHtml(requirement)}" onclick="document.getElementById('bkRequirementFile'+this.dataset.index).click()">${icon('paperclip',13)} ${files.length?'Add another file':'Choose file'}</button><input id="bkRequirementFile${index}" type="file" multiple hidden accept="application/pdf,image/png,image/jpeg" data-index="${index}" onchange="handleRequirementFilesChange(this)">`:''}</div>`;}).join('')+'<p class="field-hint">PDF, JPG or PNG. Up to 2 files per requirement, 5 MB each and 40 MB total.</p>';
+    requirementUploads.innerHTML=serviceRequirements(visitSelectedService,'appointment').map((requirement,index)=>{const files=scheduleAttachments.map((file,i)=>({file,i})).filter(item=>item.file.requirement===requirement);return `<div class="appointment-requirement-upload"><div class="appointment-requirement-title"><span class="appointment-requirement-label"><input type="checkbox" ${files.length?'checked':''} disabled aria-label="${escapeHtml(requirement)}: ${files.length?'file added':'no file added'}"><span>${escapeHtml(requirement)}</span></span>${files.length?'<span class="appointment-upload-status">File added</span>':''}</div>${files.map(({file,i})=>`<div class="attach-row">${attachChip(file)}<button type="button" class="attach-x" aria-label="Remove ${escapeHtml(file.name)}" onclick="removeScheduleFile(${i})">${icon('x',14)}</button></div>`).join('')}${files.length<2?`<button type="button" class="appointment-upload-button" data-index="${index}" aria-label="${files.length?'Add another file for':'Choose file for'} ${escapeHtml(requirement)}" onclick="document.getElementById('bkRequirementFile'+this.dataset.index).click()">${icon('paperclip',13)} ${files.length?'Add another file':'Choose file'}</button><input id="bkRequirementFile${index}" type="file" multiple hidden accept="application/pdf,image/png,image/jpeg" data-index="${index}" onchange="handleRequirementFilesChange(this)">`:''}</div>`;}).join('')+'<p class="field-hint">PDF, JPG or PNG. Up to 2 files per requirement, 5 MB each and 40 MB total.</p>';
   }
   prev.innerHTML = !requirementUploads&&scheduleAttachments.length
     ? `<div class="attach-list">${scheduleAttachments.map((a, i) => `<div class="attach-row">${attachChip(a)}<button type="button" class="attach-x" aria-label="Remove ${escapeHtml(a.name)}" onclick="removeScheduleFile(${i})">${icon('x', 14)}</button></div>`).join('')}</div>` : '';
@@ -1138,7 +1140,7 @@ async function confirmSchedulePrompt() {
   if (!vals) return;
   const office=document.getElementById('bkOffice').value,date=document.getElementById('bkDate').value,time=document.getElementById('bkTime').value;
   if(!office||!date||!time){toast('Choose your date and an available time slot.','err');return;}
-  if(!scheduleAttachments.length){toast('Upload at least one supporting document.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
+  if(!scheduleAttachments.length&&!Array.isArray(svc.appointmentRequirements)){toast('Upload at least one supporting document.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   const missingRequirements=missingAppointmentRequirements(svc,scheduleAttachments);
   if(missingRequirements.length){toast('Upload a file for each requirement: '+escapeHtml(missingRequirements.join(', '))+'.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   Object.assign(vals,{office,date,time});

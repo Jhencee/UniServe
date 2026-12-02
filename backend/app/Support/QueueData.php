@@ -5,7 +5,7 @@ class QueueData {
  public static function requirements(array $q):array {
   if(!empty($q['pickupTransactionId'])){$identity=(bool)($q['pickupIdentityVerified']??false);$claimed=(bool)($q['pickupClaimed']??false);return ['items'=>[['label'=>'Identity verified','checked'=>$identity,'source'=>$identity?'counter':null],['label'=>'Document claimed','checked'=>$claimed,'source'=>$claimed?'counter':null]],'required'=>2,'checked'=>(int)$identity+(int)$claimed,'ready'=>$identity&&$claimed];}
   $payload=Schema::hasTable('service_catalog')?\Illuminate\Support\Facades\DB::table('service_catalog')->where('key',$q['serviceKey']??'')->value('payload'):null;
-  $labels=array_values(array_unique(array_filter(array_map('trim',json_decode($payload??'{}',true)['requirements']??[]))));
+  $labels=array_values(array_unique(array_filter(array_map('trim',ServiceRequirements::forVisit(json_decode($payload??'{}',true)??[],!empty($q['appointmentId'])?'appointment':'walkin')))));
   $accepted=[];
   if(!empty($q['appointmentId'])&&Schema::hasTable('shared_appointments')){
    $row=\Illuminate\Support\Facades\DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();

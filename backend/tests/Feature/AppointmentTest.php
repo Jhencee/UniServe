@@ -919,6 +919,14 @@ it('publishes service notices only after an authorized service update',function(
  $catalog=$this->getJson('/api/services')->assertOk()->json('services');
  expect(collect($catalog)->firstWhere('key','good_moral')['announcement'])->toBe('Bring your updated clearance.');
 });
+it('keeps separate requirements for walk-ins and appointments',function(){
+ $service=['label'=>'Good Moral','icon'=>'home','requirements'=>['Online form'],'walkinRequirements'=>['Original ID'],'appointmentRequirements'=>['Online form'],'templates'=>[]];
+ $this->putJson('/api/services/good_moral',$service,appointmentHeaders())->assertOk();
+ $saved=collect($this->getJson('/api/services')->assertOk()->json('services'))->firstWhere('key','good_moral');
+ expect(\App\Support\ServiceRequirements::forVisit($saved,'walkin'))->toBe(['Original ID'])->and(\App\Support\ServiceRequirements::forVisit($saved,'appointment'))->toBe(['Online form']);
+ expect(\App\Support\ServiceRequirements::forVisit(['requirements'=>['Legacy']],'walkin'))->toBe(['Legacy'])->and(\App\Support\ServiceRequirements::forVisit(['requirements'=>['Legacy']],'appointment'))->toBe(['Legacy']);
+ expect(\App\Support\ServiceRequirements::forVisit(['requirements'=>['Legacy'],'walkinRequirements'=>[]],'walkin'))->toBe([]);
+});
 it('audits service requirement and file changes without recording file contents',function(){
  $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
  $service=['label'=>'Good Moral','icon'=>'home','requirements'=>['Valid ID','Signed form'],'templates'=>[],'examples'=>[['name'=>'Example.pdf','dataUrl'=>$pdf]]];
