@@ -15,3 +15,8 @@ test('service editor stays closed when files cannot be loaded',async()=>{
   const s=setup(result);await s.c.openServiceForm('test');assert.equal(s.opened,false);assert.ok(s.notice);
  }
 });
+test('service keys stay within server limits and reject names without supported characters',()=>{
+ const c={};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const slugify ='),source.indexOf('\n',source.indexOf('const slugify =')))+'\nthis.makeKey=slugify;',c);
+ const key=c.makeKey('A very long service name that exceeds the maximum allowed service key length');
+ assert.ok(key.length<=50);assert.match(key,/^[a-z0-9_-]+$/);assert.equal(c.makeKey('---'), '');
+});

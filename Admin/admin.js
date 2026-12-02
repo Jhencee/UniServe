@@ -96,7 +96,7 @@ const fmtDateTime = d => `${fmtDate(d)} &middot; ${fmtTime(d)}`;
 const today = () => fmtDate(new Date());
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(0, 0, 0, 0); return d; };
 const randCode = prefix => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += c[Math.floor(Math.random() * c.length)]; return `${prefix}-${s}`; };
-const slugify = s => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || uid('svc');
+const slugify = s => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0,50).replace(/_+$/,'');
 function escapeHtml(s) { if (s == null) return ''; return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function fmtFileSize(b) { if (typeof b !== 'number' || !Number.isFinite(b) || b < 0) return ''; if (b < 1024) return b + ' B'; if (b < 1048576) return (b / 1024).toFixed(1) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
 function fmtMinutes(m) {
@@ -2256,16 +2256,18 @@ async function openServiceForm(key) {
       const announcement=document.getElementById('mSvcNotice').value.trim();
       const desc = document.getElementById('mSvcDesc').value.trim(), reqs = document.getElementById('mSvcReq').value.split('\n').map(s => s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
       const iconEl = document.querySelector('input[name="mSvcIcon"]:checked'), iconVal = iconEl ? iconEl.value : 'home', db2 = loadDB();
+      const serviceKey=editing?editing.key:slugify(label);
+      if(!serviceKey){toast('Service name must include at least one English letter or number.','err');return;}
       if (editing) {
         Object.assign(db2.services.find(s => s.key === editing.key), { label, desc, announcement, requirements: reqs, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
         logActivity(db2, currentUser, `Updated service "${label}"`);
       } else {
-        const k = slugify(label);
+        const k = serviceKey;
         if (db2.services.some(s => s.key === k)) { toast('A service with a similar name already exists.', 'err'); return; }
         db2.services.push({ key: k, label, desc, announcement, requirements: reqs, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
         logActivity(db2, currentUser, `Created service "${label}"`);
       }
-      try { await SharedAppointments.request('/services/'+encodeURIComponent(editing ? editing.key : slugify(label)), 'PUT', {label,desc,announcement,requirements:reqs,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2); } catch (e) { toast(escapeHtml(e.message), 'err'); return; }
+      try { await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey), 'PUT', {label,desc,announcement,requirements:reqs,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2); } catch (e) { toast(escapeHtml(e.message), 'err'); return; }
       closeModal(); renderSvcManageGrid(); renderSidebar();
     } }]);
   document.getElementById('mSvcReq').addEventListener('input',event=>numberServiceRequirements(event.currentTarget));
