@@ -707,7 +707,7 @@ function countTxnForService(db, key) { return db.transactions.filter(t => t.serv
 function renderSidebar() {
   const db = loadDB();
   const requests = db.transactions.filter(t => t.status === 'Pending' || (t.caseStatus && !['Resolved','Closed'].includes(t.caseStatus))).length;
-  const appointments = db.appointments.filter(a => a.status === 'Requested' || a.rescheduleRequested || a.calendarReview).length;
+  const appointments = db.appointments.filter(a => a.status !== 'Cancelled' && (a.status === 'Requested' || a.rescheduleRequested || a.calendarReview)).length;
   const groups = [
     { label: 'Overview', keys: ['dashboard'] },
     { label: 'Visits & scheduling', keys: ['queue', 'appointments', 'calendar', 'logbook'] },
@@ -731,7 +731,7 @@ function refreshSidebarCounts() {
   const counts = {
     messages: totalStaffUnread(),
     transactions: db.transactions.filter(t => t.status === 'Pending' || (t.caseStatus && !['Resolved','Closed'].includes(t.caseStatus))).length,
-    appointments: db.appointments.filter(a => a.status === 'Requested' || a.rescheduleRequested || a.calendarReview).length
+    appointments: db.appointments.filter(a => a.status !== 'Cancelled' && (a.status === 'Requested' || a.rescheduleRequested || a.calendarReview)).length
   };
   for (const badge of document.querySelectorAll('[data-sidebar-count]')) {
     const count = counts[badge.dataset.sidebarCount] ?? 0;
@@ -870,7 +870,7 @@ function staffNotificationItems(db=loadDB()) {
   appointments.forEach(a=>{
     const reference=a.visitId||a.requestReference||a.code||'Appointment';
     const detail=[reference,a.service].filter(Boolean).join(' ? ');
-    if(a.status==='Requested'||a.rescheduleRequested||a.calendarReview)notifications.push({category:'requests',title:a.calendarReview?'Appointment needs rescheduling':a.rescheduleRequested?'Schedule change requested':'Appointment awaiting review',detail,id:a.id,action:'Review',kind:'appointment',occurredAt:a.calendarReview?null:a.rescheduleRequested?a.rescheduleRequestedAt:a.createdAt});
+    if(a.status!=='Cancelled'&&(a.status==='Requested'||a.rescheduleRequested||a.calendarReview))notifications.push({category:'requests',title:a.calendarReview?'Appointment needs rescheduling':a.rescheduleRequested?'Schedule change requested':'Appointment awaiting review',detail,id:a.id,action:'Review',kind:'appointment',occurredAt:a.calendarReview?null:a.rescheduleRequested?a.rescheduleRequestedAt:a.createdAt});
     if(['Requested','Booked'].includes(a.status)&&a.earlierSlotOptIn)notifications.push({category:'waitlist',title:'Earlier appointment requested',detail,id:a.id,action:'Review schedule',kind:'appointment',occurredAt:a.waitlistJoinedAt});
     if(a.status!=='Cancelled')(a.followUpTasks||(a.followUpTask?[a.followUpTask]:[])).filter(t=>!t.completed&&t.dueDate<todayDate).forEach(t=>notifications.push({category:'followups',title:'Follow-up overdue',detail:detail+' · Due '+t.dueDate+(t.ownerName?' · '+t.ownerName:''),id:a.id,action:'View task',kind:'appointment'}));
   });
@@ -1402,7 +1402,7 @@ function renderApptTable() {
   const selectAll=document.getElementById('selectAllAppointments');
   if(selectAll)selectAll.hidden=!approvalSelectionEnabled;
   let rows = [...db.appointments].sort((a,b)=>apptFilter==='Requested'?(new Date(a.createdAt).getTime()||0)-(new Date(b.createdAt).getTime()||0):(new Date(b.createdAt).getTime()||0)-(new Date(a.createdAt).getTime()||0));
-  if (apptFilter !== 'all') rows = rows.filter(r => apptFilter === 'Needs rescheduling' ? !!(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) : r.status === apptFilter);
+  if (apptFilter !== 'all') rows = rows.filter(r => apptFilter === 'Needs rescheduling' ? r.status!=='Cancelled' && !!(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) : r.status === apptFilter);
   if (apptFilter === 'Requested' && approvalDate) rows = rows.filter(r => r.date === approvalDate);
   rows = rows.filter(r => inRange(r.date ? new Date(r.date + 'T00:00:00') : r.createdAt, RANGES.appt));
   if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.visitId || '').toLowerCase().includes(q));
@@ -1415,7 +1415,7 @@ function renderApptTable() {
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>
-    <td><div class="appointment-status-list">${r.status==='Requested'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview)?'':statusPill(r.status)} ${r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
+    <td><div class="appointment-status-list">${r.status==='Requested'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview)?'':statusPill(r.status)} ${r.status!=='Cancelled'&&r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${r.status!=='Cancelled'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
     <td class="act-cell appointment-action-cell">${appointmentActionsHtml(r)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="10">${db.appointments.length?'No appointments match these filters.':'No appointments yet.'}</td></tr>`;
   syncAppointmentSelection();
@@ -1551,7 +1551,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
     <div class="appointment-detail-panel record-detail-clean">
     ${r.permissions?.editAppointment===false ? `<p class="field-hint" role="status">View-only access${confUnlocked.get('appointment:'+r.id)?' · unlock expires '+escapeHtml(String(fmtDateTime(new Date(confUnlocked.get('appointment:'+r.id)))).replace(/&middot;/g,' / ')):''}.</p>${!r.queueId&&r.status!=='Completed'&&typeof requestConfidentialAccess==='function'?`<button type="button" class="btn btn-ghost btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="requestAppointmentEditAccess(this.dataset.appointmentId)">Request editing access</button>`:''}` : ''}
     ${UniServeUX.conflict(r) ? `<div class="alert-banner warn"><b>Needs rescheduling</b>${escapeHtml(UniServeUX.conflict(r))}. Set a new date and time below.</div>` : ''}
-    ${r.rescheduleRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
+    ${r.status!=='Cancelled'&&r.rescheduleRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
     ${r.noShowHistory?.length ? `<div class="info-banner warn"><b>No-show record</b>${r.noShowHistory.map(item=>`<p>${escapeHtml(item.reason||'No check-in recorded.')} Marked: ${escapeHtml(String(fmtDateTime(item.markedAt)).replace(/&middot;/g,' / '))}</p>`).join('')}</div>` : ''}
     ${r.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged as a possible duplicate active visit for this ID number or Gmail and service.</div>` : ''}
     ${arrival && arrival.status !== 'OnTime' ? `<div class="alert-banner ${arrival.status === 'PastWindow' ? 'danger' : 'warn'}"><b>${icon('alert', 13)} ${arrival.status === 'PastWindow' ? 'Past Appointment Window' : 'Late Arrival'}</b>Scheduled time has passed by ${fmtMinutes(arrival.lateMinutes)}${arrival.status === 'PastWindow' ? ' — beyond the configured no-show threshold.' : ', still within the no-show threshold.'}</div>` : ''}

@@ -9,3 +9,9 @@ test('Requested list shows only the selected date',()=>{
  const c={apptFilter:'Requested',RANGES:{appt:{}},document:{querySelectorAll:()=>[],getElementById:id=>({apptBody:body,approvalDate:date,apptSearch:search})[id]},loadDB:()=>({appointments:rows,queues:[]}),UniServeUX:{conflict:()=>false,timeLabel:String},inRange:()=>true,appointmentReadiness:()=>({status:'READY'}),escapeHtml:String,readinessPillHtml:()=>'',statusPill:()=>'',arrivalStatusPill:()=>'',appointmentActionsHtml:()=>'',syncAppointmentSelection(){}};
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function renderApptTable()'),source.indexOf('function syncAppointmentSelection()')),c);c.renderApptTable();assert.match(body.innerHTML,/Visitor 0/);assert.doesNotMatch(body.innerHTML,/Visitor 1/);
 });
+test('cancelled appointments with old reschedule flags show only cancelled and are excluded from rescheduling',()=>{
+ const body={innerHTML:''},rows=[{id:'cancelled',code:'APT-1',name:'Cancelled Visitor',status:'Cancelled',calendarReview:true,rescheduleRequested:true,earlierSlotOptIn:true,service:'Test'}];
+ const c={apptFilter:'all',RANGES:{appt:{}},document:{querySelectorAll:()=>[],getElementById:id=>id==='apptBody'?body:null},loadDB:()=>({appointments:rows,queues:[]}),UniServeUX:{conflict:()=>false,timeLabel:String},inRange:()=>true,appointmentReadiness:()=>({status:'READY'}),escapeHtml:String,readinessPillHtml:()=>'',statusPill:s=>s,arrivalStatusPill:()=>'',appointmentActionsHtml:()=>'',syncAppointmentSelection(){}};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function renderApptTable()'),source.indexOf('function syncAppointmentSelection()')),c);c.renderApptTable();assert.match(body.innerHTML,/Cancelled Visitor/);assert.doesNotMatch(body.innerHTML,/Needs rescheduling|Earlier slot requested/);
+ c.apptFilter='Needs rescheduling';c.renderApptTable();assert.doesNotMatch(body.innerHTML,/Cancelled Visitor/);
+});
