@@ -66,7 +66,13 @@ final class ArtaReadiness
 
         $services = [];
         if (Schema::hasTable('service_catalog')) {
-            foreach (DB::table('service_catalog')->orderBy('label')->get(['key', 'label', 'payload']) as $row) {
+            // Wasmer's production database can exhaust its small sort buffer
+            // when ordering rows that include the JSON payload. Keep the
+            // alphabetical response order, but sort the small catalog in PHP
+            // so a readiness request does not depend on MySQL sort memory.
+            $serviceRows = DB::table('service_catalog')->get(['key', 'label', 'payload'])
+                ->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE);
+            foreach ($serviceRows as $row) {
                 $service = json_decode($row->payload ?? '{}', true) ?: [];
                 $services[$row->key] = self::serviceStatus($service, $charterStatus, $calendarStatus, $date);
                 $services[$row->key]['label'] = $row->label;
