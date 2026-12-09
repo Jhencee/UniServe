@@ -50,10 +50,10 @@ function dashboardOperationalData(db, start, end = new Date()) {
   const appointments = (db.appointments || []).filter(a => a.date && a.date >= from && a.date <= to);
   const attendance = [
     { label: 'Attended', count: appointments.filter(a => ['Checked-in', 'Completed', 'Unfinished'].includes(a.status)).length },
-    { label: 'No-show', count: appointments.filter(a => a.status === 'No-show').length },
+    { label: 'No-Show', count: appointments.filter(a => a.status === 'No-show').length },
     { label: 'Cancelled', count: appointments.filter(a => a.status === 'Cancelled').length },
-    { label: 'Booked / scheduled', count: appointments.filter(a => ['Booked', 'Scheduled'].includes(a.status)).length },
-    { label: 'Awaiting approval', count: appointments.filter(a => a.status === 'Requested').length }
+    { label: 'Approved', count: appointments.filter(a => ['Booked', 'Scheduled'].includes(a.status)).length },
+    { label: 'Pending', count: appointments.filter(a => a.status === 'Requested').length }
   ];
   const hours = Array.from({ length: 24 }, () => 0);
   visits.forEach(q => { const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', hourCycle: 'h23' }).format(new Date(q.checkedInAt || q.createdAt))); hours[hour]++; });
@@ -75,24 +75,24 @@ function dashboardOperationalHtml(db, start, end, card) {
   const data = dashboardOperationalData(db, start, end);
   const graph = (rows, message, label, type = 'donut') => rows.length && rows.some(r => r.count) ? (type === 'pie' ? superPieChart(rows, label) : dashboardChart(rows, type, label)) : emptyChart(message);
   return '<section class="dash-section analytics-operations" aria-label="Appointments, demand and service performance">' +
-    card('Appointment attendance', 'Scheduled dates in the last 14 days', graph(data.attendance, 'No appointment activity in this period.', 'Appointment attendance breakdown', 'columns'), data.appointments + ' appointments · Booked visits may still be awaiting arrival') +
+    card('Appointment attendance', 'Scheduled dates in the last 14 days', graph(data.attendance, 'No appointment activity in this period.', 'Appointment attendance breakdown', 'columns'), data.appointments + ' appointments · Approved appointments may still be awaiting arrival') +
     card('Busy arrival hours', 'Manila time · Arrivals in the last 14 days', graph(data.activeHours, 'No arrivals in this period.', 'Arrivals by hour of day', 'columns'), data.visits + ' arrivals · Hours with arrivals only') +
     card('Time since request submission', 'Current open transactions · Time since logged', graph(data.backlog, 'No unresolved requests.', 'Open requests by days since submission', 'columns'), data.open + ' unresolved requests · Calendar days') +
     card('Wait and service time', 'Minutes · Visits completed in the last 14 days', data.timing.length ? dashboardChart(data.timing, 'columns', 'Average wait and service time in minutes') : emptyChart('No completed visits with timing data.'), data.waitSamples + ' wait samples · ' + data.serviceSamples + ' service samples') + '</section>';
 }
-function dashboardBarChart(rows, label = 'Bar chart') {
+function dashboardBarChart(rows, label = 'Bar chart', options = {}) {
   const safe = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const max = Math.max(1, ...rows.map(r => r.count));
+  const max = Math.max(1, Number(options.max) || 0, ...rows.map(r => r.count));
   const shades = ['var(--dashboard-chart-1, #2563eb)','var(--dashboard-chart-2, #00b894)','var(--dashboard-chart-3, #e84d96)','var(--dashboard-chart-4, #f5b700)','var(--dashboard-chart-5, #f47721)','var(--dashboard-chart-6, #00a86b)','#8454e8','#00a6d6','#d94b4b','#76a820','#c54fba','#a87737','#4670a2','#52797c','#a95768','#7c70a5'];
   return '<div class="dashboard-bars" role="img" aria-label="' + safe(label) + '">' + rows.map((r, i) =>
     '<div class="dashboard-bar-row"><span class="dashboard-bar-label" title="' + safe(r.label) + '">' + safe(r.label) + '</span><span class="dashboard-bar-track"><span class="dashboard-bar-fill" style="width:' + (r.count / max * 100).toFixed(1) + '%;background:' + shades[i % shades.length] + '"></span></span><strong>' + r.count + '</strong></div>'
   ).join('') + '</div>';
 }
-function dashboardChart(rows, type = 'donut', label = 'Chart', colors = null) {
+function dashboardChart(rows, type = 'donut', label = 'Chart', colors = null, options = {}) {
   const safe = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const total = rows.reduce((sum, r) => sum + r.count, 0);
   const shades = colors || ['var(--dashboard-chart-1, #2563eb)','var(--dashboard-chart-2, #00b894)','var(--dashboard-chart-3, #f5a623)','var(--dashboard-chart-4, #9b51e0)','var(--dashboard-chart-5, #f15a24)','var(--dashboard-chart-6, #00a8cc)'];
-  const legend = rows.map((r, i) => '<div class="chart-legend-row"><i style="background:' + shades[i % shades.length] + '"></i><span>' + safe(r.label) + '</span><strong>' + r.count + '</strong></div>').join('');
+  const legend = rows.map((r, i) => options.legendRow ? options.legendRow(r, i, shades[i % shades.length]) : '<div class="chart-legend-row"><i style="background:' + shades[i % shades.length] + '"></i><span>' + safe(r.label) + '</span><strong>' + r.count + '</strong></div>').join('');
   if (type === 'rings') {
     const rings=rows.map((row,index)=>{
       const radius=60-index*14,length=2*Math.PI*radius,track=length*.75,filled=total?track*row.count/total:0;
@@ -113,8 +113,8 @@ function dashboardChart(rows, type = 'donut', label = 'Chart', colors = null) {
     }).join('');
     return '<div class="dashboard-donut" role="img" aria-label="' + safe(label) + '"><svg viewBox="0 0 140 140"><circle cx="70" cy="70" r="50" fill="none" stroke="var(--border)" stroke-width="16"/>' + arcs + '<text x="70" y="69" text-anchor="middle" fill="var(--text)" font-size="23">' + total + '</text><text x="70" y="87" text-anchor="middle" fill="var(--text-soft)" font-size="10">Total</text></svg><div class="chart-legend">' + legend + '</div></div>';
   }
-  if (type === 'segments') return '<div class="dashboard-segments" role="img" aria-label="' + safe(label) + '"><div class="segment-track">' + rows.map((r,i) => '<span style="flex:' + r.count + ';background:' + shades[i % shades.length] + '"><span class="sr-only">' + safe(r.label) + ': ' + r.count + '</span></span>').join('') + '</div><div class="chart-legend">' + legend + '</div></div>';
-  const max = Math.max(1, ...rows.map(r => r.count)), width = 480, step = 440 / Math.max(1, rows.length);
+  if (type === 'segments') return '<div class="dashboard-segments" role="group" aria-label="' + safe(label) + '"><div class="segment-track" role="group" aria-label="' + safe(label) + '">' + rows.map((r,i) => '<span tabindex="' + (r.count>0?'0':'-1') + '" role="img" aria-label="' + safe(r.label) + ': ' + r.count + '" title="' + safe(r.label) + ': ' + r.count + '" style="flex:' + Math.max(0,r.count) + ';background:' + shades[i % shades.length] + '"></span>').join('') + '</div><div class="chart-legend">' + legend + '</div></div>';
+  const max = Math.max(1, Number(options.max) || 0, ...rows.map(r => r.count)), width = 480, step = 440 / Math.max(1, rows.length);
   return '<svg class="dashboard-columns" viewBox="0 0 480 160" role="img" aria-label="' + safe(label) + '"><line x1="20" y1="130" x2="460" y2="130" stroke="var(--border)"/>' + rows.map((r,i) => {
     const x = 20 + step * (i + .5), h = r.count / max * 94;
     return '<g><title>' + safe(r.label) + ': ' + r.count + '</title><rect x="' + (x - Math.min(22, step * .3)) + '" y="' + (130-h) + '" width="' + Math.min(44,step*.6) + '" height="' + h + '" rx="2" fill="' + shades[i % shades.length] + '"/><text x="' + x + '" y="' + (122-h) + '" text-anchor="middle" fill="var(--text)" font-size="11">' + r.count + '</text><text x="' + x + '" y="150" text-anchor="middle" fill="var(--text-soft)" font-size="10">' + safe(r.label) + '</text></g>';
@@ -140,5 +140,5 @@ function dashboardTrendChart(trend, label, unit = 'transactions', options = {}) 
   const total = values.reduce((sum, value) => sum + value, 0);
   const average = values.length ? (total / values.length).toFixed(1) : '0';
   const peak = values.length ? Math.max(...values) : 0;
-  return `<div class="trend-summary"><span>Total <strong>${total}</strong></span><span>Daily average <strong>${average}</strong></span><span>Busiest day <strong>${peak} ${escapeHtml(unit)}</strong></span></div><div class="trend-chart-scroll"><svg viewBox="0 0 ${w} ${h}" style="width:100%; height:auto; max-height:240px;" role="img" aria-label="${escapeHtml(label || 'Activity over time')}"><defs><linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--trend-color, #800000)" stop-opacity="0.38"/><stop offset="100%" stop-color="var(--trend-color, #800000)" stop-opacity="0.025"/></linearGradient></defs>${grid}${area && options.area !== false ? `<path class="cl-area" style="--trend-fill:url(#${gradientId})" d="${area}" stroke="none"/>` : ''}<path class="cl-line" pathLength="1000" d="${line}" fill="none" stroke-width="2.5"/>${dots}${xl}</svg></div>`;
+  return `<div class="trend-summary"><span>Total <strong>${total}</strong></span><span>Daily average <strong>${average}</strong></span><span>Busiest day <strong>${peak} ${escapeHtml(unit)}</strong></span></div><div class="trend-chart-scroll"><svg viewBox="0 0 ${w} ${h}" style="width:100%; height:auto; max-height:240px;" role="img" aria-label="${escapeHtml(label || 'Activity over time')}"><defs><linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--trend-color, #800000)" stop-opacity="0.38"/><stop offset="100%" stop-color="var(--trend-color, #800000)" stop-opacity="0.025"/></linearGradient></defs>${grid}${area && options.area !== false ? `<path class="cl-area" style="--trend-fill:url(#${gradientId})" d="${area}" stroke="none"/>` : ''}<path class="cl-line" pathLength="1000" d="${line}" fill="none" stroke-width="2.5"/>${dots}<g class="dashboard-trend-x-labels">${xl}</g></svg></div>`;
 }

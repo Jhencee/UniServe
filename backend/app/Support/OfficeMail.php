@@ -3,17 +3,18 @@ namespace App\Support;
 
 class OfficeMail
 {
-    public static function send(string $recipient,string $subject,string $body,?string $code=null,?string $codeNotice=null):void
+    public static function send(string $recipient,string $subject,string $body,?string $code=null,?string $codeNotice=null,?array $attachment=null,?array $actionLink=null):void
     {
-        $html=self::html($subject,$body,$code,$codeNotice);
-        \Illuminate\Support\Facades\Mail::html($html,function($mail)use($recipient,$subject){
+        $html=self::html($subject,$body,$code,$codeNotice,$actionLink);
+        \Illuminate\Support\Facades\Mail::html($html,function($mail)use($recipient,$subject,$attachment){
             $mail->to($recipient)->subject($subject);
+            if($attachment&&isset($attachment['name'],$attachment['content'],$attachment['mime']))$mail->attachData($attachment['content'],$attachment['name'],['mime'=>$attachment['mime']]);
         });
     }
-    public static function html(string $title,string $body,?string $code=null,?string $codeNotice=null):string
+    public static function html(string $title,string $body,?string $code=null,?string $codeNotice=null,?array $actionLink=null):string
     {
         $details=[];$intro=$body;$closing='';
-        if(preg_match_all('/^(Service|Date|Time|Visit ID|Request reference|Correction needed):[ \t]*(.+)$/m',$body,$matches,PREG_OFFSET_CAPTURE)){
+        if(preg_match_all('/^(Status|Queue number|Service|Requested date|Requested time|Scheduled date|Scheduled time|Date|Time|Visit ID|Reference|Request reference|Correction needed):[ \t]*(.+)$/m',$body,$matches,PREG_OFFSET_CAPTURE)){
             foreach($matches[1] as $index=>$label)$details[$label[0]]=trim($matches[2][$index][0]);
             $first=$matches[0][0];$last=$matches[0][count($matches[0])-1];
             $intro=trim(substr($body,0,$first[1]));
@@ -27,6 +28,6 @@ class OfficeMail
         $pickup=in_array($title,['Document ready - choose delivery','Hard copy ready for pickup'],true);
         $pickupHard=$title==='Hard copy ready for pickup';
         if($pickup)$closing='';
-        return view('emails.office',['title'=>$title,'body'=>$intro,'closing'=>$closing,'code'=>$code,'codeNotice'=>$codeNotice ?? 'This code expires in five minutes. Never share it with anyone.','details'=>$details,'rules'=>$rules,'pickup'=>$pickup,'pickupHard'=>$pickupHard])->render();
+        return view('emails.office',['title'=>$title,'body'=>$intro,'closing'=>$closing,'code'=>$code,'codeNotice'=>$codeNotice ?? 'This code expires in five minutes. Never share it with anyone.','details'=>$details,'rules'=>$rules,'pickup'=>$pickup,'pickupHard'=>$pickupHard,'actionLink'=>$actionLink])->render();
     }
 }

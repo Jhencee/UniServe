@@ -12,7 +12,7 @@ class AuditController extends Controller
     public function store(Request $request)
     {
         $actor = StaffAuth::user($request);
-        $data = $request->validate(['id'=>['required','string','max:80'], 'category'=>['required','in:Appointments,Transactions,Settings,Confidential,Data,System,Authentication,Accounts,Queue,Messages,Feedback'],
+        $data = $request->validate(['id'=>['required','string','max:80'], 'category'=>['required','in:Appointments,Transactions,Settings,Confidential,Data,System,Authentication,Accounts,Queue,Messages,Feedback,Announcements'],
             'action'=>['required','string','max:1000'], 'target'=>['nullable','string','max:200'], 'changes'=>['sometimes','array','max:30'],
             'changes.*.field'=>['required','string','max:100'], 'changes.*.from'=>['nullable','string','max:1000'], 'changes.*.to'=>['nullable','string','max:1000']]);
         SystemAudit::record($actor,$data['category'],$data['action'],$data['target'] ?? null,$data['changes'] ?? [],'browser',$actor->id.':'.$data['id']);

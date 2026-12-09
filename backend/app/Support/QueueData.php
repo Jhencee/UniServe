@@ -2,6 +2,9 @@
 namespace App\Support;
 use Illuminate\Support\Facades\{Crypt,Schema};
 class QueueData {
+ public static function publicDeliveryHistory(array $history):array {
+  return array_map(static fn($entry)=>array_intersect_key($entry,array_flip(['status','action','at'])),$history);
+ }
  public static function requirements(array $q):array {
   if(!empty($q['pickupTransactionId'])){$identity=(bool)($q['pickupIdentityVerified']??false);$claimed=(bool)($q['pickupClaimed']??false);return ['items'=>[['label'=>'Identity verified','checked'=>$identity,'source'=>$identity?'counter':null],['label'=>'Document claimed','checked'=>$claimed,'source'=>$claimed?'counter':null]],'required'=>2,'checked'=>(int)$identity+(int)$claimed,'ready'=>$identity&&$claimed];}
   $payload=Schema::hasTable('service_catalog')?\Illuminate\Support\Facades\DB::table('service_catalog')->where('key',$q['serviceKey']??'')->value('payload'):null;
@@ -22,8 +25,10 @@ class QueueData {
   }
   return ['items'=>$items,'required'=>count($labels),'checked'=>$count,'ready'=>$count===count($labels)];
  }
- public static function forStaff(array $q,object $u,bool $queueIntake=false):array {
-  if(!\App\Support\ServicePrivacy::confidential($q['serviceKey']??''))return array_replace($q,['requirementReadiness'=>self::requirements($q)]);
+ public static function forStaff(array $q,object $u,bool $queueIntake=false,?array $servicePrivacy=null):array {
+  $confidential=static fn(?string $key):bool=>$servicePrivacy!==null?(array_key_exists((string)$key,$servicePrivacy)?(bool)$servicePrivacy[(string)$key]:in_array($key,ServicePrivacy::DEFAULTS,true)):ServicePrivacy::confidential($key);
+  if(!empty($q['feedback']['serviceKey'])&&$confidential($q['feedback']['serviceKey'])&&!CaseAccess::canView($u,CaseAccess::queueCaseId($q)))unset($q['feedback']);
+  if(!$confidential($q['serviceKey']??''))return array_replace($q,['requirementReadiness'=>self::requirements($q)]);
   $allowed=false;
   $caseId=$q['pickupTransactionId']??$q['transactionId']??null;
   if(!$caseId&&($q['status']??'')==='Completed'&&Schema::hasTable('shared_transactions'))$caseId=\Illuminate\Support\Facades\DB::table('shared_transactions')->where('queue_id',$q['id']??'')->value('id');
@@ -36,7 +41,15 @@ class QueueData {
    return $visible+['requirementReadiness'=>self::requirements($q)];
   }
   if(!$allowed)$q=array_intersect_key($q,array_flip(['id','visitId','number','status','caseStatus','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','transactionId','pickupTransactionId','appointmentId','visitorLogId','isSenior','isPWD','shared']))+['name'=>'Restricted record','restricted'=>true];
-  if(empty($q['restricted']))$q['requirementReadiness']=self::requirements($q);
+  if(empty($q['restricted'])){
+   $q['confidentialRecordAuthorized']=true;
+   $q['requirementReadiness']=self::requirements($q);
+    $files=ConfidentialFileAccess::resolve('queue',(string)($q['id']??''),'');
+    if($files&&!empty($files['confidential'])){
+     foreach($q['attachments']??[] as $index=>&$file){unset($file['dataUrl']);$meta=ConfidentialFileAccess::findFile($files,'attachment:'.$index);if($meta){$file['confidentialFile']=true;$file['confidentialFileId']=$meta['fileId'];}}
+     unset($file);
+    }
+  }
   return $q;
  }
  public static function read(?string $value):array {if(!$value)return [];$data=json_decode($value,true)??[];return isset($data['_encrypted'])?json_decode(Crypt::decryptString($data['_encrypted']),true):$data;}

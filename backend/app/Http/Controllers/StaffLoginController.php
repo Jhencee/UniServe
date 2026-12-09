@@ -47,6 +47,8 @@ class StaffLoginController extends Controller
         $values = ['full_name' => $data['fullName'], 'username' => $data['username'], 'email' => $data['email'], 'updated_at' => now()];
         if (! empty($data['new_password'])) {
             $values['password_hash'] = Hash::make($data['new_password']);
+            $values['is_temporary_password'] = false;
+            $values['temporary_password_expires_at'] = null;
         }
         DB::table('staff_users')->where('id', $user->id)->update($values);
         $user = DB::table('staff_users')->where('id', $user->id)->first();
@@ -55,16 +57,23 @@ class StaffLoginController extends Controller
 
     public function changePassword(Request $request): JsonResponse
     {
-        $request->validate(['new_password' => ['required', ...\App\Support\AccountPassword::rules()]], ['new_password.regex'=>\App\Support\AccountPassword::HINT]);
-        $login = $this($request);
-        if ($login->getStatusCode() !== 200) {
-            return $login;
+        $user = StaffAuth::user($request);
+        $data = $request->validate([
+            'current_password' => ['required', 'string', 'max:255'],
+            'new_password' => ['required', ...\App\Support\AccountPassword::rules(), 'confirmed'],
+        ], ['new_password.regex' => \App\Support\AccountPassword::HINT]);
+        if (! Hash::check($data['current_password'], $user->password_hash)) {
+            return response()->json(['message' => 'Incorrect current password.'], 422);
         }
-        $user = $login->getData(true)['user'];
-        DB::table('staff_users')->where('id', $user['id'])->update([
-            'password_hash' => Hash::make($request->input('new_password')),
-        ]);
-        $updated=DB::table('staff_users')->where('id',$user['id'])->first();
+        $updated = DB::transaction(function () use ($user, $data) {
+            DB::table('staff_users')->where('id', $user->id)->update([
+                'password_hash' => Hash::make($data['new_password']),
+                'is_temporary_password' => false,
+                'temporary_password_expires_at' => null,
+            ]);
+            DB::table('notification_outbox')->where('visit_id', $user->id)->where('kind', 'admin-credentials')->whereIn('status', ['pending', 'sending', 'failed', 'paused'])->update(['status' => 'superseded', 'body' => '', 'updated_at' => now()]);
+            return DB::table('staff_users')->where('id', $user->id)->first();
+        });
         return response()->json(['message' => 'Password updated.','user'=>StaffAuth::present($updated),'token'=>StaffAuth::token($updated)]);
     }
 
@@ -86,7 +95,9 @@ class StaffLoginController extends Controller
                 && config('services.turnstile.secret_key')==='1x0000000000000000000000000000000AA';
             abort_unless(($check['success']??false)===true&&($testingKeys||($check['action']??'')==='staff-login'),422,'Security check failed or expired. Please try again.');
             $hostnames=config('services.turnstile.hostnames',[]);
-            abort_if($hostnames&&!in_array($check['hostname']??'',$hostnames,true),422,'Security check did not match this site.');
+            // Cloudflare's documented test secret always reports example.com as hostname.
+            // Permit that synthetic hostname only with the paired test keys in local/testing.
+            abort_if(!$testingKeys&&$hostnames&&!in_array($check['hostname']??'',$hostnames,true),422,'Security check did not match this site.');
         }
         $input = $request->validate([
             'mfaCode' => ['nullable','string','max:80'],
@@ -109,6 +120,9 @@ class StaffLoginController extends Controller
         }
         if (! $user->is_active) {
             return response()->json(['message' => 'This account has been deactivated.'], 403);
+        }
+        if (StaffAuth::temporaryPasswordExpired($user)) {
+            return response()->json(['passwordExpired'=>true,'message'=>'This temporary password has expired. Use Forgot password to request a reset code.'],403);
         }
 
         if($user->role==='SUPER_ADMIN' && !empty($user->mfa_secret)){

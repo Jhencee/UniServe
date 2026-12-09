@@ -1,13 +1,23 @@
 <?php
-use App\Jobs\SendVisitTicket;
 use App\Support\OfficeMail;
+use App\Support\VisitTicketPdf;
 use Illuminate\Support\Facades\Mail;
 
-it('discards previously queued ticket emails',function(){
- Mail::fake();
- (new SendVisitTicket(['email'=>'visitor@gmail.com','source'=>'Walk-in']))->handle();
- (new SendVisitTicket(['email'=>'visitor@gmail.com','source'=>'Appointment']))->handle();
- Mail::assertNothingSent();Mail::assertNothingQueued();
+it('attaches the generated pass to the existing office email service',function(){
+ config(['mail.default'=>'array']);
+ OfficeMail::send('visitor@university.edu.ph','Walk-in ticket pass','Your pass is ready.','',null,['name'=>'UniServe-VIS-TEST-ticket.pdf','mime'=>'application/pdf','content'=>VisitTicketPdf::walkIn(['visitId'=>'VIS-TEST','number'=>'A-001','serviceLabel'=>'Good Moral Character','status'=>'Waiting','createdAt'=>'2026-10-21T08:00:00+08:00'])]);
+ $message=Mail::mailer('array')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ $attachment=$message->getAttachments()[0];$pdf=$attachment->getBody();
+ expect(array_values($message->getTo())[0]->getAddress())->toBe('visitor@university.edu.ph')->and($message->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-VIS-TEST-ticket.pdf')->and($attachment->getContentType())->toBe('application/pdf')->and($pdf)->toStartWith('%PDF-1.4')->toContain('VIS-TEST','A-001','Good Moral Character','QUEUE','OSS counter','xref','startxref');
+ $offset=(int)substr($pdf,strpos($pdf,"startxref\n")+10);expect(substr($pdf,$offset,4))->toBe('xref');
+ $xrefEnd=strpos($pdf,'trailer',$offset);$xrefLines=preg_split('/\r?\n/',substr($pdf,$offset,$xrefEnd-$offset));
+ for($object=1;$object<=6;$object++){$objectOffset=(int)substr($xrefLines[$object+2],0,10);expect(substr($pdf,$objectOffset))->toStartWith($object.' 0 obj');}
+});
+it('generates visibly different pending and confirmed appointment ticket PDFs',function(){
+ $pending=VisitTicketPdf::appointment(['visitId'=>null,'requestReference'=>'APT-PENDING-42','name'=>'Sample Visitor','service'=>'Good Moral','status'=>'Requested','date'=>'2026-10-22','time'=>'10:30','createdAt'=>'2026-10-21T08:00:00+08:00']);
+ $confirmed=VisitTicketPdf::appointment(['visitId'=>'VIS-42','requestReference'=>'APT-42','name'=>'Sample Visitor','service'=>'Good Moral','status'=>'Booked','date'=>'2026-10-22','time'=>'10:30','createdAt'=>'2026-10-21T08:00:00+08:00']);
+ expect($pending)->toContain('AWAITING SCHEDULE CONFIRMATION','Pending approval','APT-PENDING-42','Oct 22, 2026','pending staff approval')->not->toContain('Confirmed appointment')
+  ->and($confirmed)->toContain('Confirmed appointment','SCHEDULED','VIS-42','APT-42')->not->toContain('AWAITING SCHEDULE CONFIRMATION','Pending approval');
 });
 it('uses the cancellation email layout for appointment updates and preserves guidelines',function(){
  foreach(['Appointment confirmation','Appointment rescheduled','Appointment reminder','Appointment cancelled'] as $title){
@@ -22,7 +32,7 @@ it('retains browser appointment ticket rendering',function(){
  expect($html)->toContain('ticket-v2-card','APT-TEST','Pending','Requested');
 });
 
-it('loads the UniServe logo from HTTPS without attaching it to emails',function(){
+it('loads the UniServe logo from HTTPS without inline embedding',function(){
  config(['mail.default'=>'array']);
  \App\Support\OfficeMail::send('visitor@gmail.com','Your verification code','Enter your code.','123456');
  $message=Mail::mailer('array')->getSymfonyTransport()->messages()->last()->getOriginalMessage();

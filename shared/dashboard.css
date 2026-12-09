@@ -179,8 +179,9 @@ body .system-report-controls .date-range .dr-btn { font-size:.75rem; }
 .chart-legend-row span { flex:1; color:var(--text-soft); }
 .chart-legend-row strong { font-weight:500; color:var(--text); }
 .dashboard-segments { display:flex; flex-direction:column; justify-content:center; gap:20px; height:100%; }
-.segment-track { display:flex; height:18px; gap:2px; overflow:hidden; border-radius:4px; }
+.segment-track { display:flex; height:12px; gap:2px; overflow:hidden; border-radius:6px; }
 .segment-track > span { min-width:0; }
+.segment-track > span:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .dashboard-segments .chart-legend { max-width:none; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; }
 @media(max-width:420px) { .dashboard-donut { gap:12px; } .dashboard-donut > svg { width:110px; height:110px; flex-basis:110px; } .chart-legend { font-size:.65rem; } }
 /* Distinct, muted categories; the primary activity trend stays maroon. */

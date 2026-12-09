@@ -15,6 +15,9 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    // Announcement images stay on a private disk and are served only through authorized API routes.
+    'announcements' => env('ANNOUNCEMENTS_FILESYSTEM_DISK', 'local'),
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks

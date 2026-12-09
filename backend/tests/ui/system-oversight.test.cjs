@@ -62,10 +62,10 @@ test('server alerts preserve security and recovery priorities',()=>{
   assert.ok(!alerts.some(a=>a.page==='accessreview'));
 });
 test('late health response does not overwrite an access-review page',async()=>{
-  let resolve;const s=setup(()=>new Promise(r=>resolve=r));
+  const resolvers=[];const s=setup(()=>new Promise(resolve=>resolvers.push(resolve)));
   const first=s.context.renderSystemHealth();
   const second=s.context.renderAccessReview();
-  resolve(fixture());await Promise.all([first,second]);
+  resolvers.forEach(resolve=>resolve(fixture()));await Promise.all([first,second]);
   assert.ok(s.elements.get('oversightPageBody').innerHTML.includes('Staff member'));
   assert.ok(!s.elements.get('oversightPageBody').innerHTML.includes('Audit verification scope'));
 });

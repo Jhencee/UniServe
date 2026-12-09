@@ -239,3 +239,25 @@ body #content .calendar-page .calendar-grid .cal-holiday { --calendar-today-colo
 body .office-calendar-modal .ux-calendar-day.special,
 body #content .calendar-page .calendar-grid .cal-special { --calendar-today-color:var(--cal-special); }
 body #content .calendar-page .calendar-grid .cal-today { box-shadow:none; }
+
+/* The ARTA calendar uses the same calendar-page component inside its modal. */
+.arta-calendar-modal .calendar-page { --cal-tint:color-mix(in srgb,var(--accent) 7%,var(--surface)); --cal-muted:var(--surface-2); gap:0; }
+.arta-calendar-modal .calendar-page .calendar-legend { padding:12px 0 8px; gap:8px 12px; }
+.arta-calendar-modal .calendar-page .calendar-legend .pill { font-size:.72rem; }
+.arta-calendar-modal .calendar-page .calendar-grid { gap:6px; padding:0; grid-auto-rows:64px; }
+.arta-calendar-modal .calendar-page .calendar-heading { padding:8px 0; }
+.arta-calendar-modal .calendar-page .calendar-empty { border:0; min-height:0; }
+.arta-calendar-modal .calendar-page .calendar-day-label { overflow-wrap:anywhere; }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-open { background:color-mix(in srgb,var(--cal-open) 7%,var(--surface)); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-closed { background:color-mix(in srgb,var(--cal-closed) 9%,var(--surface)); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-holiday { background:color-mix(in srgb,var(--cal-holiday) 10%,var(--surface)); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-special { background:color-mix(in srgb,var(--cal-special) 10%,var(--surface)); }
+.arta-calendar-modal .calendar-page .calendar-grid .calendar-day:hover { box-shadow:inset 0 0 0 1px var(--control-focus,var(--accent)); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-open { --calendar-today-color:var(--cal-open); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-closed { --calendar-today-color:var(--cal-closed); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-holiday { --calendar-today-color:var(--cal-holiday); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-special { --calendar-today-color:var(--cal-special); }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-today { box-shadow:none; }
+.arta-calendar-modal .calendar-page .calendar-grid .cal-today .calendar-day-number { background:transparent; color:inherit; box-shadow:inset 0 0 0 1.5px var(--calendar-today-color,var(--text-soft)); border-radius:50%; }
+.arta-calendar-modal .calendar-page .calendar-grid .arta-day-selected { outline:1px solid var(--accent); outline-offset:-2px; }
+@media(max-width:600px) { .arta-calendar-modal .calendar-page .calendar-grid { grid-auto-rows:64px; } }

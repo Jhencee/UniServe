@@ -1,7 +1,7 @@
 // Requires a local static server on 8765, API on 8000 and headless Chrome CDP on 9224.
 // Staff screens use API fixtures; this test never writes live application records.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const out=path.resolve(__dirname,'../../storage/app/private/flow-checks');fs.mkdirSync(out,{recursive:true});
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const out=path.join(os.tmpdir(),'uniserve-browser-checks','flow-checks');fs.mkdirSync(out,{recursive:true});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(){
  const target=await(await fetch('http://127.0.0.1:9224/json/new?about:blank',{method:'PUT'})).json();
@@ -61,11 +61,11 @@ async function page(){
  await visitor.run("showVisitorHub()");await visitor.screenshot('visitor-mobile');
  assert.ok(await visitor.run('document.documentElement.scrollWidth<=window.innerWidth+1'));
  assert.equal(await visitor.run("document.querySelector('.sidebar')"),null);
- await visitor.run("document.querySelectorAll('.visitor-hub-nav button')[1].click()");
+  await visitor.run("document.querySelector('.visitor-hub-nav button[data-service=checkvisit]').click()");
  assert.equal(await visitor.run("!!document.getElementById('cvInput')"),true);
  await visitor.run("document.querySelector('#visitorSectionBar button').click()");
  assert.equal(await visitor.run("document.getElementById('visitorContent').textContent"),'');
- await visitor.run("document.querySelectorAll('.visitor-hub-nav button')[2].click()");
+  await visitor.run("document.querySelector('.visitor-hub-nav button[data-service=history]').click()");
  await pause(250);assert.ok(await visitor.run("!!document.getElementById('appointmentEmail')"));await visitor.run('closeModal()');
  await visitor.run("showVisitorHub()");
  await visitor.run("document.querySelector('[data-service=\"documents\"]').click()");
@@ -129,14 +129,17 @@ async function page(){
   const p=await page();const user={id:'flow-fixture',username:'fixture',fullName:'Flow Test Admin',role:role==='HEAD_ADMIN'?'ADMIN':role,active:true,confidentialAccess:role==='HEAD_ADMIN',confidentialApprover:role==='HEAD_ADMIN'};
   const settings={orgName:'Office of Student Services',supportEmail:'office@example.test',supportPhone:'09123456789',sessionTimeout:30,maintenanceMode:false,gracePeriodMinutes:15,noShowThresholdMinutes:60,appointmentSlotCapacity:1,allowParallelService:false};
   const services=[{key:'good_moral',label:'Good Moral Character',desc:'Certification request',icon:'cap',requirements:[]}];
+  const transactions=[{id:'report-fixture',code:'OSS-REPORT',name:'Report Visitor',service:'good_moral',academicYear:'2026-2027',createdAt:'2026-12-07T02:00:00Z',receivedAt:'2026-12-07T02:00:00Z',status:'Completed',shared:true}];
   const appointments=[{id:'fixture-a',visitId:'VIS-FLOWTEST',code:'APT-TEST',name:'Fixture Visitor',email:'fixture@gmail.com',type:'Student',service:'Good Moral Character',serviceKey:'good_moral',status:'No-show',date:'2026-10-14',time:'10:00',createdAt:new Date().toISOString(),revision:0,shared:true,attachments:[]}];
-  const db={users:[user],services,transactions:[],appointments,chats:[],activityLog:[],queues:[],queueCounters:{},visitorLog:[],visitCounter:0,systemSettings:settings,sampleDataRemovedV2:true};
+  const db={users:[user],services,transactions,appointments,chats:[],activityLog:[],queues:[],queueCounters:{},visitorLog:[],visitCounter:0,systemSettings:settings,sampleDataRemovedV2:true};
+  const artaEmpty={filters:{from:null,to:null,classification:null,service:null,personnel:null,timing:null},generatedAt:new Date().toISOString(),generatedBy:'Browser fixture',counts:{total:0,active:0,completed:0,measurableCompleted:0,cancelled:0,disapproved:0,activeOriginalBeyond:0,unknownCohortDate:0,excludedUnknownDate:0,completed_within_deadline:0,completed_beyond_deadline:0,excludedCompleted:0,overdue:0,review_required:0,unavailable:0,originalWithin:0,originalBeyond:0,pendingExtensions:0,effectiveExtensions:0,documentedDelays:0},onTimeRate:null,reliableCompleted:0,onTimeDenominator:0,onTimeDenominatorLabel:'Measurable completed transactions',services:[],personnel:[],csat:{count:0,average:null,quality:null,timeliness:null,courtesy:null,services:[]},records:[],feedback:[]};
   await p.send('Page.addScriptToEvaluateOnNewDocument',{source:`sessionStorage.setItem('ossuniserve_session',${JSON.stringify(JSON.stringify({currentUser:user,token:'browser-fixture'}))});localStorage.setItem('ossuniserve_db_v1',${JSON.stringify(JSON.stringify(db))});`});
   const requests=[];
   await p.mock(req=>{requests.push(req.url);const pathname=new URL(req.url).pathname;
    if(pathname.endsWith('/settings'))return {settings,revision:0};if(pathname.endsWith('/appointments'))return {appointments};if(pathname.endsWith('/services'))return {services};
-   if(pathname.endsWith('/service-records'))return {transactions:[],visitorLog:[]};if(pathname.endsWith('/queue'))return {queues:[]};if(pathname.endsWith('/realtime/config'))return {enabled:false};
+   if(pathname.endsWith('/service-records'))return {transactions,visitorLog:[]};if(pathname.endsWith('/personnel-assignments'))return {transactions:[]};if(pathname.endsWith('/queue'))return {queues:[]};if(pathname.endsWith('/realtime/config'))return {enabled:false};
    if(pathname.endsWith('/reports'))return {activityLog:[],transactions:[],appointments,queues:[]};if(pathname.endsWith('/admins'))return {users:[]};if(pathname.endsWith('/chats'))return {chats:[]};
+   if(pathname.endsWith('/report-data'))return {transactions};if(pathname.endsWith('/arta-dashboard'))return {services:[],personnel:[]};if(pathname.endsWith('/arta-report'))return artaEmpty;
    if(pathname.endsWith('/calendar'))return {calendar:{revision:0,weekly:Array.from({length:7},(_,i)=>({open:i>0&&i<6,start:'08:00',end:'17:00'})),lunch:{enabled:true,start:'12:00',end:'13:00'},days:{}}};
    if(pathname.endsWith('/audit'))return {data:[],current_page:1,last_page:1,total:0};return {};
   });
@@ -157,6 +160,19 @@ async function page(){
   }
   if(role!=='SUPER_ADMIN'){
    for(const endpoint of ['/queue','/service-records','/appointments'])assert.ok(requests.some(url=>new URL(url).pathname==='/api'+endpoint),role+' did not load '+endpoint);
+   if(role==='ADMIN'){
+    await p.run("navigate('reports')");await pause(350);
+    assert.ok(await p.run("!!document.querySelector('#reportOverview .reports-summary-card .reports-summary')"),'All-dates transaction summary did not render inline');
+    assert.equal(await p.run("!!document.getElementById('activeModal')"),false);
+    if(process.argv.includes('--visual')){await p.screenshot('admin-report-summary-inline-desktop');await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await pause(200);assert.ok(await p.run('document.documentElement.scrollWidth<=window.innerWidth+1'),'Summary report overflows mobile');await p.screenshot('admin-report-summary-inline-mobile');await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});}
+    await p.run("document.querySelector('[data-report-type=service]').click();document.getElementById('serviceReportAcademicYear').value='2026-2027';document.getElementById('serviceReportFrom').value='2026-12-07';document.getElementById('serviceReportTo').value='2026-12-07';printInjected=html=>window.fixtureServiceReport=html;document.getElementById('serviceReportPrint').click()");await pause(300);
+    assert.ok(await p.run("!!document.querySelector('#reportTypeContent .service-report-table')"),'Service Report did not render inline: '+await p.run("JSON.stringify({preview:document.getElementById('serviceReportPreview')?.textContent,year:document.getElementById('serviceReportAcademicYear')?.value,yearOptions:[...document.querySelectorAll('#serviceReportAcademicYear option')].map(o=>o.value),printed:window.fixtureServiceReport?.slice(0,100),toasts:[...document.querySelectorAll('.toast')].map(t=>t.textContent)})"));assert.equal(await p.run("!!document.getElementById('activeModal')"),false);
+    if(process.argv.includes('--visual')){await p.screenshot('admin-report-service-inline-desktop');await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await pause(200);assert.ok(await p.run('document.documentElement.scrollWidth<=window.innerWidth+1'),'Service Report overflows mobile');await p.screenshot('admin-report-service-inline-mobile');await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});}
+    await p.run("document.querySelector('[data-report-type=arta]').click()");await pause(250);await p.run("printInjected=html=>window.fixtureArtaReport=html;document.getElementById('artaPrint').click()");await pause(250);
+    assert.ok(await p.run("!!document.querySelector('#reportTypeContent .arta-report-counts')"),'ARTA report did not render inline');assert.equal(await p.run("!!document.getElementById('activeModal')"),false);
+    if(process.argv.includes('--visual')){await p.screenshot('admin-report-arta-inline-desktop');await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await pause(200);assert.ok(await p.run('document.documentElement.scrollWidth<=window.innerWidth+1'),'ARTA report overflows mobile');await p.screenshot('admin-report-arta-inline-mobile');await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});}
+    checks.push('All three Admin report tabs render inline without dialogs and fit desktop/mobile viewports');
+   }
    if(role==='HEAD_ADMIN'){
     await p.run("manageWalkInIntake()");
     assert.equal(await p.run("document.getElementById('intakeTimeField').hidden"),true);
@@ -188,7 +204,7 @@ async function page(){
    assert.equal(await p.run("document.documentElement.dataset.theme"),'dark');
    await p.run("document.querySelector('.theme-toggle [data-theme-btn=light]').click()");
    await p.run("navigate('settings')");await pause(300);
-   assert.equal(await p.run("document.getElementById('stSlotCapacity').value"),'1');assert.equal(await p.run("document.getElementById('stParallel').checked"),false);
+    assert.equal(await p.run("document.getElementById('stSlotCapacity').value"),'1');assert.equal(await p.run("document.getElementById('stParallel').checked"),true);assert.equal(await p.run("document.getElementById('stParallel').hidden"),true);
    await p.screenshot('super-admin-settings');
   }
   await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

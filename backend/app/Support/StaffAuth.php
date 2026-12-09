@@ -9,10 +9,16 @@ use Illuminate\Support\Facades\DB;
 class StaffAuth
 {
     public static function needsPasswordChange(object $user): bool {
+        if (!empty($user->is_temporary_password)) return true;
         return \Illuminate\Support\Facades\Cache::remember('default-password:'.hash('sha256',$user->password_hash),3600,function()use($user){
             foreach(['1234','admin','password','admin123'] as $password)if(password_verify($password,$user->password_hash))return true;
             return false;
         });
+    }
+    public static function temporaryPasswordExpired(object $user): bool {
+        return !empty($user->is_temporary_password)
+            && !empty($user->temporary_password_expires_at)
+            && \Carbon\CarbonImmutable::parse($user->temporary_password_expires_at)->isPast();
     }
     public static function token(object $user): string
     {

@@ -90,7 +90,7 @@
     if(accessApprovalRefresh)return accessApprovalRefresh;
     accessApprovalRefresh=(async()=>{
       const own=await request('/confidential/approvals');
-      window.approvedAccessNotifications=own.approvals||[];
+      window.approvedAccessNotifications=(own.approvals||[]).map(item=>item.fileRequest?{...item,notificationId:'file-access:'+item.id+':'+(item.accessStatus||item.status)}:item);
       if(typeof window.refreshSidebarNotificationCount==='function'){window.refreshSidebarNotificationCount();return;}
       const badge=document.querySelector('#sidebarNotifications .notification-bell-count');
       if(badge){const previous=Number(badge.dataset.accessRequests||0);badge.textContent=Math.max(0,Number(badge.textContent||0)-previous)+window.approvedAccessNotifications.length;badge.dataset.accessRequests=String(window.approvedAccessNotifications.length);}
@@ -136,11 +136,10 @@
         else if(state_view==='appointments')await renderAppointments(true);
         else if(state_view==='logbook')await renderVisitorLogbook(true);
         else if(state_view==='feedback'&&typeof renderFeedback==='function')await renderFeedback();
-        else if(state_view==='transactions'){if(document.getElementById('confidentialAccessBody')&&typeof openConfidentialAccess==='function')await openConfidentialAccess();else if(typeof renderTxnCard==='function'){await SharedAppointments.reloadRecords();if(state_view==='transactions'&&!document.getElementById('confidentialAccessBody'))renderTxnCard(true);}else await renderTransactions();}
+        else if(state_view==='transactions'){if(currentUser?.role==='SUPER_ADMIN'&&typeof renderPersonnelTransactions==='function')await renderPersonnelTransactions();else if(document.getElementById('confidentialAccessBody')&&typeof openConfidentialAccess==='function')await openConfidentialAccess();else if(typeof renderTxnCard==='function'){await SharedAppointments.reloadRecords();if(state_view==='transactions'&&!document.getElementById('confidentialAccessBody'))renderTxnCard(true);}else await renderTransactions();}
         else if(state_view==='activitylog'&&typeof loadCentralAudit==='function'&&!document.getElementById('activeModal'))await loadCentralAudit(true);
         else if(state_view==='users'&&typeof renderUsers==='function')await renderUsers();
         else if(state_view==='reports'&&typeof renderReports==='function')await renderReports();
-        else if(state_view==='systemhealth'&&typeof renderSystemHealth==='function')await renderSystemHealth();
         else if(state_view==='backup'&&typeof renderServerBackups==='function')await renderServerBackups();
       }else if(visitor){
         if(['settings','settings-refreshed'].includes(event.detail?.resource)){
@@ -193,11 +192,11 @@
     let systemReportOutputBusy=false;
     async function systemReportOutput(render){
       if(systemReportOutputBusy)return;systemReportOutputBusy=true;
-      try{await overview();render();}catch(error){toast(escapeHtml(error.message||'Could not authorize report output.'),'err');}finally{systemReportOutputBusy=false;}
+      try{await overview();await render();}catch(error){toast(escapeHtml(error.message||'Could not authorize report output.'),'err');}finally{systemReportOutputBusy=false;}
     }
     const originalSystemPrint=printReport,originalSystemExcel=downloadReportExcel;
-    printReport=function(){return systemReportOutput(()=>{if(state_view==='reports'&&document.getElementById('reportSheet')){buildReport();originalSystemPrint();}});};
-    downloadReportExcel=function(){return systemReportOutput(()=>{if(state_view==='reports')originalSystemExcel();});};
+    printReport=function(){if(window.isSystemArtaReportSelected?.())return systemReportOutput(()=>window.ArtaComplianceReport.print(window.systemArtaReportFilters()));return systemReportOutput(()=>{if(state_view==='reports'&&document.getElementById('reportSheet')){buildReport();return originalSystemPrint();}});};
+    downloadReportExcel=function(){if(window.isSystemArtaReportSelected?.())return systemReportOutput(()=>window.ArtaComplianceReport.download(window.systemArtaReportFilters()));return systemReportOutput(()=>state_view==='reports'?originalSystemExcel():undefined);};
     if(typeof printAuditReport==='function'){const originalAuditPrint=printAuditReport;printAuditReport=function(){return systemReportOutput(originalAuditPrint);};}
     if(typeof exportAuditExcel==='function'){const originalAuditExcel=exportAuditExcel;exportAuditExcel=function(){return systemReportOutput(()=>{auditRowsCache=auditFiltered(loadDB());originalAuditExcel();});};}
     const oldAudit=renderActivityLog;
@@ -268,8 +267,8 @@
     window.refreshChatIfNeeded=async function(id){try{const result=cache(await request('/chats/'+id+'/read','POST',{}));const area=document.getElementById('chatMsgArea');if(area)area.innerHTML=renderBubbles(result.chat);}catch(_){};};
     let feedbackBusy=false;
     submitVisitFeedback=async function(id,draft){
-      if(feedbackBusy)return;const data=draft||{rating:feedbackStars,comment:document.getElementById('fbComment')?.value.trim()||''};
-      if(!data.rating){toast('Please select a star rating.','err');return;}
+      if(feedbackBusy)return;const data=draft||{quality:Number(document.querySelector('input[name="evaluation-quality"]:checked')?.value),timeliness:Number(document.querySelector('input[name="evaluation-timeliness"]:checked')?.value),courtesy:Number(document.querySelector('input[name="evaluation-courtesy"]:checked')?.value),comment:document.getElementById('fbComment')?.value.trim()||''};
+      if(!data.quality||!data.timeliness||!data.courtesy){toast('Please rate each service criterion.','err');return;}
       feedbackBusy=true;
       try{cache(await request('/queue/'+id+'/feedback','POST',data));feedbackStars=0;renderQueueTicket();toast('Thanks for your feedback!','ok');}
       catch(e){if(e.status===401)SharedAppointments.verify(()=>submitVisitFeedback(id,data));else toast(escapeHtml(e.message),'err');}
@@ -294,8 +293,9 @@
     const original=renderPublicDisplay;let loading=false;
     renderPublicDisplay=async function(){if(loading)return;loading=true;try{
       const [,settings,intake]=await Promise.all([refreshPublicQueue(),request('/settings'),request('/walk-in-capacity').catch(()=>null)]);
-      cache(settings);window.UniServeWalkInCapacity=intake;original();
-    }catch(_){window.UniServeWalkInCapacity=null;const el=document.getElementById('publicDisplayContent');if(el)el.innerHTML='<div class="card card-pad">Live queue unavailable. Reconnecting…</div>';}finally{loading=false;}};
+      cache(settings);window.UniServeWalkInCapacity=intake;await original();const el=document.getElementById('publicDisplayContent');if(el){el.dataset.uxLoaded='true';el.querySelector('.ux-refresh-warning')?.remove();}
+    }catch(_){window.UniServeWalkInCapacity=null;const el=document.getElementById('publicDisplayContent');if(el){if(el.dataset.uxLoaded==='true'){if(!el.querySelector('.ux-refresh-warning'))el.insertAdjacentHTML('afterbegin','<p class="ux-refresh-warning" role="status">Live updates are temporarily unavailable. Displayed information may not be current.</p>');}else el.innerHTML='<div class="card card-pad" role="status">Live queue is temporarily unavailable. Try again shortly.</div>';}}finally{loading=false;}};
+    window.addEventListener('uniserve:connection-restored',()=>{const display=document.getElementById('publicDisplay');if(!document.hidden&&display&&!display.hidden)renderPublicDisplay();});
     Promise.all([refreshPublicQueue(),request('/walk-in-capacity').catch(()=>null)]).then(([,intake])=>{window.UniServeWalkInCapacity=intake;renderLandingLive();}).catch(()=>{});
     setInterval(()=>{if(!document.hidden&&!document.getElementById('landing').hidden)refreshPublicQueue().catch(()=>{});},15000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!document.getElementById('landing').hidden)refreshPublicQueue().catch(()=>{});});

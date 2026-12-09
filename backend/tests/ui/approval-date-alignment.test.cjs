@@ -1,5 +1,15 @@
-const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
-function setup(dividerLeft,controlsWidth=240){const classes=new Set(),style={};const controls={offsetWidth:controlsWidth},title={getBoundingClientRect:()=>({right:600})},divider={getBoundingClientRect:()=>({left:dividerLeft})},head={classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)},style:{setProperty:(k,v)=>style[k]=v},getBoundingClientRect:()=>({left:100,right:1000}),querySelector:s=>s.includes('controls')?controls:title},card={querySelector:s=>s.includes('head')?head:divider},c={document:{querySelector:()=>card}};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function alignApprovalDateWithToolbar()'),source.indexOf("window.addEventListener('resize',()=>window.requestAnimationFrame(alignApprovalDateWithToolbar));")),c);return {c,classes,style};}
-test('aligns the approval date to the divider before Today when it fits',()=>{const {c,classes,style}=setup(720);c.alignApprovalDateWithToolbar();assert.equal(style['--approval-control-left'],'620px');assert.ok(classes.has('approval-aligned'));});
-test('keeps the responsive layout when alignment would overflow',()=>{const {c,classes}=setup(900);c.alignApprovalDateWithToolbar();assert.ok(!classes.has('approval-aligned'));});
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const admin=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
+const css=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.css'),'utf8');
+const scheduleCss=fs.readFileSync(path.resolve(__dirname,'../../../Admin/schedule-details.css'),'utf8');
+test('approval date precedes Approve Requests in the natural header control group',()=>{
+ const start=admin.indexOf('<div class="scheduled-approval-controls">',admin.indexOf('function renderAppointments'));
+ const date=admin.indexOf('class="approval-date-control"',start),button=admin.indexOf('class="btn btn-primary btn-sm scheduled-approve-button"',start),nextSection=admin.indexOf('<div id="visitorSchedule"',start);
+ assert.ok(start>=0&&date>start&&button>date&&nextSection>button);
+ assert.match(css,/\.scheduled-approval-controls\s*\{[^}]*display:\s*flex[^}]*margin-left:\s*auto/s);
+ assert.match(css,/@media\s*\(max-width:\s*480px\)[\s\S]*?\.scheduled-visits-head\s*\{[^}]*flex-direction:\s*column/s);
+});
+test('approval controls use the responsive header layout without obsolete positional alignment rules',()=>{
+ assert.doesNotMatch(css,/\.scheduled-visits-head\.approval-aligned/);
+ assert.doesNotMatch(scheduleCss,/\.scheduled-visits-head\.approval-aligned/);
+});

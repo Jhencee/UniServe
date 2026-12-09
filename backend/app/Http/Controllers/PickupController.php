@@ -6,6 +6,35 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{Crypt,DB};
 
 class PickupController extends Controller {
+ /** The caller holds the original record and queue locks and persists both in its transaction. */
+ public static function transitionPhysical(object $actor,object $row,array &$record,array &$original,string $next): void {
+  $key=$record['assignmentKey']??(!empty($record['appointmentId'])?'appointment:'.$record['appointmentId']:'queue:'.$row->queue_id);
+  if(ServicePrivacy::confidential($record['service']??''))abort_unless(CaseAccess::canEdit($actor,$row->id),403,'Assigned Admin and active confidential access are required.');
+  $old=$record['requestStatus']??null;abort_unless($old!==null,409,'The previous transaction status is unknown and needs review.');
+  abort_unless(($original['assignmentKey']??$key)===$key&&($original['requestStatus']??null)===$old,409,'The original visit status changed. Refresh and try again.');
+  if(isset($record['pickupStatus'],$original['pickupStatus']))abort_unless($record['pickupStatus']===$original['pickupStatus'],409,'The document status changed. Refresh and try again.');
+  $appointment=null;$reference=$original['visitId']??$record['visitId']??$record['code']??$row->id;
+  if(str_starts_with($key,'appointment:')){
+   $appointment=DB::table('shared_appointments')->where('id',substr($key,12))->lockForUpdate()->first();
+   if($appointment){$a=json_decode(Crypt::decryptString($appointment->payload),true);abort_unless(($a['assignmentKey']??$key)===$key&&($a['requestStatus']??null)===$old,409,'The appointment request status changed.');$reference=$a['requestReference']??$a['code']??$appointment->visit_id;}
+  }
+  $pickup=null;$pickupAppointment=null;
+  if(!empty($original['pickupQueueId'])){
+   $pickup=DB::table('queues')->where('id',$original['pickupQueueId'])->lockForUpdate()->first();
+   if($pickup){$p=QueueData::read($pickup->portal_payload);abort_unless(($p['pickupTransactionId']??null)===$row->id&&($p['assignmentKey']??$key)===$key&&($p['requestStatus']??null)===$old,409,'The pickup visit status changed.');
+    if(!empty($p['appointmentId'])&&(!$appointment||$p['appointmentId']!==$appointment->id)){$pickupAppointment=DB::table('shared_appointments')->where('id',$p['appointmentId'])->lockForUpdate()->first();if($pickupAppointment){$pa=json_decode(Crypt::decryptString($pickupAppointment->payload),true);abort_unless(($pa['assignmentKey']??$key)===$key&&($pa['requestStatus']??null)===$old,409,'The pickup appointment status changed.');}}
+   }
+  }
+  $reason=match($next){'In Progress'=>'Document preparation started.','For Release'=>'Document prepared for physical release.','Completed'=>'Document physically released.',default=>''};
+  \App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$reason);
+  if($old===$next)return;
+  $history=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];
+  $record['requestStatus']=$next;$record['requestStatusReason']=$reason;$record['requestStatusRevision']=(int)($record['requestStatusRevision']??0)+1;$record['requestStatusHistory'][]=$history;
+  $original['requestStatus']=$next;$original['requestStatusReason']=$reason;
+  if($appointment){$a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=$history;DB::table('shared_appointments')->where('id',$appointment->id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);}
+  if($pickup){$p['requestStatus']=$next;$p['requestStatusReason']=$reason;DB::table('queues')->where('id',$pickup->id)->update(['portal_payload'=>QueueData::write($p)]);}
+  if($pickupAppointment){$pa['requestStatus']=$next;$pa['requestStatusReason']=$reason;$pa['requestStatusHistory'][]=$history;DB::table('shared_appointments')->where('id',$pickupAppointment->id)->update(['payload'=>Crypt::encryptString(json_encode($pa)),'revision'=>$pickupAppointment->revision+1,'updated_at'=>now()]);}
+ }
  public function sendDigital(Request $r,string $id) {
   $actor=StaffAuth::user($r,'ADMIN');
   $d=$r->validate(['name'=>'required|string|max:200','dataUrl'=>'required|string|max:7000000']);
@@ -17,16 +46,78 @@ class PickupController extends Controller {
    $record=json_decode(Crypt::decryptString($row->payload),true);
    if(ServicePrivacy::confidential($record['service']??''))abort_unless(CaseAccess::canEdit($actor,$id),403,'Confidential edit access is required.');
    abort_unless(($record['pickupStatus']??'')==='Ready'&&($record['deliveryFormat']??'')==='digital',409,'The visitor must select soft copy and the document must be ready.');
-   abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Sent']),409,'This document is already queued or sent.');
+   abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Processing','Uncertain','Sent']),409,'This document is already queued, sent or needs delivery review.');
    $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();abort_unless($queue,409,'Visit not found.');$q=QueueData::read($queue->portal_payload);
    abort_unless(filter_var($q['email']??'',FILTER_VALIDATE_EMAIL),422,'No verified delivery email is available.');
-   $record['digitalDeliveryStatus']=$q['digitalDeliveryStatus']='Queued';$record['digitalDeliveryQueuedAt']=$q['digitalDeliveryQueuedAt']=now()->toIso8601String();
+   abort_unless(($q['digitalDeliveryStatus']??null)===($record['digitalDeliveryStatus']??null)&&($q['deliveryFormat']??null)==='digital'&&($q['pickupStatus']??null)==='Ready',409,'The delivery record changed. Refresh and try again.');
+   $key=$record['assignmentKey']??(!empty($record['appointmentId'])?'appointment:'.$record['appointmentId']:'queue:'.$queue->id);$reference=$record['requestReference']??$q['requestReference']??$record['visitId']??$q['visitId'];
+   if(str_starts_with($key,'appointment:')){$appointment=DB::table('shared_appointments')->where('id',substr($key,12))->first();if($appointment){$a=json_decode(Crypt::decryptString($appointment->payload),true);$reference=$a['requestReference']??$a['code']??$appointment->visit_id;}}
+   if(config('services.appointment_lifecycle_integration',false)){
+    abort_unless(($q['assignmentKey']??$key)===$key&&($record['requestStatus']??null)==='For Release'&&($q['requestStatus']??null)==='For Release',409,'The transaction is not ready for digital release.');
+    $life=\App\Support\TransactionLifecycleService::read($key);if($life){abort_unless($life->status==='For Release',409,'The transaction status changed. Refresh and try again.');$reference=$life->reference;}
+   }
+   $attempt=(string)\Illuminate\Support\Str::uuid();$at=now()->toIso8601String();
+   $record['digitalDeliveryStatus']=$q['digitalDeliveryStatus']='Queued';$record['digitalDeliveryQueuedAt']=$q['digitalDeliveryQueuedAt']=$at;
+   $record['digitalDeliveryAttemptId']=$q['digitalDeliveryAttemptId']=$attempt;$record['digitalDeliveryInitiatedBy']=$q['digitalDeliveryInitiatedBy']=$actor->id;$record['digitalDeliveryInitiatedByName']=$q['digitalDeliveryInitiatedByName']=$actor->full_name;
+   $record['digitalDeliveryReference']=$q['digitalDeliveryReference']=$reference;
+   $record['digitalDeliveryHistory'][]=['status'=>'Queued','at'=>$at,'actorId'=>$actor->id,'actor'=>$actor->full_name,'attempt'=>$attempt];$q['digitalDeliveryHistory']=QueueData::publicDeliveryHistory($record['digitalDeliveryHistory']);
    DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);
    DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($q)]);
-   \App\Jobs\SendDigitalDocument::dispatch($id,$queue->id,$q['email'],$d['name'],$m[1],$m[2])->afterCommit();
-   SystemAudit::record($actor,'Transactions','Queued digital document delivery',$q['visitId']);
+   \App\Jobs\SendDigitalDocument::dispatch($id,$queue->id,$q['email'],$d['name'],$m[1],$m[2],$attempt)->afterCommit();
+   SystemAudit::record($actor,'Transactions','Queued digital document delivery',$reference);
   });
   return response()->json(['queued'=>true],202);
+ }
+ public function reconcileDigital(Request $r,string $id) {
+  $actor=StaffAuth::user($r,'ADMIN');
+  $d=$r->validate(['action'=>'required|in:retry,sent,receipt,fulfill','status'=>'required|in:Queued,Processing,Uncertain,Failed,Sent','attempt'=>'present|nullable|string|max:80','reason'=>'required|string|min:10|max:1000','evidence'=>'required|string|min:10|max:1000','confirmed'=>'accepted','eventAt'=>'nullable|date|before_or_equal:now']);
+  $reason=trim($d['reason']);$evidence=trim($d['evidence']);abort_if(mb_strlen($reason)<10||mb_strlen($evidence)<10,422,'Enter a reason and a specific evidence reference.');
+  if(in_array($d['action'],['receipt','fulfill'],true))abort_unless(!empty($d['eventAt']),422,'Enter the actual event date and time.');
+  DB::transaction(function()use($actor,$d,$id,$reason,$evidence){
+   $row=DB::table('shared_transactions')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
+   $record=json_decode(Crypt::decryptString($row->payload),true);if(ServicePrivacy::confidential($record['service']??''))abort_unless(CaseAccess::canEdit($actor,$id),403,'Confidential edit access is required.');
+   abort_unless(($record['deliveryFormat']??'')==='digital',409,'This is not a digital delivery.');
+   $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();abort_unless($queue,409,'Original visit not found.');$q=QueueData::read($queue->portal_payload);
+   $status=$record['digitalDeliveryStatus']??null;$attempt=$record['digitalDeliveryAttemptId']??null;
+   abort_unless($status===$d['status']&&$attempt===($d['attempt']??null)&&($q['digitalDeliveryStatus']??null)===$status&&($q['digitalDeliveryAttemptId']??null)===$attempt,409,'Delivery changed or records conflict. Refresh and review.');
+   if(!empty($d['eventAt'])&&!empty($record['receivedAt']))abort_if(\Carbon\CarbonImmutable::parse($d['eventAt'])->lessThan(\Carbon\CarbonImmutable::parse($record['receivedAt'])),422,'The event cannot precede the original request.');
+   if($status==='Processing'){$started=$record['digitalDeliveryProcessingAt']??null;abort_unless($started&&\Carbon\CarbonImmutable::parse($started)->addMinutes(10)->isPast(),409,'The worker may still be sending. Review after it has stopped.');}
+   $action=$d['action'];$at=now()->toIso8601String();$reference=$record['digitalDeliveryReference']??$record['visitId']??$q['visitId']??$id;
+   if($action==='retry'){
+    abort_unless(in_array($status,['Queued','Processing','Uncertain','Failed'],true),409,'This delivery cannot be prepared for retry.');
+    $record['digitalDeliveryStatus']=$q['digitalDeliveryStatus']='Failed';$record['digitalDeliveryAttemptId']=$q['digitalDeliveryAttemptId']=(string)\Illuminate\Support\Str::uuid();
+   }elseif($action==='sent'){
+    abort_unless(in_array($status,['Processing','Uncertain'],true),409,'Only an uncertain attempt can be confirmed sent.');
+    $record['digitalDeliveryStatus']=$q['digitalDeliveryStatus']='Sent';$record['digitalDeliverySentVerifiedAt']=$q['digitalDeliverySentVerifiedAt']=$at;
+    if(!empty($d['eventAt']))$record['digitalDeliverySentAt']=$q['digitalDeliverySentAt']=\Carbon\CarbonImmutable::parse($d['eventAt'])->toIso8601String();
+   }elseif($action==='receipt'){
+    abort_unless($status==='Sent'&&empty($record['digitalDeliveryReceivedAt']),409,'Receipt must relate to a sent delivery and may only be recorded once.');
+    if(!empty($record['digitalDeliverySentAt']))abort_if(\Carbon\CarbonImmutable::parse($d['eventAt'])->lessThan(\Carbon\CarbonImmutable::parse($record['digitalDeliverySentAt'])),422,'Receipt cannot precede transmission.');
+    $record['digitalDeliveryReceivedAt']=$q['digitalDeliveryReceivedAt']=\Carbon\CarbonImmutable::parse($d['eventAt'])->toIso8601String();
+   }else{
+    abort_unless($status==='Sent'&&empty($record['serviceFulfilledAt']),409,'A sent document and an unfulfilled service are required.');
+    if(!empty($record['digitalDeliverySentAt'])){
+     try{$sentAt=\Carbon\CarbonImmutable::parse($record['digitalDeliverySentAt']);}catch(\Throwable){abort(409,'The verified transmission time needs review.');}
+     abort_if(\Carbon\CarbonImmutable::parse($d['eventAt'])->lessThan($sentAt),422,'Fulfillment cannot precede the verified transmission.');
+    }
+    $old=$record['requestStatus']??null;abort_unless($old==='For Release'&&($q['requestStatus']??null)===$old,409,'The transaction status needs review before fulfillment.');
+    abort_if(!empty($record['caseStatus'])&&!in_array($record['caseStatus'],['Resolved','Closed'],true),409,'Resolve the concern before recording fulfillment.');
+    $key=$record['assignmentKey']??(!empty($record['appointmentId'])?'appointment:'.$record['appointmentId']:'queue:'.$queue->id);$appointment=null;
+    if(config('services.appointment_lifecycle_integration',false)){
+     abort_unless(($q['assignmentKey']??$key)===$key,409,'Transaction identity changed.');
+     if(str_starts_with($key,'appointment:')){$appointment=DB::table('shared_appointments')->where('id',substr($key,12))->lockForUpdate()->first();if($appointment){$a=json_decode(Crypt::decryptString($appointment->payload),true);abort_unless(($a['assignmentKey']??$key)===$key&&($a['requestStatus']??null)===$old,409,'Appointment transaction status changed.');}}
+     $life=\App\Support\TransactionLifecycleService::change($key,$reference,$old,'Completed',$actor,$reason);$reference=$life->reference;
+    }
+    $eventAt=\Carbon\CarbonImmutable::parse($d['eventAt'])->toIso8601String();
+    $entry=['from'=>$old,'to'=>'Completed','by'=>$actor->full_name,'at'=>$at,'reason'=>$reason];$record['requestStatus']=$q['requestStatus']='Completed';$record['requestStatusReason']=$q['requestStatusReason']=$reason;$record['requestStatusRevision']=(int)($record['requestStatusRevision']??0)+1;$record['requestStatusHistory'][]=$entry;
+    $record['serviceFulfilledAt']=$q['serviceFulfilledAt']=$eventAt;$record['transactionCompletedAt']=$q['transactionCompletedAt']=$at;
+    if($appointment){$a['requestStatus']='Completed';$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=$entry;DB::table('shared_appointments')->where('id',$appointment->id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);}
+   }
+   $entry=['status'=>'Reconciled','action'=>$action,'from'=>$status,'at'=>$at,'actorId'=>$actor->id,'actor'=>$actor->full_name,'attempt'=>$attempt,'reason'=>$reason,'evidence'=>$evidence];$record['digitalDeliveryHistory'][]=$entry;$q['digitalDeliveryHistory']=QueueData::publicDeliveryHistory($record['digitalDeliveryHistory']);
+   DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($q)]);
+   SystemAudit::record($actor,'Transactions','Digital delivery reconciled',$reference,[['field'=>'Action','from'=>$status,'to'=>$action],['field'=>'Details','from'=>'','to'=>'Reason and evidence recorded in the service record']]);
+  });
+  return response()->json(['saved'=>true]);
  }
  public function preference(Request $r,string $visitId) {
   $data=$r->validate(['format'=>'required|in:hard,digital']);
@@ -41,7 +132,7 @@ class PickupController extends Controller {
    $id=$q['transactionId']??DB::table('shared_transactions')->where('queue_id',$row->id)->value('id');
    $transaction=DB::table('shared_transactions')->where('id',$id)->lockForUpdate()->first();abort_unless($transaction,409,'The service record is unavailable.');
    $record=json_decode(Crypt::decryptString($transaction->payload),true);$previous=$record['deliveryFormat']??null;
-   abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Sent']),409,'The soft-copy delivery has already been queued or sent.');
+   abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Processing','Uncertain','Sent']),409,'The soft-copy delivery is queued, sent or needs review.');
    $record['deliveryFormat']=$q['deliveryFormat']=$data['format'];
    if($previous!==$data['format']&&($record['digitalDeliveryStatus']??'')==='Failed'){
     unset($record['digitalDeliveryStatus'],$record['digitalDeliveryFailedAt'],$record['digitalDeliveryQueuedAt'],$q['digitalDeliveryStatus'],$q['digitalDeliveryFailedAt'],$q['digitalDeliveryQueuedAt']);
@@ -60,7 +151,7 @@ class PickupController extends Controller {
    return ['queue'=>$q,'pickupEmailQueued'=>$pickupEmailQueued];
   });
   if($queue['pickupEmailQueued']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))\App\Jobs\DeliverAppointmentNotifications::dispatch();
-  return response()->json(['queue'=>$queue['queue']]);
+  return response()->json(['queue'=>\App\Support\ApplicantResponse::queue($queue['queue'])]);
  }
  public function status(Request $r,string $id) {
   $actor=StaffAuth::user($r,'ADMIN');
@@ -73,15 +164,23 @@ class PickupController extends Controller {
    $old=$record['pickupStatus']??null;
    if($data['status']==='Preparing')abort_if(in_array($old,['Ready','Claimed'],true),409,'This document is already ready or claimed.');
    elseif($data['status']==='Ready')abort_if($old==='Claimed',409,'This document was already claimed.');
-   else {abort_unless($old==='Ready',409,'Mark the document ready before recording its release.');abort_if(($record['digitalDeliveryStatus']??'')==='Queued',409,'Wait for the soft copy delivery to finish before recording release.');abort_if(mb_strlen(trim($data['identityCheck']??''))<5,422,'Describe the identity check using at least 5 characters.');}
-   $record['pickupStatus']=$data['status'];
-   $record['pickupUpdatedAt']=now()->toIso8601String();
-   if($data['status']==='Claimed'){$record['pickupClaimedBy']=$actor->full_name;$record['pickupIdentityCheck']=trim($data['identityCheck']);}
-   DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);
+   else {abort_unless($old==='Ready',409,'Mark the document ready before recording its release.');abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Processing','Uncertain','Sent'],true),409,'The soft-copy delivery must be resolved before recording release.');abort_if(mb_strlen(trim($data['identityCheck']??''))<5,422,'Describe the identity check using at least 5 characters.');}
    $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();
    abort_unless($queue,409,'The original visit is unavailable.');$original=QueueData::read($queue->portal_payload);
+   if($data['status']==='Claimed')abort_if(!empty($record['documentReleasedAt'])||!empty($original['documentReleasedAt']),409,'This document has already been released or its release record needs review.');
    if($data['status']==='Claimed'&&!empty($original['pickupQueueId'])&&DB::table('queues')->where('id',$original['pickupQueueId'])->whereIn('status',['Waiting','Called','Serving','Skipped'])->exists())abort(409,'Record the document release in the pickup queue checklist.');
-   $original['pickupStatus']=$data['status'];DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($original)]);
+   if(config('services.appointment_lifecycle_integration',false)&&$data['status']==='Claimed'&&!empty($original['pickupQueueId'])&&DB::table('shared_appointments')->where('queue_id',$original['pickupQueueId'])->whereIn('status',['Requested','Booked'])->exists())abort(409,'Record the release during the scheduled pickup visit.');
+   if(config('services.appointment_lifecycle_integration',false)){
+    if($data['status']==='Claimed')abort_if(in_array($record['digitalDeliveryStatus']??'',['Queued','Processing','Uncertain','Sent'],true),409,'The soft-copy delivery is queued, sent or needs review.');
+    if($data['status']==='Claimed')abort_if(!empty($record['caseStatus'])&&!in_array($record['caseStatus'],['Resolved','Closed'],true),409,'Resolve the concern before completing this request.');
+    self::transitionPhysical($actor,$row,$record,$original,match($data['status']){'Preparing'=>'In Progress','Ready'=>'For Release','Claimed'=>'Completed'});
+   }else{$record['requestStatus']=match($data['status']){'Preparing'=>'In Progress','Ready'=>'For Release','Claimed'=>'Released'};$record['requestStatusRevision']=(int)($record['requestStatusRevision']??0)+1;$original['requestStatus']=$record['requestStatus'];unset($original['requestStatusReason']);}
+   $record['pickupStatus']=$original['pickupStatus']=$data['status'];
+   if($old!==$data['status'])$record['pickupUpdatedAt']=now()->toIso8601String();
+   if($old!==$data['status']&&$data['status']==='Ready'){$at=$record['documentReadyAt']??$original['documentReadyAt']??now()->toIso8601String();$record['documentReadyAt']??=$at;$original['documentReadyAt']??=$at;}
+   if($data['status']==='Claimed'){$record['pickupClaimedBy']=$actor->full_name;$record['pickupIdentityCheck']=trim($data['identityCheck']);$at=now()->toIso8601String();$record['documentReleasedAt']=$original['documentReleasedAt']=$at;$record['documentReleasedBy']=$original['documentReleasedBy']=$actor->id;$record['serviceFulfilledAt']??=$at;$original['serviceFulfilledAt']??=$record['serviceFulfilledAt'];$record['transactionCompletedAt']??=$at;$original['transactionCompletedAt']??=$record['transactionCompletedAt'];}
+   DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);
+   DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($original)]);
    $queued=false;$email=trim((string)($original['email']??''));
    if($data['status']==='Ready' && $old!=='Ready' && ($record['deliveryFormat']??'')!=='digital' && filter_var($email,FILTER_VALIDATE_EMAIL)) {
     $name=trim((string)($original['name']??''));$greeting=$name!==''?'Hi '.$name.',':'Hello,';
@@ -101,7 +200,7 @@ class PickupController extends Controller {
    $original=QueueData::read($row->portal_payload);VisitorAccess::requireEmail($r,$original['email']??'');
    abort_if(($original['deliveryFormat']??null)==='digital',409,'You selected a soft copy. Contact OSS if you need to change your choice.');
    abort_unless(($original['pickupStatus']??'')==='Ready',409,'This document is not ready for pickup.');
-   if(!empty($original['pickupQueueId'])){$existing=DB::table('queues')->where('id',$original['pickupQueueId'])->first();if($existing&&in_array($existing->status,['Waiting','Called','Serving','Skipped']))return response()->json(['queue'=>QueueData::read($existing->portal_payload)]);}
+   if(!empty($original['pickupQueueId'])){$existing=DB::table('queues')->where('id',$original['pickupQueueId'])->first();$scheduled=$existing&&$existing->status==='Unfinished'&&DB::table('shared_appointments')->where('queue_id',$existing->id)->whereIn('status',['Requested','Booked'])->exists();if($existing&&(in_array($existing->status,['Waiting','Called','Serving','Skipped'])||$scheduled))return response()->json(['queue'=>\App\Support\ApplicantResponse::queue(QueueData::read($existing->portal_payload))]);}
    \App\Support\Availability::requireOpen();
    $input=array_intersect_key($original,array_flip(['visitorType','serviceKey','serviceLabel','name','idNumber','idType','guestClass','contact','email','isSenior','isPWD']));
    $new=Request::create('/api/visits','POST',$input);$new->headers->set('X-Visitor-Token',$r->header('X-Visitor-Token',''));$new->headers->set('Accept','application/json');
@@ -111,10 +210,16 @@ class PickupController extends Controller {
    $queue=$payload['queue'];
    $queue['pickupOfVisitId']=$original['visitId'];$queue['pickupTransactionId']=$original['transactionId']??DB::table('shared_transactions')->where('queue_id',$row->id)->value('id');
    abort_unless($queue['pickupTransactionId'],409,'The original transaction could not be found.');
+   if(config('services.appointment_lifecycle_integration',false)){
+    $recordRow=DB::table('shared_transactions')->where('id',$queue['pickupTransactionId'])->lockForUpdate()->first();abort_unless($recordRow,409,'The original transaction could not be found.');$record=json_decode(Crypt::decryptString($recordRow->payload),true);
+    abort_unless(($record['requestStatus']??null)==='For Release'&&($original['requestStatus']??null)==='For Release',409,'The service request is not ready for release.');
+    $queue['assignmentKey']=$record['assignmentKey']??(!empty($record['appointmentId'])?'appointment:'.$record['appointmentId']:'queue:'.$row->id);$queue['requestStatus']=$record['requestStatus']??null;$queue['artaSnapshot']=$record['artaSnapshot']??null;$queue['receivedAt']=$record['receivedAt']??null;
+    $lifecycle=DB::table('transaction_lifecycles')->where('assignment_key',$queue['assignmentKey'])->lockForUpdate()->first();if($lifecycle)abort_unless($lifecycle->status==='For Release',409,'The transaction status changed. Refresh and try again.');
+   }
    $queue['serviceLabel']='Document pickup · '.($queue['serviceLabel']??'Good Moral Certificate');
    DB::table('queues')->where('id',$queue['id'])->update(['service_label_text'=>$queue['serviceLabel'],'portal_payload'=>QueueData::write($queue)]);
    $original['pickupQueueId']=$queue['id'];DB::table('queues')->where('id',$row->id)->update(['portal_payload'=>QueueData::write($original)]);
-   return response()->json(['queue'=>$queue,'visitToken'=>$payload['visitToken']],201);
+   return response()->json(['queue'=>\App\Support\ApplicantResponse::queue($queue),'visitToken'=>$payload['visitToken']],201);
   });
  }
 }

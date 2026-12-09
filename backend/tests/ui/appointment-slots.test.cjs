@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(path.resolve(__dirname,'../../../User/user.js'),'utf8');
 function setup(request){
  const fields={bkOffice:{value:'Office of Student Services'},bkDate:{value:'2026-10-23'},bkTime:{isConnected:true},bkSlotStatus:{textContent:''}};
- const context={document:{getElementById:id=>fields[id]},SharedAppointments:{request},URLSearchParams,escapeHtml:String,UniServeUX:{timeLabel:String}};
+ const context={visitSelectedService:{key:'service'},document:{getElementById:id=>fields[id]},SharedAppointments:{request},URLSearchParams,escapeHtml:String,UniServeUX:{timeLabel:String}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('let bookingSlotVersion='),source.indexOf('function uxDropFiles')),context);
  return {context,fields};
 }

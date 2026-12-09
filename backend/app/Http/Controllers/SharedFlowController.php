@@ -28,7 +28,6 @@ class SharedFlowController extends Controller {
   \App\Support\Availability::requireOpen();
   $d=$r->validate(['visitorName'=>'required|string|min:2|max:150','visitorType'=>'required|in:Student,Guest','email'=>'required|email|max:120']);
   $d['email']=strtolower(trim($d['email']));
-  abort_unless($d['visitorType']==='Student'?str_ends_with($d['email'],'@iskolarngbayan.pup.edu.ph'):str_ends_with($d['email'],'@gmail.com'),422,'Use the email address required for your visitor type.');
   VisitorAccess::requireEmail($r,$d['email']);
   $d+=['contact'=>''];$message=$this->body($r);$id='C'.bin2hex(random_bytes(8));$alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';do{$code='';for($i=0;$i<6;$i++)$code.=$alphabet[random_int(0,strlen($alphabet)-1)];$codeHash=hash_hmac('sha256','chat-code:'.$code,config('app.key'));}while(DB::table('shared_chats')->where('email',$codeHash)->exists());
   $c=$d+['id'=>$id,'chatCodeEmailed'=>true,'status'=>'Open','messages'=>[['id'=>bin2hex(random_bytes(8)),'sender'=>'visitor','senderName'=>$d['visitorName'],'text'=>$message['text']??'','attachments'=>$message['attachments']??[],'ts'=>now()->toIso8601String()]],'staffUnread'=>1,'visitorUnread'=>0,'createdAt'=>now()->toIso8601String(),'updatedAt'=>now()->toIso8601String(),'shared'=>true];
@@ -50,24 +49,106 @@ class SharedFlowController extends Controller {
  }
  public function manageChat(Request $r,string $id){$u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['status'=>'required|in:Open,Closed']);$c=DB::transaction(function()use($id,$d,$u){$row=DB::table('shared_chats')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$c=json_decode(Crypt::decryptString($row->payload),true);$c['status']=$d['status'];$c['updatedAt']=now()->toIso8601String();DB::table('shared_chats')->where('id',$id)->update(['status'=>$d['status'],'payload'=>Crypt::encryptString(json_encode($c)),'updated_at'=>now()]);SystemAudit::record($u,'System','Changed conversation status',$id);return $c;});return response()->json(['chat'=>$c]);}
  public function deleteChat(Request $r,string $id){$u=StaffAuth::user($r,'ADMIN');DB::table('shared_chats')->where('id',$id)->delete();SystemAudit::record($u,'System','Deleted conversation',$id);return response()->json(['deleted'=>true]);}
- public function feedback(Request $r,string $id){$d=$r->validate(['rating'=>'required|integer|min:1|max:5','comment'=>'nullable|string|max:1000']);$q=DB::transaction(function()use($r,$id,$d){$row=DB::table('queues')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$q=\App\Support\QueueData::read($row->portal_payload);VisitorAccess::ownsQueue($r,$q);abort_unless($q['status']==='Completed',409,'Complete your visit before leaving feedback.');abort_if(!empty($q['pickupOfVisitId'])||!empty($q['pickupTransactionId']),409,'Please submit feedback for the original visit.');abort_if(isset($q['feedback']),409,'Feedback already submitted.');$q['feedback']=$d+['submittedAt'=>now()->toIso8601String()];DB::table('queues')->where('id',$id)->update(['portal_payload'=>\App\Support\QueueData::write($q)]);SystemAudit::record(null,'Feedback','Feedback submitted',$q['visitId']??null);return $q;});return response()->json(['queue'=>$q]);}
+ public function feedback(Request $r,string $id){
+  abort_if($r->bearerToken(),403,'Only visitors may submit evaluations.');
+  $d=$r->validate(['quality'=>'required|integer|between:1,5','timeliness'=>'required|integer|between:1,5','courtesy'=>'required|integer|between:1,5','comment'=>'nullable|string|max:1000']);
+  $q=DB::transaction(function()use($r,$id,$d){
+   $row=DB::table('queues')->where('id',$id)->first();abort_unless($row,404);$q=\App\Support\QueueData::read($row->portal_payload);VisitorAccess::ownsQueue($r,$q);
+   abort_unless($row->status==='Completed',409,'Complete the service before evaluating it.');abort_if(!empty($q['pickupOfVisitId'])||!empty($q['pickupTransactionId']),409,'Please evaluate the original transaction.');
+   abort_if(config('services.appointment_lifecycle_integration',false)&&isset($q['requestStatus'])&&$q['requestStatus']!=='Completed',409,'The service transaction is not complete.');abort_if(!empty($q['pickupStatus'])&&$q['pickupStatus']!=='Claimed',409,'The service transaction is not complete.');abort_if(!empty($q['caseStatus'])&&!in_array($q['caseStatus'],['Resolved','Closed'],true),409,'The service transaction is not complete.');
+   $key=$q['assignmentKey']??(!empty($q['appointmentId'])?'appointment:'.$q['appointmentId']:'queue:'.$id);$rootId=null;
+   if(str_starts_with($key,'queue:'))$rootId=substr($key,6);
+   elseif(str_starts_with($key,'appointment:'))$rootId=DB::table('shared_appointments')->where('id',substr($key,12))->value('queue_id');
+   abort_unless($rootId,409,'The original transaction requires review.');$root=DB::table('queues')->where('id',$rootId)->lockForUpdate()->first();abort_unless($root,409,'The original transaction requires review.');$original=\App\Support\QueueData::read($root->portal_payload);
+   abort_if(!empty($original['pickupStatus'])&&$original['pickupStatus']!=='Claimed',409,'The service transaction is not complete.');abort_if(!empty($original['caseStatus'])&&!in_array($original['caseStatus'],['Resolved','Closed'],true),409,'The service transaction is not complete.');
+   abort_unless(strtolower(trim($original['email']??''))===strtolower(trim($q['email']??'')),403);abort_if(isset($original['feedback']),409,'An evaluation was already submitted for this transaction.');
+   $feedback=['quality'=>(int)$d['quality'],'timeliness'=>(int)$d['timeliness'],'courtesy'=>(int)$d['courtesy'],'rating'=>round(($d['quality']+$d['timeliness']+$d['courtesy'])/3,2),'comment'=>trim($d['comment']??''),'submittedAt'=>now()->toIso8601String(),'originalReference'=>$original['visitId']??$rootId,'service'=>$q['serviceLabel']??$q['serviceKey']??'','serviceKey'=>$q['serviceKey']??''];
+   $original['feedback']=$feedback;DB::table('queues')->where('id',$rootId)->update(['portal_payload'=>\App\Support\QueueData::write($original)]);$q['feedback']=$feedback;SystemAudit::record(null,'Feedback','Evaluation submitted',$original['visitId']??null);return $q;
+  });return response()->json(['queue'=>$q]);
+ }
+ public function evaluationSummary(Request $r){
+  $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);$services=[];$responses=[];
+  // Use one request-local catalog snapshot for privacy classification. This preserves
+  // the existing fail-closed defaults without issuing a service_catalog query per visit.
+  $servicePrivacy=DB::table('service_catalog')->get(['key','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>array_key_exists('confidential',$data)?(bool)$data['confidential']:in_array($row->key,\App\Support\ServicePrivacy::DEFAULTS,true)];})->all();foreach(\App\Support\ServicePrivacy::DEFAULTS as $key)$servicePrivacy[$key]??=true;
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);$f=$q['feedback']??null;if(!is_array($f)||!isset($f['quality'],$f['timeliness'],$f['courtesy']))continue;$visible=\App\Support\QueueData::forStaff($q,$actor,false,$servicePrivacy);if(!empty($visible['restricted']))continue;if((bool)($servicePrivacy[$f['serviceKey']??'']??false)&&!\App\Support\CaseAccess::canView($actor,\App\Support\CaseAccess::queueCaseId($q)))continue;$service=$f['service']??$q['serviceLabel']??'Service';$services[$service]??=['service'=>$service,'count'=>0,'quality'=>0,'timeliness'=>0,'courtesy'=>0,'average'=>0];$services[$service]['count']++;foreach(['quality','timeliness','courtesy'] as $field)$services[$service][$field]+=$f[$field];$services[$service]['average']+=$f['rating'];$responses[]=array_intersect_key($f,array_flip(['originalReference','service','quality','timeliness','courtesy','rating','comment','submittedAt']));}
+  foreach($services as &$service)foreach(['quality','timeliness','courtesy','average'] as $field)$service[$field]=round($service[$field]/$service['count'],2);unset($service);
+  return response()->json(['services'=>array_values($services),'responses'=>$responses])->header('Cache-Control','no-store, private');
+ }
  private function feedbackSummary():array {
-  $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$completed=0;$withComment=0;
+  $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$completed=0;$withComment=0;$sum=0;$satisfied=0;
   foreach(DB::table('queues')->where('status','Completed')->get() as $row){
-   $completed++;$q=\App\Support\QueueData::read($row->portal_payload);$rating=$q['feedback']['rating']??null;
-   if(!is_numeric($rating)||!isset($counts[(int)$rating]))continue;
-   $counts[(int)$rating]++;if(trim($q['feedback']['comment']??'')!=='')$withComment++;
+   $completed++;$q=\App\Support\QueueData::read($row->portal_payload);if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
+   if(!is_numeric($rating)||$rating<1||$rating>5)continue;
+   $counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;if(trim($q['feedback']['comment']??'')!=='')$withComment++;
   }
-  $responses=array_sum($counts);$sum=0;foreach($counts as $rating=>$count)$sum+=$rating*$count;
-  return ['responses'=>$responses,'completed'=>$completed,'average'=>$responses?$sum/$responses:null,'satisfactionPercent'=>$responses?(int)round(($counts[4]+$counts[5])/$responses*100):null,'responseRate'=>$completed?(int)round($responses/$completed*100):null,'withComment'=>$withComment,'distribution'=>array_map(fn($rating)=>['rating'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])];
+  $responses=array_sum($counts);
+  return ['responses'=>$responses,'completed'=>$completed,'average'=>$responses?$sum/$responses:null,'satisfactionPercent'=>$responses?(int)round($satisfied/$responses*100):null,'responseRate'=>$completed?(int)round($responses/$completed*100):null,'withComment'=>$withComment,'distribution'=>array_map(fn($rating)=>['rating'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])];
  }
  public function publicFeedback(){
-  $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];
-  foreach(DB::table('queues')->where('status','Completed')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);$rating=$q['feedback']['rating']??null;if(is_numeric($rating)&&isset($counts[(int)$rating]))$counts[(int)$rating]++;}
-  $total=array_sum($counts);$sum=0;foreach($counts as $rating=>$count)$sum+=$rating*$count;
-  return response()->json(['total'=>$total,'average'=>$total?round($sum/$total,1):0,'satisfied'=>$total?(int)round(($counts[4]+$counts[5])/$total*100):0,'distribution'=>array_map(fn($rating)=>['s'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])]);
+  $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$sum=0;$satisfied=0;
+  foreach(DB::table('queues')->where('status','Completed')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;if(is_numeric($rating)&&$rating>=1&&$rating<=5){$counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;}}
+  $total=array_sum($counts);
+  return response()->json(['total'=>$total,'average'=>$total?round($sum/$total,1):0,'satisfied'=>$total?(int)round($satisfied/$total*100):0,'distribution'=>array_map(fn($rating)=>['s'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])]);
  }
  public function publicQueue(){\App\Support\QueueDayClosure::run();return response()->json(['queues'=>DB::table('queues')->whereIn('status',['Waiting','Called','Serving','Skipped'])->get()->map(function($row){$q=\App\Support\QueueData::read($row->portal_payload)??[];$q['status']=$row->status;$q['isPriority']=!empty($q['isSenior'])||!empty($q['isPWD']);return array_intersect_key($q,array_flip(['id','number','visitId','status','source','scheduledAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminName','isPriority']));})]);}
  public function settings(){ $row=DB::table('shared_system_settings')->where('id',1)->first();return response()->json(['settings'=>json_decode($row->payload,true),'revision'=>$row->revision]);}
- public function saveSettings(Request $r){$u=StaffAuth::user($r,'SUPER_ADMIN');$d=$r->validate(['settings'=>'required|array','settings.maintenanceMode'=>'required|boolean','settings.sessionTimeout'=>'required|integer|min:5|max:120','settings.gracePeriodMinutes'=>'required|integer|min:0|max:180','settings.noShowThresholdMinutes'=>'required|integer|min:5|max:480','settings.allowParallelService'=>'sometimes|boolean','settings.appointmentOffices'=>'sometimes|array|min:1|max:20','settings.appointmentOffices.*'=>'required|string|max:150|distinct','settings.appointmentSlotCapacity'=>'sometimes|integer|in:1','settings.orgName'=>'sometimes|string|max:150','settings.supportEmail'=>'sometimes|nullable|email|max:120','settings.supportPhone'=>'sometimes|nullable|string|max:30','settings.queuePrefixStudent'=>'sometimes|regex:/^[A-Z]{1,2}$/','settings.queuePrefixGuest'=>'sometimes|regex:/^[A-Z]{1,2}$/','revision'=>'required|integer|min:0']);abort_unless($d['settings']['noShowThresholdMinutes']>$d['settings']['gracePeriodMinutes'],422,'No-show threshold must be later than the grace period.');DB::transaction(function()use($d,$u){DB::table('office_calendar')->where('id',1)->lockForUpdate()->first();$d['settings']['appointmentOffices']=['Office of Student Services'];$row=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();abort_unless($row->revision===$d['revision'],409,'Settings changed. Reload.');DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($d['settings']),'revision'=>$row->revision+1]);$previous=json_decode($row->payload,true);$changes=[];foreach($d['settings'] as $key=>$value)if(($previous[$key]??null)!==$value)$changes[]=['field'=>ucwords(preg_replace('/([A-Z])/',' $1',$key)),'from'=>is_bool($value)?(($previous[$key]??false)?'Yes':'No'):(is_array($previous[$key]??null)?implode(', ',$previous[$key]):(string)($previous[$key]??'')),'to'=>is_bool($value)?($value?'Yes':'No'):(is_array($value)?implode(', ',$value):(string)$value)];SystemAudit::record($u,'Settings','Updated system settings',null,$changes);});return $this->settings();}
+ public function saveSettings(Request $r){
+  $u=StaffAuth::user($r,'SUPER_ADMIN');
+  $d=$r->validate(['settings'=>'required|array','settings.maintenanceMode'=>'required|boolean','settings.sessionTimeout'=>'required|integer|min:5|max:120','settings.gracePeriodMinutes'=>'required|integer|min:0|max:180','settings.noShowThresholdMinutes'=>'required|integer|min:5|max:480','settings.allowParallelService'=>'sometimes|boolean','settings.appointmentOffices'=>'sometimes|array|min:1|max:20','settings.appointmentOffices.*'=>'required|string|max:150|distinct','settings.appointmentSlotCapacity'=>'sometimes|integer|in:1','settings.orgName'=>'sometimes|string|max:150','settings.supportEmail'=>'sometimes|nullable|email|max:120','settings.supportPhone'=>'sometimes|nullable|string|max:30','settings.queuePrefixStudent'=>'sometimes|regex:/^[A-Z]{1,2}$/','settings.queuePrefixGuest'=>'sometimes|regex:/^[A-Z]{1,2}$/','revision'=>'required|integer|min:0']);
+  abort_unless($d['settings']['noShowThresholdMinutes']>$d['settings']['gracePeriodMinutes'],422,'No-show threshold must be later than the grace period.');
+  DB::transaction(function()use($d,$u){
+   DB::table('office_calendar')->where('id',1)->lockForUpdate()->first();
+   $row=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();
+   abort_unless($row&&(int)$row->revision===(int)$d['revision'],409,'Settings changed. Reload.');
+   $previous=json_decode($row->payload,true)??[];
+   // Citizen's Charter verification can only be changed through its dedicated,
+   // audited endpoint. Generic settings saves must never set or clear it.
+   if(array_key_exists('citizensCharter',$previous))$d['settings']['citizensCharter']=$previous['citizensCharter'];
+   else unset($d['settings']['citizensCharter']);
+   $d['settings']['appointmentOffices']=['Office of Student Services'];
+   DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($d['settings'],JSON_THROW_ON_ERROR),'revision'=>$row->revision+1]);
+   $format=static fn($value)=>is_bool($value)?($value?'Yes':'No'):(is_array($value)?json_encode($value,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):(string)($value??''));
+   $changes=[];
+   foreach($d['settings'] as $key=>$value)if(($previous[$key]??null)!==$value)$changes[]=['field'=>ucwords(preg_replace('/([A-Z])/',' $1',$key)),'from'=>$format($previous[$key]??null),'to'=>$format($value)];
+   SystemAudit::record($u,'Settings','Updated system settings',null,$changes);
+  });
+  return $this->settings();
+ }
+ public function saveCitizensCharter(Request $r){
+  $u=StaffAuth::user($r,'SUPER_ADMIN');
+  $d=$r->validate([
+   'revision'=>'required|integer|min:0',
+   'documentTitle'=>'required|string|min:3|max:200',
+   'edition'=>'required|string|min:1|max:80',
+   'effectiveDate'=>'required|date_format:Y-m-d',
+   'officialUrl'=>'nullable|url|max:1000',
+   'verified'=>'required|boolean',
+  ]);
+  $date=$d['effectiveDate'];
+  abort_unless(checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)),422,'Enter a valid Citizen’s Charter effective date.');
+  $details=['documentTitle'=>trim($d['documentTitle']),'edition'=>trim($d['edition']),'effectiveDate'=>$date,'officialUrl'=>trim((string)($d['officialUrl']??''))?:null];
+  abort_if(mb_strlen($details['documentTitle'])<3||$details['edition']==='',422,'Enter a Citizen’s Charter title and edition.');
+  $result=DB::transaction(function()use($d,$u,$details){
+   $row=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();
+   abort_unless($row,404,'System settings are unavailable.');
+   abort_unless((int)$row->revision===(int)$d['revision'],409,'System settings changed. Reload and try again.');
+   $settings=json_decode($row->payload,true)??[];$previous=$settings['citizensCharter']??[];
+   $unchanged=true;foreach($details as $field=>$value)if(($previous[$field]??null)!==$value){$unchanged=false;break;}
+    $localMock=\App\Support\ArtaReadiness::isLocalMockMode();
+    $verified=!$localMock&&(bool)$d['verified'];
+    $charter=$details+['verified'=>$verified,'verifiedAt'=>$verified?($unchanged&&($previous['verified']??false)===true?($previous['verifiedAt']??now()->toIso8601String()):now()->toIso8601String()):null];
+    if($localMock)$charter['localMockData']=true;
+   $settings['citizensCharter']=$charter;
+   if($previous!==$charter){
+    DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($settings,JSON_THROW_ON_ERROR),'revision'=>$row->revision+1]);
+    $labels=['documentTitle'=>'Document title','edition'=>'Edition or year','effectiveDate'=>'Effective date','officialUrl'=>'Official document link','verified'=>'Verification status'];$changes=[];
+    foreach($labels as $field=>$label)if(($previous[$field]??null)!==($charter[$field]??null))$changes[]=['field'=>$label,'from'=>is_bool($previous[$field]??null)?(($previous[$field]??false)?'Verified':'Not verified'):(string)($previous[$field]??''),'to'=>is_bool($charter[$field]??null)?(($charter[$field]??false)?'Verified':'Not verified'):(string)($charter[$field]??'')];
+    SystemAudit::record($u,'Settings','Updated Citizen’s Charter configuration','Citizen’s Charter',$changes);
+    return ['settings'=>$settings,'revision'=>$row->revision+1];
+   }
+   return ['settings'=>$settings,'revision'=>$row->revision];
+  });
+  return response()->json($result);
+ }
 }

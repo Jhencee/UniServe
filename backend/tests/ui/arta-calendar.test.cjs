@@ -1,0 +1,3 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const src=fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/arta-services.js'),'utf8');
+test('unconfigured ARTA calendar starts unverified with no assumed working days',async()=>{let html;const c={UniServeUX:{request:async()=>({revision:0,versions:[]})},openModal:(title,body)=>html=body,escapeHtml:String,toast(){},closeModal(){}};vm.createContext(c);vm.runInContext(src.slice(src.indexOf('async function openArtaCalendar()')),c);await c.openArtaCalendar();assert.match(html,/No calendar configured/);assert.match(html,/Unverified/);assert.doesNotMatch(html,/checked/);assert.doesNotMatch(html,/08:00/);});

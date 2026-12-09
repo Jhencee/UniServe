@@ -9,6 +9,7 @@ Schedule::command('backup:create')->dailyAt('02:00')->timezone('Asia/Manila')->w
 Schedule::command('backup:prune-previews')->hourly()->withoutOverlapping();
 
 Schedule::command('notifications:send')->everyMinute()->withoutOverlapping();
+Schedule::command('arta:monitor')->everyMinute()->withoutOverlapping();
 Schedule::command('appointments:no-shows')->everyMinute()->withoutOverlapping();
 Schedule::command('confidential:expire')->everyMinute()->withoutOverlapping();
 Schedule::command('walk-ins:notify-cutoff')->everyMinute()->withoutOverlapping();

@@ -1,7 +1,7 @@
 // Requires a local static server on 8765, API on 8000 and headless Chrome CDP on 9224.
 // Staff screens use API fixtures; this test never writes live application records.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const out=path.resolve(__dirname,'../../storage/app/private/flow-checks');fs.mkdirSync(out,{recursive:true});
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const out=path.join(os.tmpdir(),'uniserve-browser-checks','flow-checks');fs.mkdirSync(out,{recursive:true});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(){
  const target=await(await fetch('http://127.0.0.1:9224/json/new?about:blank',{method:'PUT'})).json();
@@ -35,7 +35,7 @@ async function page(){
   if(pathname.endsWith('/calendar'))return {calendar};
   if(pathname.endsWith('/realtime/config'))return {enabled:false};
   if(pathname.endsWith('/service-records'))return {transactions:caseRecord?[caseRecord]:[],visitorLog:[]};
-  if(pathname.endsWith('/service-records/process-case')&&req.method==='PATCH'){caseRecord={...caseRecord,escalation:body.escalation,caseStatus:body.escalation==='Resolved'?'Resolved':'Open',caseOwnerId:body.ownerId,caseDueDate:body.dueDate,caseNextAction:body.nextAction,caseNotes:body.notes,caseRevision:(caseRecord.caseRevision||0)+1};return {saved:true};}
+  if(pathname.endsWith('/service-records/process-case')&&req.method==='PATCH'){caseRecord={...caseRecord,escalation:body.escalation,caseStatus:body.caseStatus,caseOwnerId:body.ownerId,caseDueDate:body.dueDate,caseNextAction:body.nextAction,caseNotes:body.notes,caseRevision:(caseRecord.caseRevision||0)+1};return {saved:true};}
   if(pathname.endsWith('/visits')&&req.method==='POST')return {queue:{...body,id:'assisted-q',visitId:'VIS-ASSISTED',number:'G-001',source:'Walk-in',status:'Waiting',createdAt:new Date().toISOString(),shared:true}};
   if(pathname.endsWith('/check-in'))return {appointment:{...appointment,status:'Checked-in'}};
   if(pathname.includes('/queue/')&&pathname.endsWith('/requirements')){
@@ -64,10 +64,10 @@ async function page(){
   await staff.goto(base+'/Admin/admin.html');
   assert.ok(await staff.run('document.getElementById("content").textContent.includes("Transaction activity")'));
   await staff.screenshot('dashboard-welcome');
-  const notificationCount=await staff.run('document.querySelector("#sidebarNotifications .notification-bell-count").textContent');
+  const notificationCount=await staff.run('document.querySelector(".staff-notification-button .staff-notification-count").textContent');
   for(const view of ['calendar','appointments','dashboard']){
     await staff.run('navigate('+JSON.stringify(view)+')');await pause(200);
-    assert.equal(await staff.run('document.querySelector("#sidebarNotifications .notification-bell-count").textContent'),notificationCount,'Sidebar navigation must not change the notification total');
+    assert.equal(await staff.run('document.querySelector(".staff-notification-button .staff-notification-count").textContent'),notificationCount,'Sidebar navigation must not change the notification total');
   }
   checks.push('Notification count stays consistent across sidebar navigation');
   assert.equal(await staff.run('document.querySelector(".staff-notification-count").textContent'),notificationCount);
@@ -82,7 +82,8 @@ async function page(){
   await staff.run('document.querySelector(".staff-popover-all").click()');await pause(200);
   assert.equal(await staff.run('state_view'),'notifications');
   assert.equal(await staff.run('!!document.querySelector(".browser-alert-toggle")'),false);
-  assert.equal(await staff.run('document.querySelector(".staff-notification-count").textContent'),await staff.run('document.querySelector("#sidebarNotifications .notification-bell-count").textContent'));
+  assert.equal(await staff.run('document.querySelector(".staff-notification-button .staff-notification-count").textContent'),notificationCount);
+  assert.equal(await staff.run('document.querySelector("#sidebarNotifications .notification-bell-count")'),null);
   checks.push('Header bell opens the notification panel and See all opens the inbox with the same unread count');
 
   await staff.run('reviewAppointmentRequirements("audit-a")');
@@ -169,9 +170,9 @@ async function page(){
   await staff.run('document.getElementById("confPassword").value="FixturePassword123";document.getElementById("modalBtn1").click()');
   for(let i=0;i<30;i++){if(await staff.run('!!document.getElementById("caseDue")'))break;await pause(100);}
   assert.ok(await staff.run('document.getElementById("caseDue")!==null'),await staff.run('JSON.stringify({record:loadDB().transactions.find(t=>t.id==="process-case"),modal:document.querySelector(".modal-body")?.textContent,errors:[...document.querySelectorAll(".toast")].map(t=>t.textContent)})'));
-  await staff.run('document.getElementById("caseDue").value="2099-01-07";document.getElementById("caseAction").value="Confirm outcome with visitor";document.getElementById("caseNotes").value="Resolved after reviewing the concern";document.getElementById("mTxEscalation").value="Resolved";document.getElementById("modalBtn1").click()');await pause(200);
-  assert.equal(caseRecord.caseStatus,'Resolved');assert.equal(caseRecord.caseNextAction,'Confirm outcome with visitor');
-  checks.push('Case resolution saves its owner, next action, due date and resolution notes');
+   await staff.run('document.getElementById("mTxCaseStatus").value="Resolved";updateCaseNotesVisibility();document.getElementById("caseNotesChoice").value="Concern addressed";[...document.querySelectorAll("#activeModal button")].find(button=>button.textContent.trim()==="Save").click()');await pause(200);
+   assert.equal(caseRecord.caseStatus,'Resolved',JSON.stringify({caseRecord,modal:await staff.run('document.querySelector(".modal-body")?.textContent'),status:await staff.run('document.getElementById("mTxCaseStatus")?.value'),reason:await staff.run('document.getElementById("caseNotesChoice")?.value'),errors:await staff.run('[...document.querySelectorAll(".toast")].map(t=>t.textContent)')}));assert.equal(caseRecord.caseNextAction,null);assert.equal(caseRecord.caseDueDate,null);assert.equal(caseRecord.caseNotes,'Concern addressed');
+   checks.push('Case resolution uses the current status and reason controls and clears active follow-up fields');
   services[0].requirements=['Clearance','Student ID'];
   queueFixtures=[{id:'check-q',visitId:'VIS-CHECKLIST',number:'A-101',visitorType:'Student',name:'Checklist Visitor',serviceKey:'good_moral',serviceLabel:'Good Moral Character',status:'Serving',assignedAdminId:'audit-admin',assignedAdminName:'Audit Admin',createdAt:new Date().toISOString(),servingAt:new Date().toISOString(),source:'Walk-in',shared:true},{id:'other-q',visitId:'VIS-OTHER',number:'A-102',visitorType:'Student',name:'Another Visitor',serviceKey:'good_moral',status:'Waiting',createdAt:new Date().toISOString(),shared:true}];
   await staff.run('closeModal();const checklistDB=loadDB();checklistDB.services[0].requirements=["Clearance","Student ID"];saveDB(checklistDB);navigate("queue")');

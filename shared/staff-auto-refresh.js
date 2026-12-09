@@ -31,6 +31,7 @@
   const timer=setInterval(refresh,15000);
   function stop(){stopped=true;lastSuccess=0;clearInterval(timer);notify();}
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();});
+  window.addEventListener('uniserve:connection-restored',refresh);
   window.addEventListener('uniserve:session-ended',stop);
   window.addEventListener('pagehide',stop);
   refresh();

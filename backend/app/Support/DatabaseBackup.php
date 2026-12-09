@@ -7,9 +7,9 @@ use Illuminate\Support\Str;
 /** Application data only. Infrastructure secrets and runtime queues are deliberately excluded. */
 class DatabaseBackup
 {
-    public const TABLES = ['staff_users','services','appointments','transactions','visitor_log','queue_counters','shared_appointments','shared_transactions','shared_visitor_log','shared_chats','confidential_cases','confidential_requests','office_calendar','service_catalog','shared_system_settings','queues','notification_outbox','system_audit','calendar_audit'];
+    public const TABLES = ['staff_users','services','appointments','transactions','visitor_log','queue_counters','shared_appointments','shared_transactions','personnel_assignments','transaction_lifecycles','shared_visitor_log','shared_chats','confidential_cases','confidential_requests','office_calendar','service_catalog','shared_system_settings','queues','notification_outbox','system_audit','calendar_audit'];
     // Older installations have these unused tables; current records use the shared_* tables.
-    private const LEGACY_TABLES = ['services','appointments','transactions','visitor_log'];
+    private const LEGACY_TABLES = ['services','appointments','transactions','visitor_log','personnel_assignments','transaction_lifecycles'];
 
     public static function tables(): array
     {
@@ -47,7 +47,23 @@ class DatabaseBackup
             if (!in_array($table,$expected,true) && in_array($table,self::LEGACY_TABLES,true) && $rows===[]) continue;
             abort_unless(in_array($table,$expected,true) && is_array($rows) && array_is_list($rows), 422, 'Backup tables do not match this database.');
             $columns = Schema::getColumnListing($table);
+            if($complete && $table==='personnel_assignments' && in_array('receipt_evidence_payload',$columns,true)){
+                $legacy=$rows===[]||collect($rows)->contains(fn($row)=>is_array($row)&&!array_key_exists('receipt_evidence_payload',$row)&&!array_key_exists('receipt_evidence_revision',$row));
+                if($legacy){
+                    abort_if(collect($rows)->contains(fn($row)=>is_array($row)&&(array_key_exists('receipt_evidence_payload',$row)||array_key_exists('receipt_evidence_revision',$row))),422,'Backup receipt evidence columns are inconsistent.');
+                    abort_if(DB::table('personnel_assignments')->where(fn($q)=>$q->whereNotNull('receipt_evidence_payload')->orWhere('receipt_evidence_revision','>',0))->exists(),422,'This backup has no receipt evidence columns and cannot replace current receipt evidence. Preserve and reconcile the evidence first.');
+                    foreach($rows as &$row){if(is_array($row)&&!array_key_exists('receipt_evidence_payload',$row)&&!array_key_exists('receipt_evidence_revision',$row)){$row['receipt_evidence_payload']=null;$row['receipt_evidence_revision']=0;}}unset($row);
+                    $tables[$table]=$rows;
+                }
+            }
             foreach ($rows as $row) abort_unless(is_array($row) && $row && !array_diff(array_keys($row),$columns) && (!$complete || !array_diff($columns,array_keys($row))), 422, 'Backup columns do not match this database. Use the matching migrated application version.');
+            if($complete && $table==='personnel_assignments' && in_array('receipt_evidence_payload',$columns,true)){
+                $backupAssignments=collect($rows)->keyBy('id');
+                foreach(DB::table('personnel_assignments')->where(fn($q)=>$q->whereNotNull('receipt_evidence_payload')->orWhere('receipt_evidence_revision','>',0))->get(['id','receipt_evidence_payload','receipt_evidence_revision']) as $current){
+                    $saved=$backupAssignments->get($current->id);
+                    abort_unless($saved&&($saved['receipt_evidence_payload']??null)===$current->receipt_evidence_payload&&(int)($saved['receipt_evidence_revision']??0)===(int)$current->receipt_evidence_revision,422,'This backup would replace current receipt evidence. Preserve and reconcile the evidence first.');
+                }
+            }
         }
         if ($complete) abort_unless(collect($tables['staff_users']??[])->contains(fn($u)=>($u['role']??'')==='SUPER_ADMIN' && ($u['is_active']??false)), 422, 'The backup must contain an active Super Admin account.');
         $ordered=[];

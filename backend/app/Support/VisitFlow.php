@@ -30,6 +30,7 @@ class VisitFlow
     {
         $q['serviceHistory'][] = [
             'serviceKey' => $q['serviceKey'] ?? 'other', 'serviceLabel' => $q['serviceLabel'] ?? 'Other',
+            'artaSnapshot' => $q['artaSnapshot'] ?? null,
             'calledAt' => $q['calledAt'] ?? null, 'servingAt' => $q['servingAt'] ?? null,
             'endedAt' => now()->toIso8601String(), 'outcome' => $outcome,
             'adminName' => $q['assignedAdminName'] ?? $actor->full_name,

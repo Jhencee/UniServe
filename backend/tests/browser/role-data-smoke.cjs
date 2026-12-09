@@ -1,7 +1,7 @@
 // Requires a local static server on 8765, API on 8000 and headless Chrome CDP on 9224.
 // Staff screens use API fixtures; this test never writes live application records.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const out=path.resolve(__dirname,'../../storage/app/private/flow-checks');fs.mkdirSync(out,{recursive:true});
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const out=path.join(os.tmpdir(),'uniserve-browser-checks','flow-checks');fs.mkdirSync(out,{recursive:true});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(){
  const target=await(await fetch('http://127.0.0.1:9224/json/new?about:blank',{method:'PUT'})).json();
@@ -29,9 +29,10 @@ async function page(){
    const settings={sessionTimeout:30,maintenanceMode:false,gracePeriodMinutes:15,noShowThresholdMinutes:60,appointmentOffices:['Office of Student Services'],appointmentSlotCapacity:1,allowParallelService:false};
    const services=[{key:'good_moral',label:'Good Moral Character',icon:'cap',requirements:[]}];
    const now=new Date().toISOString(),queues=[{id:'q',number:'A-001',visitId:'VIS-FIXTURE',status:'Waiting',source:'Walk-in',serviceKey:'good_moral',serviceLabel:'Good Moral Character',createdAt:now,shared:true}];
+   const activityLog=[{action:'Signed in',category:'Authentication',ts:now},{action:'Sign-in failed',category:'Authentication',ts:now},{action:'Access denied',category:'System',ts:now}];
    const feedbackSummary={responses:2,completed:4,average:3.5,satisfactionPercent:50,responseRate:50,withComment:1,distribution:[{rating:5,count:1},{rating:2,count:1}]};
    const appointments=[{id:'private-appt',visitId:'VIS-PRIVATE',status:'Completed',serviceKey:'incident_report',service:'Incident report',name:'Restricted record',type:'',attachments:[],restricted:true,shared:true,createdAt:now,date:now.slice(0,10),time:'10:00',revision:0}];
-   const db={users:[user],services,transactions:[],appointments,queues:[],chats:[],activityLog:[],visitorLog:[],queueCounters:{},visitCounter:0,systemSettings:settings,sampleDataRemovedV2:true};
+   const db={users:[user],services,transactions:[],appointments,queues:[],chats:[],activityLog,visitorLog:[],queueCounters:{},visitCounter:0,systemSettings:settings,sampleDataRemovedV2:true};
    await p.send('Page.addScriptToEvaluateOnNewDocument',{source:'sessionStorage.setItem("ossuniserve_session",'+JSON.stringify(JSON.stringify({currentUser:user,token:'fixture'}))+');localStorage.setItem("ossuniserve_db_v1",'+JSON.stringify(JSON.stringify(db))+');'});
    const outputRequests=[];
    await p.mock(req=>{
@@ -40,7 +41,7 @@ async function page(){
     if(pathname.endsWith('/report-data')){const options=JSON.parse(req.postData||'{}');outputRequests.push(options);return {transactions:[],visitorLog:[],appointments:[],queues,confidentialIncluded:options.includeConf};}
     if(pathname.endsWith('/unlock'))return {expiresAt:new Date(Date.now()+300000).toISOString()};
     if(pathname.endsWith('/settings'))return {settings,revision:0};if(pathname.endsWith('/services'))return {services};
-    if(pathname.endsWith('/reports'))return {feedbackSummary,activityLog:[],transactions:[],appointments:[],queues};
+    if(pathname.endsWith('/reports'))return {feedbackSummary,activityLog,transactions:[],appointments:[],queues};
     if(pathname.endsWith('/queue'))return {queues};if(pathname.endsWith('/appointments'))return {appointments};
     if(pathname.endsWith('/service-records'))return {transactions:[],visitorLog:[]};if(pathname.endsWith('/admins'))return {users:[user]};if(pathname.endsWith('/chats'))return {chats:[]};
     if(pathname.endsWith('/realtime/config'))return {enabled:false};
@@ -51,6 +52,9 @@ async function page(){
    await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
    await p.goto('http://127.0.0.1:8765/'+(role==='SUPER_ADMIN'?'Super%20Admin/superadmin.html':'Admin/admin.html'));
    await p.run("navigate('dashboard')");await pause(600);
+   assert.equal(await p.run("document.querySelectorAll('.sidebar .nav-item[title=\"Notifications\"]').length"),0);
+   assert.equal(await p.run("document.querySelector('#sidebarNotifications .notification-bell-count')"),null);
+   assert.equal(await p.run("document.querySelectorAll('.staff-notification-button').length"),1);
    if(role==='SUPER_ADMIN'){
     assert.equal(await p.run('document.querySelectorAll(".staff-notification-button").length'),1);
     await p.run('document.querySelector(".staff-notification-button").click()');
@@ -87,9 +91,9 @@ async function page(){
     assert.equal(await p.run('window.fixturePrinted.length'),1);
     assert.equal(outputRequests.length,0);
    }else{
-    assert.ok(await p.run("document.getElementById('activeModal').textContent.includes('Print redacted copy')"));
+    assert.ok(await p.run("document.getElementById('activeModal').textContent.includes('This report hides confidential names and personal details')"));
     assert.equal(await p.run("document.getElementById('activeModal').textContent.includes('Unlock and print')"),false);
-    await p.run("[...document.querySelectorAll('#activeModal button')].find(b=>b.textContent.trim()==='Print redacted copy').click()");await pause(250);
+    await p.run("[...document.querySelectorAll('#activeModal button')].find(b=>b.textContent.trim()==='Print report').click()");await pause(250);
     assert.equal(outputRequests[0].includeConf,false);
     assert.equal(await p.run('window.fixturePrinted.length'),1);
    }
@@ -97,6 +101,8 @@ async function page(){
    await p.screenshot('role-data-'+role.toLowerCase()+'-desktop');
    await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await pause(300);
    assert.ok(await p.run('document.documentElement.scrollWidth<=innerWidth+1'),role+' mobile overflow');
+   await p.run("navigate('dashboard');document.querySelector('.staff-notification-button').click()");await pause(150);
+   assert.ok(await p.run("(()=>{const panel=document.querySelector('.staff-notification-popover'),r=panel.getBoundingClientRect();return !panel.hidden&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;})()"),role+' mobile notification dropdown bounds');
    await p.screenshot('role-data-'+role.toLowerCase()+'-mobile');
    assert.deepEqual(p.events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.exception?.description||e.params.exceptionDetails.text),[]);
    checks.push(role+' desktop/mobile renders authorized fixture data without exceptions');
@@ -127,10 +133,10 @@ async function page(){
   q.status='Completed';q.completedAt=now;
   await visitor.run('renderQueueTicket()');await pause(200);
   assert.ok(await visitor.run("!!document.querySelector('.ticket-v2-bottom .ticket-v2-stamp')"));
-  assert.ok(await visitor.run("document.getElementById('visitorContent').textContent.includes('Rate Your Visit')"));
+  assert.ok(await visitor.run("document.getElementById('visitorContent').textContent.includes('Customer Satisfaction Evaluation')"));
   await visitor.run('showVisitorHub();navigateVisitor("visit")');await pause(250);
   assert.ok(await visitor.run("!!document.querySelector('.ticket-v2-stamp')"),'Start Visit must retain completed ticket');
-  await visitor.run('setFeedbackStars(5);submitVisitFeedback("visitor-q")');await pause(250);
+  await visitor.run("for(const key of ['quality','timeliness','courtesy'])document.querySelector('input[name=\"evaluation-'+key+'\"][value=\"5\"]').checked=true;submitVisitFeedback('visitor-q')");await pause(250);
   assert.ok(await visitor.run("document.getElementById('visitorContent').textContent.includes('Feedback Received')"));
   await visitor.screenshot('role-data-visitor-completed');
   await visitor.run('resetVisit()');await pause(200);

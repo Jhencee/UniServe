@@ -11,7 +11,7 @@ async function authorizedReportOutput(options, render) {
     const data = {...base};
     for (const key of ['transactions','appointments','queues','visitorLog']) if (Array.isArray(snapshot[key])) data[key] = snapshot[key];
     loadDB = () => data; saveDB = () => {}; reportOutputActive = true;
-    try { render(); } finally { loadDB = originalLoad; saveDB = originalSave; reportOutputActive = false; if(document.getElementById('reportSheet')) buildReport(); }
+    try { await render(); } finally { loadDB = originalLoad; saveDB = originalSave; reportOutputActive = false; if(document.getElementById('reportSheet')) buildReport(); }
   } catch(error) { toast(error.message || 'Could not authorize report output. Please try again.', 'err'); } finally { reportOutputBusy = false; }
 }
 function averageReportMetric(rows, key) {
@@ -71,7 +71,7 @@ function sweepNoShows(db) {
     const arr = evaluateArrival(db, a);
     if (arr.status !== 'PastWindow') return;
     Object.assign(a, { status: 'No-show', arrivalStatus: 'NoShow', lateMinutes: arr.lateMinutes, autoNoShow: true });
-    logActivity(db, SYSTEM_ACTOR, `Auto-marked ${a.visitId} (${a.code}) as No-show &mdash; ${fmtMinutes(arr.lateMinutes)} past the scheduled time`, { category: 'Appointments', target: a.visitId });
+    logActivity(db, SYSTEM_ACTOR, `Auto-marked ${a.visitId} (${a.code}) as No-Show &mdash; ${fmtMinutes(arr.lateMinutes)} past the scheduled time`, { category: 'Appointments', target: a.visitId });
     changed = true;
   });
   return changed;
@@ -262,6 +262,7 @@ function fetchSharedQueue(reuse = false) {
 async function loadSharedQueue() {
   const snapshotsAtStart = new Map(sharedQueueSnapshot);
   const response = await fetchSharedQueue();
+  window.UniServeLifecycleIntegration = response.lifecycleIntegration === true;
   const result = { ...response, queues: [...response.queues] };
   const db = loadDB();
   // A read started before a confirmed action must not restore its older status.
@@ -489,7 +490,7 @@ function logActivity(db, user, action, extra) {
 function readFileAsDataURL(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ name: file.name, size: file.size, type: file.type, dataUrl: r.result }); r.onerror = rej; r.readAsDataURL(file); }); }
 async function readFilesAsAttachments(list) { return Promise.all(Array.from(list || []).map(readFileAsDataURL)); }
 function attachChip(a) { const size=fmtFileSize(a.size); return `<a class="attach-chip" href="${a.dataUrl}" download="${escapeHtml(a.name)}" target="_blank" rel="noopener noreferrer">${icon('paperclip', 13)}<span class="fname">${escapeHtml(a.name)}</span>${size?`<span class="fsize">${size}</span>`:''}</a>`; }
-function attachListHtml(list, emptyText) { if (!list || !list.length) return `<div class="no-attach">${emptyText || 'No files uploaded.'}</div>`; return `<div class="attach-list">${list.map(attachChip).join('')}</div>`; }
+function attachListHtml(list, emptyText, source) { if (!list || !list.length) return `<div class="no-attach">${emptyText || 'No files uploaded.'}</div>`; return `<div class="attach-list">${list.map(file=>file.confidentialFile&&source?`<button type="button" class="attach-chip requirement-pdf-preview" data-source-type="${escapeHtml(source.sourceType)}" data-record-id="${escapeHtml(source.recordId)}" data-reference="${escapeHtml(source.reference||'')}" title="Request access to confidential file" onclick="openConfidentialFilePicker(this.dataset.sourceType,this.dataset.recordId,this.dataset.reference)">${icon('lock',13)}<span class="fname">${escapeHtml(file.name)}</span><span class="fsize">Request Access</span></button>`:attachChip(file)).join('')}</div>`; }
 function csvEscape(v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function downloadCSV(filename, rows) {
   const blob = new Blob(['\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -536,7 +537,7 @@ function buildTrendBuckets(txns, start) {
   txns.forEach(t => { const i = Math.min(n - 1, Math.floor((t.createdAt - start) / bucketMs)); if (i >= 0) buckets[i].count++; });
   return { labels: buckets.map(b => fmtDate(b.start).slice(5)), values: buckets.map(b => b.count), unit };
 }
-function truncateLabel(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function truncateLabel(s, n) { return s.length > n ? s.slice(0, n - 1) + 'â€¦' : s; }
 function svgLineChart(trend, label, options = {}) {
   const { labels, values } = trend;
   const gradientId = `trend-fill-${svgLineChart.gradientSequence = (svgLineChart.gradientSequence || 0) + 1}`;
@@ -586,8 +587,12 @@ function icon(name, size = 17) {
     absent: 'M15 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M13 7a4 4 0 11-8 0 4 4 0 018 0M17 8l5 5M22 8l-5 5',
     lock: 'M5 11h14v9H5v-9zM8 11V7a4 4 0 118 0v4',
     search: 'M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35',
+    sliders: 'M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4',
     plus: 'M12 5v14M5 12h14',
+    'chevron-left': 'M15 18l-6-6 6-6',
+    'chevron-right': 'M9 18l6-6-6-6',
     print: 'M6 9V2h12v7M6 18H4a1 1 0 01-1-1v-6a1 1 0 011-1h16a1 1 0 011 1v6a1 1 0 01-1 1h-2M6 14h12v8H6v-8z',
+    upload: 'M12 16V4m0 0 4 4m-4-4L8 8M4 16v4h16v-4',
     edit: 'M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z',
     trash: 'M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m2 0v14a1 1 0 01-1 1H7a1 1 0 01-1-1V6h12z',
     idcard: 'M3 5h18v14H3V5zm4 4h.01M7 15h6M14 9h6M14 12h6',
@@ -606,6 +611,9 @@ function icon(name, size = 17) {
     star: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
     download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
     eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 100-6 3 3 0 000 6z',
+    'user-check': 'M16 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M10 7a4 4 0 100 8 4 4 0 000-8M16 11l2 2 4-4',
+    'user-plus': 'M15 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9 7a4 4 0 100 8 4 4 0 000-8M19 8v6M22 11h-6',
+    arrowleft: 'M19 12H5M12 19l-7-7 7-7',
     dots: 'M12 5v.01M12 12v.01M12 19v.01',
   }[name] || 'M12 2v20';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.split('M').filter(Boolean).map(seg => `<path d="M${seg}"/>`).join('')}</svg>`;
@@ -669,11 +677,13 @@ const NAV = [
   { key: 'transactions', label: 'Transactions', ic: 'folder' },
   { key: 'feedback', label: 'Feedback', ic: 'star' },
   { key: 'services', label: 'Manage Services', ic: 'plus' },
+  { key: 'announcements', label: 'Announcements', ic: 'megaphone' },
   { key: 'reports', label: 'Reports', ic: 'chart' },
   { key: 'profile', label: 'My Profile', ic: 'userc' },
 ];
 const TITLES = {
   notifications: ['Notifications', 'Appointment requests, earlier openings and follow-up tasks'],
+  announcements: ['Announcements', 'Create and manage OSS announcements'],
   calendar: ['Office Availability', 'Office hours, lunch breaks, holidays and closures'],
   dashboard: ['Dashboard', "Overview of today's activity"],
   queue: ['Queue', "Today's active service line — call, serve and complete visits."],
@@ -713,7 +723,7 @@ function renderSidebar() {
     { label: 'Overview', keys: ['dashboard'] },
     { label: 'Visits & scheduling', keys: ['queue', 'appointments', 'calendar', 'logbook'] },
     { label: 'Student services', keys: ['transactions', 'messages', 'feedback'] },
-    { label: 'Management', keys: ['services', 'reports'] },
+    { label: 'Management', keys: ['services', 'announcements', 'reports'] },
     { label: 'Account', keys: ['profile'] }
   ];
   document.getElementById('navList').innerHTML = groups.map(group => {
@@ -723,9 +733,7 @@ function renderSidebar() {
     const badge = n.key === 'messages' ? totalStaffUnread() : n.key === 'transactions' ? requests : n.key === 'appointments' ? appointments : n.key === 'queue' ? (window.UniServeQueueAlerts?.count||0) : 0;
     return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}')">${icon(n.ic)}<span>${n.label}</span>${n.key === 'queue' ? `<span id="queueWaitingBadge" class="nav-badge" ${badge ? '' : 'hidden'} aria-label="${badge} visitors ready to call">${badge}</span>` : ['messages','transactions','appointments'].includes(n.key) ? `<span class="nav-badge" data-sidebar-count="${n.key}" ${badge ? '' : 'hidden'}>${badge}</span>` : ''}</button></li>`;
     }).join('');
-  }).join('')+'<li id="sidebarNotifications" class="sidebar-notifications"></li>';
-  const cases=db.transactions.filter(t=>t.caseStatus&&!['Resolved','Closed'].includes(t.caseStatus)).length;
-  if(document.getElementById('sidebarNotifications'))workloadSummaryHtml(db,`<section class="dashboard-attention"><div class="dashboard-attention-heading"><span class="dashboard-attention-icon" aria-hidden="true">${icon('clock',20)}</span><div><h3>Appointment requests and cases</h3><p>Review items waiting for your next step.</p></div></div><div class="dashboard-attention-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="navigate('appointments')">Appointment requests <span class="dashboard-attention-count">${appointments}</span></button><button type="button" class="btn btn-ghost btn-sm" onclick="navigate('transactions')">Case follow-ups <span class="dashboard-attention-count">${cases}</span></button></div></section>`);
+  }).join('');
 }
 function refreshSidebarCounts() {
   const db = loadDB();
@@ -743,7 +751,7 @@ const staffViewMemory={};
 function rememberStaffView() {
   const fields={};
   document.querySelectorAll('#content input[id], #content select[id]').forEach(input=>{ if(input.type!=='password'&&input.type!=='file')fields[input.id]=input.value; });
-  staffViewMemory[state_view]={fields,apptFilter,txnFilter,txnServiceFilter};
+  staffViewMemory[state_view]={fields,apptFilter,txnFilter,txnStatusFilter,txnPage,txnServiceFilter,txnPrimaryTab,assignmentFilter,assignmentPage,assignmentServiceFilter,assignmentArtaFilter};
 }
 function organizeStaffToolbar(searchId) {
   const input=document.getElementById(searchId),card=input?.closest('.card');
@@ -756,15 +764,13 @@ function restoreStaffView(key) {
   Object.entries(saved.fields).forEach(([id,value])=>{const field=document.getElementById(id);if(field)field.value=value;});
   if(key==='appointments'&&document.getElementById('apptBody')){renderApptTable();renderTodayArrivals();}
   if(key==='logbook'&&document.getElementById('logBody'))renderLogbookTable();
-  if(key==='transactions'&&document.getElementById('txnBody'))renderTxnTable();
+  if(key==='transactions'&&document.getElementById('txnBody')){renderTxnTable();renderStaffAssignmentTable();}
 }
 let staffNavigationVersion=0;
 // Keep only previously rendered page HTML in this tab, never in browser storage.
 const staffPageSnapshots=new Map();
 function saveStaffPageSnapshot(key,content) {
-  if(!['dashboard','queue','appointments','calendar','logbook','transactions','messages','feedback','services','reports','notifications'].includes(key))return;
-  // Do not retain screens while confidential records are unlocked.
-  if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return;}
+  if(!['dashboard','queue','appointments','calendar','logbook','transactions','messages','feedback','services','announcements','reports','notifications'].includes(key))return;
   if(!content.cloneNode||content.querySelector('.staff-page-pending, [role="alert"], .err-box'))return;
   const clone=content.cloneNode(true);
   // An inactive copy must not be mistaken for the active page by renderers.
@@ -772,7 +778,6 @@ function saveStaffPageSnapshot(key,content) {
   staffPageSnapshots.set(key,clone.innerHTML);
 }
 function showStaffPageSnapshot(key) {
-  if(typeof confUnlocked!=='undefined'&&confUnlocked.size){staffPageSnapshots.clear();return false;}
   const html=staffPageSnapshots.get(key);if(!html)return false;
   document.getElementById('content').innerHTML='<div class="staff-page-pending staff-page-snapshot"><span class="staff-refresh-indicator" role="status" aria-label="Previously loaded data is being updated" title="Previously loaded data is being updated">&#8635;</span><div inert>'+html+'</div></div>';
   return true;
@@ -781,22 +786,23 @@ function showStaffPagePending(key) {
   const bar=(size='medium')=>'<span class="staff-skeleton staff-skeleton--'+size+'" aria-hidden="true"></span>';
   const card=(title,body='')=>'<section class="card"><div class="card-head"><h3>'+title+'</h3></div><div class="card-pad">'+body+'<div class="staff-skeleton-lines">'+bar('wide')+bar('medium')+'</div></div></section>';
   const stats=labels=>'<div class="stat-grid">'+labels.map(label=>'<div class="stat-card"><div class="lbl">'+label+'</div>'+bar('short')+'</div>').join('')+'</div>';
-  const table=labels=>'<div class="table-wrap"><table><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody><tr>'+labels.map(()=>'<td>'+bar('cell')+'</td>').join('')+'</tr></tbody></table></div>';
+  const table=labels=>'<div class="table-wrap"><table aria-busy="true"><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+UniServeUX.tableSkeleton(labels.length,5)+'</tbody></table></div>';
   const search=placeholder=>'<div class="filter-bar"><div class="search-box"><input type="search" placeholder="'+placeholder+'" disabled></div></div>';
   const button=label=>'<button type="button" class="btn btn-ghost btn-sm" disabled>'+label+'</button>';
   const layouts={
     queue:stats(['Currently Waiting','Currently Serving','Completed Today','Average Wait'])+card('My Queue',button('Assisted walk-in')+' '+button('Walk-in intake')+' '+button('Call Next'))+card('Waiting',table(['Ticket','Visitor','Service','Requirements','Entry','Actions'])),
     appointments:'<section class="card arrival-checkin"><div class="arrival-toolbar"><div class="arrival-heading"><span class="arrival-heading-icon" aria-hidden="true">'+icon('checkin',19)+'</span><div><h3>Check in today</h3><p>Find a scheduled visitor and confirm their arrival.</p></div></div><div class="arrival-lookup"><span class="arrival-search-icon" aria-hidden="true">'+icon('search',16)+'</span><input type="search" aria-label="Find visitor by Visit ID or name" placeholder="Visit ID or name" disabled><button type="button" class="btn btn-ghost" disabled>Search</button></div></div><div class="arrival-list"><div class="staff-skeleton-lines">'+bar('wide')+bar('medium')+'</div></div></section>'+card('Scheduled Visits',button('Approve')+search('Name, code or visit ID')+'<div class="subnav">'+['All','Requested','Booked','Reschedule','Checked-in','Completed','Unfinished'].map(button).join(' ')+'</div>'+table(['Visit ID','Requestor','Service','Date','Time','Requirements','Visit status','Arrival','Actions'])),
-    calendar:card('Daily hours','<div class="calendar-week">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=>'<div class="calendar-weekday"><span class="calendar-weekday-name">'+day+'</span><div class="calendar-weekday-hours">&mdash;</div></div>').join('')+'</div><div class="calendar-lunch">Lunch break &mdash;</div>')+'<div class="calendar-layout">'+card('Office calendar',button('Previous month')+' '+button('Today')+' '+button('Next month'))+card('Coming up')+'</div>',
+    calendar:card('Office hours','<div class="calendar-week">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=>'<div class="calendar-weekday"><span class="calendar-weekday-name">'+day+'</span><div class="calendar-weekday-hours">&mdash;</div></div>').join('')+'</div><div class="calendar-lunch">Lunch break &mdash;</div>')+'<div class="calendar-layout">'+card('Office availability',button('Previous month')+' '+button('Today')+' '+button('Next month'))+card('Coming up')+'</div>',
     transactions:card('All Transactions',search('Search transactions')+table(['Code','Requestor','Service','Visit','Document status','Visit status','Logged','Actions'])),
     messages:'<div class="staff-messages"><div class="chat-shell"><div class="chat-thread-list"><div class="thread-list-head"><span class="lbl">Conversations</span></div>'+search('Search conversations')+'</div><div class="chat-panel"><div class="staff-chat-empty"><h4>Your conversations</h4><p>Select a conversation to read and reply.</p></div></div></div></div>',
-    feedback:stats(['Responses','Average Rating','Satisfied (4–5 stars)'])+card('Visitor Feedback',table(['Visit','Visitor','Service','Rating','Comment','Date'])),
+    feedback:stats(['Responses','Average Rating','Satisfied (4â€“5 stars)'])+card('Visitor Feedback',table(['Visit','Visitor','Service','Rating','Comment','Date'])),
     services:card('Service Catalog',button('Create service')+'<div class="svc-manage-grid"></div>'),
-    reports:card('Report period',['Daily','Weekly','Monthly','Quarterly'].map(button).join(' ')+' '+button('Print report')+' '+button('Download Excel'))+card('Transaction overview',stats(['Transactions','Completed','Pending / processing','Completion rate']))+card('Document pickup')+card('Visit timing'),
-    notifications:card('Notifications',search('Search notifications'))
+    reports:card('Report period',['Daily','Weekly','Monthly','Quarterly'].map(button).join(' ')+' '+button('Print report')+' '+button('Download Excel'))+card('Document pickup')+card('Visit timing')+card('Appointment summary')+card('Service totals'),
+    notifications:card('Notifications',search('Search notifications')),
+    announcements:card('Announcements',search('Search announcements'))
   };
   if(!layouts[key])return;
-  document.getElementById('content').innerHTML='<div class="staff-page-pending" role="status" aria-busy="true" aria-label="Loading page"><div inert>'+layouts[key]+'</div></div>';
+  document.getElementById('content').innerHTML='<div class="staff-page-pending" aria-busy="true"><span class="ux-visually-hidden" role="status">Loading '+escapeHtml(TITLES[key]?.[0]||'page')+'</span><div inert>'+layouts[key]+'</div></div>';
 }
 async function navigate(key) {
   const navigation=++staffNavigationVersion;
@@ -810,7 +816,7 @@ async function navigate(key) {
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
   if(!showStaffPageSnapshot(key))showStaffPagePending(key);
-  try { await ({ notifications: renderNotifications, calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: renderFeedback, services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
+  try { await ({ notifications: renderNotifications, announcements: () => window.renderAnnouncementsPage(), calendar: renderCalendar, dashboard: renderDashboard, queue: renderQueueDashboard, appointments: renderAppointments, logbook: renderVisitorLogbook, messages: renderMessages, transactions: renderTransactions, feedback: () => renderFeedback(true), services: renderServicesManage, reports: renderReports, profile: renderProfile })[key](); }
   catch (_) { /* Keep the selected page and offer a retry. */ }
   if(state_view!==key||navigation!==staffNavigationVersion)return;
   const content=document.getElementById('content');
@@ -862,12 +868,14 @@ function notificationMatchesStatus(pref) {
 }
 function filterNotificationStatus(value) { notificationStatusFilter=value; renderNotifications(); }
 function notificationTime(value){if(!value)return 0;const text=String(value);const normalized=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text)?text.replace(' ','T')+'Z':text;const time=Date.parse(normalized);return Number.isFinite(time)?time:0;}
+function notificationTimeLabel(value){const time=notificationTime(value);return time?new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(time):'';}
 function staffNotificationItems(db=loadDB()) {
   const appointments=(db.appointments||[]).filter(a=>!a.restricted);
   const todayDate=OfficeCalendar.parts().date;
   const notifications=[];
+  if(typeof artaMonitor!=='undefined')artaMonitor.notifications.filter(n=>n.current).forEach(n=>notifications.push({category:'followups',title:ArtaTiming.label(n.event),detail:n.reference,id:n.id,action:'View transaction',kind:'arta',occurredAt:n.at}));
   (window.importantNotifications||[]).forEach(n=>notifications.push({category:n.kind==='case'?'followups':'requests',title:n.title,detail:n.detail,id:n.id,action:'View update',kind:'important',occurredAt:n.occurredAt}));
-  (window.approvedAccessNotifications||[]).forEach(r=>notifications.push({category:'requests',title:'Access request approved',detail:r.code+' ? '+(r.scope==='edit'?'View and edit':r.scope==='print'?'View and Print':'View'),id:r.id,action:'Open record',kind:'approval',occurredAt:r.updated_at}));
+  (window.approvedAccessNotifications||[]).forEach(r=>notifications.push(r.fileRequest?{category:'requests',title:r.accessStatus==='Access Granted'?'File Access Approved':`File Access ${r.accessStatus||r.status}`,detail:[r.fileName,r.code].filter(Boolean).join(' · ')+(r.decisionReason?' · '+r.decisionReason:''),id:r.notificationId||('file-access:'+r.id),requestId:r.id,action:r.accessStatus==='Access Granted'?'Open file':'View request',kind:'file-approval',occurredAt:r.updated_at}:{category:'requests',title:'Access request approved',detail:r.code+' ? '+(r.scope==='edit'?'View and edit':r.scope==='print'?'View and Print':'View'),id:r.id,action:'Open record',kind:'approval',occurredAt:r.updated_at}));
   appointments.forEach(a=>{
     const reference=a.visitId||a.requestReference||a.code||'Appointment';
     const detail=[reference,a.service].filter(Boolean).join(' ? ');
@@ -879,7 +887,7 @@ function staffNotificationItems(db=loadDB()) {
   (db.transactions||[]).filter(t=>t.pickupStatus==='Preparing').forEach(t=>notifications.push({category:'followups',title:'Document needs preparation',detail:t.code||'Service record',id:t.id,action:'View pending',kind:'document'}));
   (db.transactions||[]).filter(t=>!t.restricted&&t.pickupStatus==='Ready').forEach(t=>{
     const format=t.deliveryFormat==='digital'?'Soft copy':t.deliveryFormat==='hard'?'Hard copy':'Format not selected';
-    notifications.push({category:'delivery',title:'Document ready',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.pickupUpdatedAt});
+    notifications.push({category:'delivery',title:'Document For Release',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.pickupUpdatedAt});
   });
   (db.transactions||[]).filter(t=>!t.restricted&&t.deliveryFormat&&t.deliveryFormatUpdatedAt).forEach(t=>{
     const digital=t.deliveryFormat==='digital';
@@ -890,8 +898,6 @@ function staffNotificationItems(db=loadDB()) {
 function refreshSidebarNotificationCount() {
   const preferences=notificationPreferences();
   const count=staffNotificationItems().filter(n=>{const p=notificationPreference(n,preferences);return !p.deleted&&!p.archived&&!p.read;}).length;
-  const badge=document.querySelector('#sidebarNotifications .notification-bell-count');
-  if(badge){badge.textContent=String(count);badge.hidden=count===0;}
   const inbox=document.querySelector('.staff-notification-button');
   const headerBadge=inbox?.querySelector?.('.staff-notification-count');
   if(headerBadge){headerBadge.textContent=count>99?'99+':String(count);headerBadge.hidden=count===0;}
@@ -909,8 +915,8 @@ function renderNotifications() {
   const preferences=notificationPreferences();
   const rows=notifications.map(n=>{
     const key=notificationPreferenceKey(n),pref=notificationPreference(n,preferences);if(pref.deleted)return '';
-    const action=n.kind==='important'?'openImportantNotification(this.dataset.id)':n.kind==='approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='document'?'openPendingDocuments()':n.kind==='case'?'openTxnDetail(this.dataset.id)':n.kind==='delivery'?'openTxnDetail(this.dataset.targetId)':n.category==='followups'?'openAppointmentFollowUps(this.dataset.id)':'openApptDetail(this.dataset.id,true)';
-    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);'+action+'">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
+    const action=n.kind==='arta'?'openArtaNotice(this.dataset.id)':n.kind==='important'?'openImportantNotification(this.dataset.id)':n.kind==='file-approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='document'?'openTransactionFromNotification(this.dataset.id)':n.kind==='case'?'openTransactionFromNotification(this.dataset.id)':n.kind==='delivery'?'openTransactionFromNotification(this.dataset.targetId)':n.category==='followups'?'openAppointmentFollowUps(this.dataset.id)':n.kind==='appointment'?'openAssignmentFromNotification(\'appointment\',this.dataset.id)':'openApptDetail(this.dataset.id,true)';
+    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+(n.occurredAt?' &middot; '+escapeHtml(notificationTimeLabel(n.occurredAt)):'')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);'+action+'">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
   }).join('');
   content.querySelector('.notifications-page-feed').innerHTML='<div class="dashboard-notifications-items">'+rows+'</div><p class="notification-empty"'+(rows?' hidden':'')+'>No notifications.</p>';
   content.querySelector('.notification-tabs').insertAdjacentHTML('beforebegin','<div class="notification-status-filter"><label for="notificationStatus">Show</label><select id="notificationStatus" onchange="filterNotificationStatus(this.value)"><option value="all">All active</option><option value="unread">Unread</option><option value="read">Read</option><option value="archived">Archived</option></select></div>');
@@ -962,11 +968,12 @@ function renderDashboard() {
   const completed=visible.filter(q=>q.status==='Completed'&&q.completedAt&&OfficeCalendar.parts(new Date(q.completedAt)).date===date).length;
   const requests=db.appointments.filter(a=>!a.restricted&&a.status==='Requested').length;
   const changes=db.appointments.filter(a=>!a.restricted&&a.status!=='Cancelled'&&(a.rescheduleRequested||a.calendarReview)).length;
+  const todaysAppointments=db.appointments.filter(a=>!a.restricted&&a.date===date&&['Booked','Scheduled','Checked-in'].includes(a.status)).length;
   const unfinished=visible.filter(q=>q.status==='Unfinished').length;
   const pending=db.transactions.filter(t=>!t.restricted&&t.status==='Pending').length;
   const preparingDocuments=db.transactions.filter(t=>!t.restricted&&t.pickupStatus==='Preparing').length;
   const readyDocuments=db.transactions.filter(t=>!t.restricted&&t.pickupStatus==='Ready').length;
-  const dates=adminAnalyticsDates(date);
+  const dates=adminAnalyticsDates(date,db);
   const txns=db.transactions.filter(t=>!t.restricted&&t.createdAt&&dates.includes(OfficeCalendar.parts(new Date(t.createdAt)).date));
   const hourly=dates.length===1;
   const trend=hourly?{labels:Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00'),values:Array.from({length:24},(_,i)=>txns.filter(t=>Number(OfficeCalendar.parts(new Date(t.createdAt)).time.slice(0,2))===i).length)}:{labels:dates.map(d=>d.slice(5)),values:dates.map(d=>txns.filter(t=>OfficeCalendar.parts(new Date(t.createdAt)).date===d).length)};
@@ -974,14 +981,16 @@ function renderDashboard() {
   document.getElementById('content').innerHTML='<div class="analytics-dashboard staff-overview admin-service-dashboard">'+
     '<section class="dash-section" aria-labelledby="adminLiveHeading"><h3 class="overview-section-title" id="adminLiveHeading">Current overview</h3><div class="stat-grid analytics-metrics">'+
     (availability.queue==='failed'?'<p class="field-hint" role="status">'+queueMessage+'</p>':'')+
-    metric('Waiting',queueAvailable?waiting.length:'&mdash;')+
-    metric('Called',queueAvailable?called:'&mdash;')+
-    metric('Serving',queueAvailable?serving:'&mdash;')+
+    metric('Active queue',queueAvailable?waiting.length+called+serving:'&mdash;')+
+    metric("Today's appointments",appointmentsAvailable?todaysAppointments:'&mdash;')+
     metric('Completed today',queueAvailable?completed:'&mdash;')+'</div></section>'+
-    '<section class="dash-section" aria-label="Today and open work charts"><div class="dashboard-today-grid">'+
-    '<div class="card"><div class="card-head"><div><h3>Queue status</h3><div class="desc">Current queue and visits completed today</div></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):availability.queue==='failed'?emptyChart(queueMessage):'')+'</div></div>'+
-    '<div class="card"><div class="card-head"><div><h3>Open work</h3><div class="desc">Current items across all dates</div></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'Ready for pickup',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):'')+(availability.appointments==='failed'||availability.records==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</div></div></div></section>'+
-    '<h3 class="overview-section-title">Activity and performance</h3>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-head"><div><h3>Transaction activity</h3><div class="desc">'+dates[0]+' to '+dates[dates.length-1]+' &middot; '+(hourly?'Hourly':'Daily')+' records</div></div><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transactions in the selected period'):emptyChart('No transactions recorded in this period.')):(availability.records==='failed'?emptyChart('Transaction data is unavailable.') : ''))+'</div></section>'+(queueAvailable&&recordsAvailable?adminOfficeInsightsHtml(db,dates):'')+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
+    '<section class="dash-section admin-operational-overview" aria-labelledby="adminOperationsHeading"><h3 class="overview-section-title" id="adminOperationsHeading">Operational overview</h3><div class="dashboard-today-grid">'+
+    '<div class="card"><div class="card-head"><div><h3>Queue status</h3></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):availability.queue==='failed'?emptyChart(queueMessage):UniServeUX.loadingStatus('Loading queue status'))+'</div></div>'+
+    '<div class="card"><div class="card-head"><div><h3>Open work</h3></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'For Release',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):'')+(availability.appointments==='failed'||availability.records==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</div></div>'+
+    '<section class="card arta-current-deadlines" id="artaCurrentDeadlines" aria-label="Processing deadlines"><div class="card-head"><div><h3>Processing deadlines</h3></div></div><div class="card-pad"><div class="arta-deadline-counts" role="status">'+UniServeUX.loadingStatus('Loading processing deadlines')+'</div></div></section>'+
+    '<section class="card arta-processing-status-card" aria-label="Transaction status"><div class="card-head"><div><h3>Transaction status</h3></div></div><div class="card-pad"><div id="artaProcessingStatusSlot" aria-live="polite">'+UniServeUX.loadingStatus('Loading transaction status')+'</div></div></section></div></section>'+
+    '<section class="dash-section admin-transaction-activity" aria-labelledby="transactionActivityHeading"><div class="analytics-heading"><h3 class="overview-section-title" id="transactionActivityHeading">Transaction activity</h3><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transaction activity in the selected period'):emptyChart('No transactions recorded in this period.')):(availability.records==='failed'?emptyChart('Transaction data is unavailable.'):'<p class="field-hint" role="status">Loading transaction activity&hellip;</p>'))+'</div></section></section><section class="dash-section admin-office-performance" aria-label="Service performance"><div id="artaPerformanceSlot"></div>'+adminOfficeInsightsHtml(db,dates,availability)+'</section>'+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
+  if(typeof window.mountArtaDashboard==='function')window.mountArtaDashboard('admin',{period:adminAnalyticsPeriod,from:adminAnalyticsPeriod==='all'?'':dates[0]||'',to:adminAnalyticsPeriod==='all'?'':dates[dates.length-1]||''},window.adminDashboardRequestVersion);
   window.adminDashboardTrendObserver?.disconnect();
   const plot=document.querySelector?.('.admin-activity-card .card-pad');
   if(plot&&recordsAvailable&&txns.length){
@@ -1023,7 +1032,7 @@ function stopAdminQueuePolling() {
 async function manageWalkInIntake(){try{const status=await UniServeUX.request('/walk-in-capacity');openModal('Walk-in intake',`<div class="intake-settings"><div class="intake-summary"><div><span>Normal cutoff</span><strong>${escapeHtml(status.cutoff||'Before closing')}</strong></div><p>Queued visitors can still be served during office hours.</p></div>${status.officeOpen===false?'<p class="field-hint intake-hours-notice">'+escapeHtml(status.officeMessage||status.message)+'. Extra walk-ins override the intake cutoff only. To extend hours today, update Office Availability.</p>':''}<div class="field intake-counter-field"><label for="intakeCounters">Counters serving today</label><input id="intakeCounters" type="number" min="1" max="20" value="${status.counters||1}"></div><div class="field"><label for="intakeMode">Intake today</label><select id="intakeMode" onchange="toggleIntakeTime()"><option value="automatic" ${!status.manualCutoff&&!status.scheduledCutoff&&!status.override?'selected':''}>Use automatic cutoff</option><option value="closed" ${status.manualCutoff?'selected':''}>Close walk-in intake now</option><option value="scheduled" ${status.scheduledCutoff&&!status.manualCutoff?'selected':''}>Schedule cutoff today</option><option value="extra" ${status.override?'selected':''}>Override cutoff until closing</option></select></div><div class="field intake-time-field" id="intakeTimeField" ${status.scheduledCutoff&&!status.manualCutoff?'':'hidden'}><label for="intakeTime">Cutoff time </label><input id="intakeTime" type="time" value="${escapeHtml(status.cutoffTime||'')}"><p class="field-hint">Walk-in intake may close earlier if the queue reaches capacity.</p>${status.closedTime?`<p class="field-hint">Intake closed at ${escapeHtml(status.closedTime)}.</p>`:''}</div></div>`,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Save changes',cls:'btn-primary',action:async()=>{try{const updated=await UniServeUX.request('/walk-in-capacity/override','POST',{counters:Number(document.getElementById('intakeCounters').value),mode:document.getElementById('intakeMode').value,cutoffTime:document.getElementById('intakeTime').value||null});closeModal();toast(updated.accepting?'Walk-in intake updated. Walk-ins are available.':'Intake settings saved. '+escapeHtml(updated.message||'Walk-in intake remains closed.'),updated.accepting?'ok':'warn');}catch(e){toast(escapeHtml(e.message),'err');}}}]);}catch(e){toast(escapeHtml(e.message),'err');}}
 async function reviewRemainingVisits(status){
   try{await loadSharedQueue();const rows=loadDB().queues.filter(q=>status?q.status===status:['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status));
-    openModal('Review remaining visits',`<div class="remaining-visits"><p class="remaining-visits-hint">Review an open visit to finish service, schedule a follow-up, or close the record.</p><div class="flow-review-list">${rows.length?rows.map(q=>`<div class="flow-review-row remaining-visit-row"><span class="remaining-visit-icon" aria-hidden="true">${icon('ticket',18)}</span><div class="remaining-visit-details"><div class="remaining-visit-title"><b>${escapeHtml(queueRef(q))}</b>${queueStatusPill(q.status)}</div><span class="remaining-visit-service">${escapeHtml(serviceQueueLabel(loadDB(),q))}</span>${queueRequirementsBadge(loadDB(),q)}</div><button class="btn btn-ghost btn-sm remaining-visit-action" onclick="openQueueVisitDetail('${q.id}')">Review</button></div>`).join(''):'<p class="remaining-visits-hint">No remaining visits.</p>'}</div><p class="remaining-visits-footnote">Previous-day visits are kept for review.</p></div>`,[]);
+    openModal('Review remaining visits',`<div class="remaining-visits"><p class="remaining-visits-hint">Review an open visit to finish service, schedule a follow-up, or close the record.</p><div class="flow-review-list">${rows.length?rows.map(q=>`<div class="flow-review-row remaining-visit-row"><span class="remaining-visit-icon" aria-hidden="true">${icon('ticket',18)}</span><div class="remaining-visit-details"><div class="remaining-visit-title"><b>${escapeHtml(queueRef(q))}</b>${queueStatusPill(UniServeUX.visitStatus(q))}</div><span class="remaining-visit-service">${escapeHtml(serviceQueueLabel(loadDB(),q))}</span>${queueRequirementsBadge(loadDB(),q)}</div><button class="btn btn-ghost btn-sm remaining-visit-action" onclick="openQueueVisitDetail('${q.id}')">Review</button></div>`).join(''):'<p class="remaining-visits-hint">No remaining visits.</p>'}</div><p class="remaining-visits-footnote">Previous-day visits are kept for review.</p></div>`,[]);
   }catch(e){toast(escapeHtml(e.message),'err');}
 }
 function arrangeFollowUp(id){
@@ -1034,7 +1043,7 @@ function arrangeFollowUp(id){
   const closeButton=document.getElementById('modalCloseX');if(closeButton)closeButton.hidden=true;
 }
 function openReturnVisitor() {
-  openModal('Return visitor','<p class="field-hint">Enter the visitor’s Visit ID to find their unfinished walk-in return.</p><div class="field"><label for="returnVisitId">Visit ID</label><input id="returnVisitId" type="search" autocomplete="off" placeholder="VIS-123456"></div>',[
+  openModal('Return visitor','<p class="field-hint">Enter the visitorâ€™s Visit ID to find their unfinished walk-in return.</p><div class="field"><label for="returnVisitId">Visit ID</label><input id="returnVisitId" type="search" autocomplete="off" placeholder="VIS-123456"></div>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Find visit',cls:'btn-primary',action:async()=>{
       const reference=document.getElementById('returnVisitId').value.trim().toUpperCase();
@@ -1042,7 +1051,7 @@ function openReturnVisitor() {
       try{
         await loadSharedQueue();const q=loadDB().queues.find(row=>String(row.visitId||'').toUpperCase()===reference);
         if(!q){toast('No visit found with that Visit ID.','err');return;}
-        if(q.restricted){const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);await requireConfUnlock({id:caseId,code:q.visitId,service:q.serviceKey},async()=>{await loadSharedQueue();const updated=loadDB().queues.find(row=>row.id===q.id);if(updated&&!updated.restricted)confirmReturnVisitor(updated);},'view',false);return;}
+        if(q.restricted){const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);await requestConfidentialFileAccess({id:caseId,code:q.visitId,service:q.serviceKey},async()=>{await loadSharedQueue();const updated=loadDB().queues.find(row=>row.id===q.id);if(updated&&!updated.restricted)confirmReturnVisitor(updated);},'view',false);return;}
         confirmReturnVisitor(q);
       }catch(e){toast(escapeHtml(e.message),'err');}
     }}
@@ -1056,9 +1065,9 @@ function confirmReturnVisitor(q){
   ]);
 }
 function closeUnservedVisit(id){
-  openModal('Close as not served','<div class="field"><label for="unservedReasonChoice">Reason</label><select id="unservedReasonChoice" onchange="document.getElementById(\'unservedOtherField\').hidden=this.value!==\'Other\';if(this.value===\'Other\')document.getElementById(\'unservedReason\').focus()"><option value="">Select a reason</option><option>Visitor left before service</option><option>Visitor did not respond when called</option><option>Visitor requested cancellation</option><option>Incomplete requirements</option><option>Duplicate visit</option><option>Other</option></select></div><div class="field" id="unservedOtherField" hidden><label for="unservedReason">Other reason</label><textarea id="unservedReason" minlength="5" maxlength="500" placeholder="Please specify the reason."></textarea></div>',[
+  openModal('Cancel visit','<div class="field"><label for="unservedReasonChoice">Reason</label><select id="unservedReasonChoice" onchange="document.getElementById(\'unservedOtherField\').hidden=this.value!==\'Other\';if(this.value===\'Other\')document.getElementById(\'unservedReason\').focus()"><option value="">Select a reason</option><option>Visitor left before service</option><option>Visitor did not respond when called</option><option>Visitor requested cancellation</option><option>Incomplete requirements</option><option>Duplicate visit</option><option>Other</option></select></div><div class="field" id="unservedOtherField" hidden><label for="unservedReason">Other reason</label><textarea id="unservedReason" minlength="5" maxlength="500" placeholder="Please specify the reason."></textarea></div>',[
     {label:'Back',cls:'btn-ghost',action:()=>openQueueVisitDetail(id)},
-    {label:'Close visit',cls:'btn-danger-o',action:async()=>{try{const choice=document.getElementById('unservedReasonChoice').value;const reason=choice==='Other'?document.getElementById('unservedReason').value.trim():choice;if(!reason||reason.length<5){toast(choice==='Other'?'Enter at least 5 characters for the other reason.':'Select a reason.','err');document.getElementById(choice==='Other'?'unservedReason':'unservedReasonChoice').focus();return;}await UniServeUX.request('/queue/'+id,'PATCH',{status:'Cancelled',closureReason:reason});closeModal();await renderQueueDashboard();toast('Visit closed as not served.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+    {label:'Cancel visit',cls:'btn-danger-o',action:async()=>{try{const choice=document.getElementById('unservedReasonChoice').value;const reason=choice==='Other'?document.getElementById('unservedReason').value.trim():choice;if(!reason||reason.length<5){toast(choice==='Other'?'Enter at least 5 characters for the other reason.':'Select a reason.','err');document.getElementById(choice==='Other'?'unservedReason':'unservedReasonChoice').focus();return;}await UniServeUX.request('/queue/'+id,'PATCH',{status:'Cancelled',closureReason:reason});closeModal();await renderQueueDashboard();toast('Visit cancelled.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
   ]);
 }
 let lastQueueSnapshot='';
@@ -1108,7 +1117,7 @@ async function renderQueueDashboard(background=false) {
             <td>${escapeHtml(serviceQueueLabel(db, q))}</td>
             <td>${queueRequirementsBadge(db,q)}</td>
             <td>${q.source === 'Appointment' ? (dueTagHtml(q) || `<span class="pill pill-info">Scheduled</span>`) : `<span class="muted" style="font-size:.76rem;">Walk-in</span>`}</td>
-            <td class="act-cell appointment-action-cell">${q.restricted?`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" onclick="unlockConfidentialQueue(this.dataset.queueId)" aria-label="Unlock assigned confidential visit" title="Unlock assigned confidential visit">${icon('lock',16)}</button>`:`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" aria-label="Actions for ${escapeHtml(queueRef(q))}" title="Visit actions" aria-haspopup="true" onclick="toggleKebab(event,'queue_'+this.dataset.queueId)">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_queue_${escapeHtml(q.id)}" hidden><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();openQueueVisitDetail(this.dataset.queueId)">${icon('eye',14)} View details</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();arrangeFollowUp(this.dataset.queueId)">${icon('calendar',14)} Arrange another visit</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();callWaitingVisit(this.dataset.queueId)">${icon('megaphone',14)} Call Now</button><button type="button" class="kebab-item appointment-cancel-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();closeUnservedVisit(this.dataset.queueId)">${icon('x',14)} Close as not served</button></div>`}</td>
+            <td class="act-cell appointment-action-cell">${q.restricted?`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" onclick="requestConfidentialQueueFiles(this.dataset.queueId)" aria-label="Request access to confidential files" title="Request access to confidential files">${icon('lock',16)}</button>`:`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" aria-label="Actions for ${escapeHtml(queueRef(q))}" title="Visit actions" aria-haspopup="true" onclick="toggleKebab(event,'queue_'+this.dataset.queueId)">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_queue_${escapeHtml(q.id)}" hidden><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();openQueueVisitDetail(this.dataset.queueId)">${icon('eye',14)} View details</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();arrangeFollowUp(this.dataset.queueId)">${icon('calendar',14)} Arrange another visit</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();callWaitingVisit(this.dataset.queueId)">${icon('megaphone',14)} Call Now</button><button type="button" class="kebab-item appointment-cancel-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();closeUnservedVisit(this.dataset.queueId)">${icon('x',14)} Cancel visit</button></div>`}</td>
             </tr>`).join('') : `<tr class="empty-row"><td colspan="7">Queue is empty.</td></tr>`}</tbody></table></div>
       </div>
     </div>`;
@@ -1151,14 +1160,14 @@ function queueRequirementsHtml(db, q) {
   if(q.restricted)return '';
   const state=queueRequirementState(db,q),editable=q.status==='Serving'&&q.assignedAdminId===currentUser.id,saving=queueRequirementSaving.has(q.id);
   return '<section class="queue-requirements" data-queue-id="'+escapeHtml(q.id)+'" aria-label="Visit requirements"><div class="queue-requirements-head"><h4>Requirements</h4><span>'+state.checked+' of '+state.required+' checked</span></div>'+
-    (state.required?state.items.map((item,index)=>{const row='<label class="queue-requirement-row"><input type="checkbox" data-index="'+index+'" data-upload="'+(item.source==='upload')+'" data-service-key="'+escapeHtml(q.serviceKey)+'" data-requirement="'+escapeHtml(item.label)+'" '+(item.checked?'checked ':'')+(!editable||saving||item.source==='upload'||(q.pickupClaimed&&item.checked)?'disabled ':'')+'onchange="saveQueueRequirement(this)"><span>'+escapeHtml(item.label)+(item.source==='upload'?'<small>Accepted upload</small>':'')+'</span></label>';return q.pickupTransactionId&&item.label==='Identity verified'?'<div class="queue-pickup-identity">'+row+(item.checked?'<div class="field"><label for="pickupQueueIdType">ID checked</label><select id="pickupQueueIdType" onchange="rememberPickupIdentity(this)" '+(!editable||saving||q.pickupClaimed?'disabled':'')+'><option value="">Select ID checked</option>'+['Student ID checked','Government-issued ID checked','Authorized representative ID and authorization checked'].map(value=>'<option '+((q.pickupIdentityCheck||pickupIdentityDrafts.get(q.id))===value?'selected':'')+'>'+escapeHtml(value)+'</option>').join('')+'</select></div>':'')+'</div>':row;}).join(''):'<p class="field-hint">No requirements listed for this service.</p>')+
+    (state.required?state.items.map((item,index)=>{const row='<label class="queue-requirement-row"><input type="checkbox" data-index="'+index+'" data-upload="'+(item.source==='upload')+'" data-service-key="'+escapeHtml(q.serviceKey)+'" data-requirement="'+escapeHtml(item.label)+'" '+(item.checked?'checked ':'')+(!editable||saving||item.source==='upload'||(q.pickupClaimed&&item.checked)?'disabled ':'')+'onchange="saveQueueRequirement(this)"><span>'+escapeHtml(item.label==='Document claimed'?'Document released':item.label)+(item.source==='upload'?'<small>Accepted upload</small>':'')+'</span></label>';return q.pickupTransactionId&&item.label==='Identity verified'?'<div class="queue-pickup-identity">'+row+(item.checked?'<div class="field"><label for="pickupQueueIdType">ID checked</label><select id="pickupQueueIdType" onchange="rememberPickupIdentity(this)" '+(!editable||saving||q.pickupClaimed?'disabled':'')+'><option value="">Select ID checked</option>'+['Student ID checked','Government-issued ID checked','Authorized representative ID and authorization checked'].map(value=>'<option '+((q.pickupIdentityCheck||pickupIdentityDrafts.get(q.id))===value?'selected':'')+'>'+escapeHtml(value)+'</option>').join('')+'</select></div>':'')+'</div>':row+(globalThis.window?.UniServeLifecycleIntegration&&!q.pickupTransactionId&&item.source==='counter'&&editable&&!((q.requirementChecks||[]).find(check=>check.serviceKey===q.serviceKey&&check.requirement===item.label)||{}).physicalReceivedAt?'<button type="button" class="btn btn-ghost btn-sm" data-index="'+index+'" onclick="recordPhysicalRequirement(this)" '+(saving?'disabled':'')+'>Record physical receipt</button>':'');}).join(''):'<p class="field-hint">No requirements listed for this service.</p>')+
     '<p class="queue-requirement-status field-hint" role="status" aria-live="polite">'+(saving?'Saving...':state.required?(editable?(state.ready?'All requirements checked.':'Check the remaining requirements before completing service.') :['Waiting','Called'].includes(q.status)?'Start service to check the requirements.':'Saved checklist is read only.'):'')+'</p>'+(q.appointmentId?'<p class="field-hint queue-upload-note">Accepted uploads cover the requirements matched during document review. Check any remaining items at the counter.</p>':'')+'</section>';
 }
 async function saveQueueRequirement(input) {
   const host=input.closest('.queue-requirements'),id=host.dataset.queueId,q=loadDB().queues.find(q=>q.id===id);
   if(!q||queueRequirementSaving.has(id))return;
   const checked=input.checked,index=input.dataset.index,identityCheck=host.querySelector('#pickupQueueIdType')?.value;
-  if(input.dataset.requirement==='Document claimed'&&checked&&!identityCheck){input.checked=false;toast(q.pickupIdentityVerified?'Select the ID checked.':'Verify the visitor’s identity first.','err');return;}
+  if(input.dataset.requirement==='Document claimed'&&checked&&!identityCheck){input.checked=false;toast(q.pickupIdentityVerified?'Select the ID checked.':'Verify the visitorâ€™s identity first.','err');return;}
   queueRequirementSaving.add(id);syncQueueRequirementControls(id);
   const hosts=()=>[...document.querySelectorAll('.queue-requirements')].filter(el=>el.dataset.queueId===id);
   for(const el of hosts()){el.querySelectorAll('input').forEach(field=>field.disabled=true);el.querySelector('[role="status"]').textContent='Saving...';}
@@ -1183,6 +1192,20 @@ async function saveQueueRequirement(input) {
     syncQueueRequirementControls(id);
   }
 }
+async function recordPhysicalRequirement(button) {
+  const id=button.closest('.queue-requirements').dataset.queueId,db=loadDB(),q=db.queues.find(row=>row.id===id);
+  const requirement=q&&queueRequirementState(db,q).items[Number(button.dataset.index)]?.label;
+  if(!q||!requirement||queueRequirementSaving.has(id))return;
+  const checked=(q.requirementChecks||[]).some(item=>item.serviceKey===q.serviceKey&&item.requirement===requirement&&item.checked);
+  if(!checked){toast('Check the requirement before recording receipt.','warn');return;}
+  queueRequirementSaving.add(id);syncQueueRequirementControls(id);
+  try {
+    const result=await UniServeUX.request('/queue/'+encodeURIComponent(id)+'/requirements','PATCH',{serviceKey:q.serviceKey,requirement,checked:true,physicalReceipt:true});
+    SharedAppointments.cache(result);
+    toast('Physical receipt recorded.','ok');
+  } catch(error){toast(escapeHtml(error.message||'Could not record receipt.'),'err');}
+  finally{queueRequirementSaving.delete(id);const latest=loadDB().queues.find(row=>row.id===id);if(latest)for(const host of document.querySelectorAll('.queue-requirements'))if(host.dataset.queueId===id)host.outerHTML=queueRequirementsHtml(loadDB(),latest);syncQueueRequirementControls(id);}
+}
 function renderMyQueueCard(db, q) {
   const called = q.status === 'Called', reqCount = visitRequirements(db, q).length, delayed = isServiceDelayed(db, q);
   return `<div class="qd-serving-card"><div class="qd-serving-top">
@@ -1198,8 +1221,8 @@ function renderMyQueueCard(db, q) {
     <div class="qd-serving-actions">
       <button class="btn btn-ghost btn-sm" onclick="openQueueVisitDetail('${q.id}')">View visit</button>
       ${called ? `<button class="btn btn-primary btn-sm" onclick="handleBeginServing('${q.id}')">Start service</button>
-        <div class="qd-more-actions"><div class="qd-secondary-actions" aria-label="Other visit actions"><button class="btn btn-ghost btn-sm" onclick="handleRecall('${q.id}')">Recall</button><button class="btn btn-ghost btn-sm" onclick="handleSkip('${q.id}')">Mark absent</button><button class="btn btn-ghost btn-sm" onclick="openTransferModal('${q.id}')">Transfer</button><button class="btn btn-danger-o btn-sm" onclick="adminCancelQueue('${q.id}')">Cancel visit</button></div></div>`
-      : `<button class="btn btn-primary btn-sm queue-complete-action" data-queue-id="${escapeHtml(q.id)}" ${!queueRequirementState(db,q).ready||queueRequirementSaving.has(q.id)?'disabled':''} onclick="handleCompleteQueue('${q.id}')">Complete service</button>
+        <div class="qd-more-actions"><div class="qd-secondary-actions" aria-label="Other visit actions"><button class="btn btn-ghost btn-sm" onclick="handleRecall('${q.id}')">Recall</button><button class="btn btn-ghost btn-sm" onclick="handleSkip('${q.id}')">Skip</button><button class="btn btn-ghost btn-sm" onclick="openTransferModal('${q.id}')">Transfer</button><button class="btn btn-danger-o btn-sm" onclick="adminCancelQueue('${q.id}')">Cancel visit</button></div></div>`
+      : `<button class="btn btn-primary btn-sm queue-complete-action" data-queue-id="${escapeHtml(q.id)}" ${!queueRequirementState(db,q).ready||queueRequirementSaving.has(q.id)?'disabled':''} onclick="handleCompleteQueue('${q.id}')">Complete</button>
         <div class="qd-more-actions"><div class="qd-secondary-actions" aria-label="Other visit actions"><button class="btn btn-ghost btn-sm" onclick="openTransferModal('${q.id}')">Transfer</button></div></div>`}
     </div></div>`;
 }
@@ -1208,14 +1231,14 @@ async function callWaitingVisit(id){try{await UniServeUX.request('/queue/'+encod
 async function handleBeginServing(id){try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Serving'});await renderQueueDashboard();toast('Service started.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}
 async function handleSkip(id){try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Skipped'});await renderQueueDashboard();}catch(e){toast(escapeHtml(e.message),'err');}}
 async function handleRecall(id) { const q=loadDB().queues.find(q=>q.id===id);if(!q)return;try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Called',recallCount:(q.recallCount||0)+1});await renderQueueDashboard();toast('Recalled on the public display.','ok');}catch(e){toast(escapeHtml(e.message),'err');} }
-async function adminCancelQueue(id){if(!await UniServeUX.confirm('Cancel visit','Cancel this visit and its pending reminders?','Cancel visit'))return;try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Cancelled'});await renderQueueDashboard();toast('Visit cancelled.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}
+async function adminCancelQueue(id){if(!await UniServeUX.confirm('Cancel visit','Cancel this visit and stop its pending reminders?','Cancel visit'))return;try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Cancelled'});await renderQueueDashboard();toast('Visit cancelled.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}
 function openTransferModal(id) {
   const db = loadDB(), q = db.queues.find(x => x.id === id);
   if (!q) return;
   openModal(`Transfer ${escapeHtml(queueRef(q))}`, `<p class="field-hint" style="margin-bottom:12px;">Move this visit back into the queue under a different OSS service. The Visit ID and uploaded requirements stay with it.</p>
-    <div class="field"><label>New Service</label><select id="mTransferSvc">${db.services.map(s => `<option value="${s.key}" ${s.key === q.serviceKey ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div>`,
+    <div class="field"><label>New Service</label><select id="mTransferSvc">${db.services.map(s => `<option value="${s.key}" ${s.key === q.serviceKey ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div><div class="field"><label for="mTransferType">Transfer type</label><select id="mTransferType"><option value="unclassified">Not determined</option><option value="correction">Correct selected service</option><option value="same_transaction">Transfer within the same request</option><option value="different_service">Transfer to another service</option></select></div><div class="field"><label for="mTransferReason">Reason</label><textarea id="mTransferReason" maxlength="500"></textarea></div>`,
     [{ label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-     { label: 'Transfer', cls: 'btn-primary', action: async () => {try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Waiting',serviceKey:document.getElementById('mTransferSvc').value,transferredAt:new Date().toISOString()});closeModal();await renderQueueDashboard();toast('Visit transferred.','ok');}catch(e){toast(escapeHtml(e.message),'err');}} }]);
+     { label: 'Transfer', cls: 'btn-primary', action: async () => {try{await UniServeUX.request('/queue/'+id,'PATCH',{status:'Waiting',serviceKey:document.getElementById('mTransferSvc').value,transferReason:document.getElementById('mTransferReason').value.trim(),transferType:document.getElementById('mTransferType').value,transferRevision:q.transferRevision||0});closeModal();await renderQueueDashboard();toast('Visit transferred.','ok');}catch(e){toast(escapeHtml(e.message),'err');}} }]);
 }
 function openQueueVisitDetail(id) {
   const db = loadDB(), q = db.queues.find(x => x.id === id);
@@ -1224,19 +1247,20 @@ function openQueueVisitDetail(id) {
   const reqs = visitRequirements(db, q), mine = q.assignedAdminId === currentUser.id;
   const txn = q.transactionId ? db.transactions.find(t => t.id === q.transactionId) : null;
   const buttons = [];
+  if(q.shared&&!q.restricted&&!q.pickupTransactionId)buttons.push({label:'Receipt records',cls:'btn-ghost',action:()=>recordCanonicalReceipt('queue',q.id)});
   if(['Called','Serving','Skipped','Unfinished'].includes(q.status)&&(!['Called','Serving'].includes(q.status)||mine))buttons.push({label:'Arrange another visit',cls:'btn-ghost',action:()=>arrangeFollowUp(q.id)});
   if(q.status==='Unfinished') {
     buttons.push({label:'Resume today',cls:'btn-primary',action:async()=>{try{await UniServeUX.request('/queue/'+q.id,'PATCH',{status:'Waiting'});closeModal();await renderQueueDashboard();toast('Visitor returned to the queue.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}});
-    buttons.push({label:'Close as not served',cls:'btn-danger-o',action:()=>closeUnservedVisit(q.id)});
+    buttons.push({label:'Cancel visit',cls:'btn-danger-o',action:()=>closeUnservedVisit(q.id)});
   }
   if (q.status === 'Skipped') buttons.push({label:'Return to queue',cls:'btn-primary',action:async()=>{try{await UniServeUX.request('/queue/'+q.id,'PATCH',{status:'Waiting'});closeModal();await renderQueueDashboard();toast('Visitor returned to queue.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}});
   if (q.status === 'Called' && mine) buttons.push({ label: 'Start service', cls: 'btn-primary', action: () => { closeModal(); handleBeginServing(q.id); } });
-  else if (q.status === 'Serving' && mine) buttons.push({ label: 'Complete service', cls: 'btn-primary queue-complete-action', action: () => handleCompleteQueue(q.id) });
-  if(['Called','Serving','Skipped'].includes(q.status)&&(!['Called','Serving'].includes(q.status)||mine))buttons.push({label:'Close as not served',cls:'btn-danger-o',action:()=>closeUnservedVisit(q.id)});
+  else if (q.status === 'Serving' && mine) buttons.push({ label: 'Complete', cls: 'btn-primary queue-complete-action', action: () => handleCompleteQueue(q.id) });
+  if(['Called','Serving','Skipped'].includes(q.status)&&(!['Called','Serving'].includes(q.status)||mine))buttons.push({label:'Cancel visit',cls:'btn-danger-o',action:()=>closeUnservedVisit(q.id)});
 
   openModal(`Visit &mdash; ${escapeHtml(q.visitId || q.number)}`, `
-    <div class="record-detail-clean"><div class="staff-record-context"><strong>${escapeHtml(q.name || 'Visitor')}</strong><span class="mono">${escapeHtml(q.visitId || q.number || q.id)}</span><span>${queueStatusPill(q.status)}</span></div>
-    ${q.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged by the visitor portal as a possible duplicate active visit for this ID number or Gmail and service. Review before proceeding if unsure.</div>` : ''}
+    <div class="record-detail-clean"><div class="staff-record-context"><strong>${escapeHtml(q.name || 'Visitor')}</strong><span class="mono">${escapeHtml(q.visitId || q.number || q.id)}</span><span>${queueStatusPill(UniServeUX.visitStatus(q))}</span></div>
+    ${q.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged by the visitor portal as a possible duplicate active visit for this ID number or Email and service. Review before proceeding if unsure.</div>` : ''}
     ${isServiceDelayed(db, q) ? `<div class="alert-banner danger"><b>${icon('alert', 13)} Service Delay Alert</b>This visit has been in service noticeably longer than usual for this service. Informational only.</div>` : ''}
 
     ${(q.caseStatus||txn?.caseStatus)?`<div class="kv"><span>Case status</span><span>${escapeHtml(q.caseStatus||txn.caseStatus)}</span></div>`:''}<section class="staff-detail-section"><h4>Visitor details</h4>
@@ -1244,19 +1268,21 @@ function openQueueVisitDetail(id) {
     <div class="kv"><span>Type</span><span>${escapeHtml(q.guestClass ? `${q.visitorType} (${q.guestClass})` : q.visitorType)}</span></div>
     ${q.idNumber ? `<div class="kv"><span>${q.idType ? escapeHtml(q.idType) : 'ID Number'}</span><span>${escapeHtml(q.idNumber)}</span></div>` : (q.idType ? `<div class="kv"><span>ID Type</span><span>${escapeHtml(q.idType)}</span></div>` : '')}
     ${q.contact ? `<div class="kv"><span>Contact</span><span>${escapeHtml(q.contact)}</span></div>` : ''}
-    ${q.email ? `<div class="kv"><span>Gmail</span><span>${escapeHtml(q.email)}</span></div>` : ''}
+    ${q.email ? `<div class="kv"><span>Email</span><span>${escapeHtml(q.email)}</span></div>` : ''}
     </section><section class="staff-detail-section"><h4>Service details</h4><div class="kv"><span>Service</span><span>${escapeHtml(serviceQueueLabel(db, q))}</span></div>${q.pickupTransactionId?`<div class="kv"><span>Original visit</span><span>${escapeHtml(q.pickupOfVisitId)} <button type="button" class="btn btn-ghost btn-sm" data-pickup-record="${escapeHtml(q.pickupTransactionId)}" onclick="openPickupTransaction(this.dataset.pickupRecord)">Open record</button></span></div>`:''}
     <div class="kv"><span>Entry Method</span><span>${q.source === 'Appointment' ? 'Scheduled Appointment' : 'Walk-In'}</span></div>
+    ${q.cancelledBy==='Admin' ? `<div class="kv"><span>Cancelled by</span><span>${escapeHtml(q.cancelledByName||'Admin')}</span></div>` : ''}
+    ${q.status==='Cancelled'&&q.cancelledBy!=='Admin' ? `<div class="kv"><span>Cancelled by</span><span>${q.cancelledBy==='Visitor'?'Visitor':'Not recorded'}</span></div>` : ''}
     ${q.scheduledAt ? `<div class="kv"><span>Scheduled For</span><span>${fmtDateTime(q.scheduledAt)} ${dueTagHtml(q)}</span></div>` : ''}
 
     ${q.isSenior ? `<div class="kv"><span>Priority</span><span><span class="pill pill-gold">Senior Citizen</span></span></div>` : ''}
     ${q.isPWD ? '<div class="kv"><span>Priority</span><span><span class="pill pill-gold">Person with disability</span></span></div>' : ''}
     ${linkedAppt ? `<div class="kv"><span>Appointment</span><span>${escapeHtml(linkedAppt.code)}</span></div>` : ''}
     ${linkedAppt && linkedAppt.arrivalStatus ? `<div class="kv"><span>Arrival</span><span>${arrivalStatusPill(linkedAppt)}</span></div>` : ''}
-    ${q.assignedAdminName ? `<div class="kv"><span>OSS Admin</span><span>${escapeHtml(q.assignedAdminName)}</span></div>` : ''}
+    ${q.assignedAdminName ? `<div class="kv"><span>Assigned Admin</span><span>${escapeHtml(q.assignedAdminName)}</span></div>` : ''}
     ${txn ? `<div class="kv"><span>Transaction</span><span class="mono">${escapeHtml(txn.code)}</span></div>` : ''}
     </section>${queueRequirementsHtml(db,q)}<section class="staff-detail-section"><h4>Documents</h4>
-    <div class="field"><label>Uploaded Requirements</label>${attachListHtml(reqs, q.source === 'Appointment' ? 'No files uploaded with this appointment.' : 'No files uploaded &mdash; walk-in visitors bring physical documents to the counter.')}</div>
+    <div class="field"><label>Uploaded Requirements</label>${attachListHtml(reqs, q.source === 'Appointment' ? 'No files uploaded with this appointment.' : 'No files uploaded &mdash; walk-in visitors bring physical documents to the counter.',{sourceType:'queue',recordId:q.id,reference:q.visitId||q.id})}</div>
     </section><section class="staff-detail-section record-history"><h4>History</h4>
     ${feedbackReadoutHtml(q)}
     ${timelineBlockHtml(q, linkedAppt)}
@@ -1273,6 +1299,42 @@ function appointmentViewSwitchHtml() {
   const listIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>';
   const calendarIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18M8 15h2M14 15h2"/></svg>';
   return `<div class="schedule-view-switch" role="group" aria-label="Schedule view">${[['list', 'List view', listIcon], ['calendar', 'Calendar view', calendarIcon]].map(([view, label, svg]) => `<button type="button" class="btn btn-ghost" title="${label}" aria-label="${label}" aria-pressed="${appointmentView === view}" onclick="setAppointmentView('${view}')">${svg}</button>`).join('')}</div>`;
+}
+function appointmentFilterCount() { return Number(Boolean(RANGES.appt.from || RANGES.appt.to)); }
+function updateAppointmentFilterCount() {
+  const count = document.getElementById('apptFilterCount');
+  if (!count) return;
+  const active = appointmentFilterCount();
+  count.textContent = String(active);
+  count.hidden = active === 0;
+}
+function syncAppointmentFilterDraft() {
+  const from = document.getElementById('apptDraftFrom'), to = document.getElementById('apptDraftTo');
+  if (!from || !to) return;
+  from.value = RANGES.appt.from || ''; to.value = RANGES.appt.to || '';
+  syncAppointmentDraftDateBounds();
+}
+function syncAppointmentDraftDateBounds(changed) {
+  const from = document.getElementById('apptDraftFrom'), to = document.getElementById('apptDraftTo');
+  if (!from || !to) return;
+  if (from.value && to.value && from.value > to.value) {
+    if (changed === 'from') to.value = from.value; else from.value = to.value;
+  }
+  from.max = to.value || ''; to.min = from.value || '';
+}
+function resetAppointmentFilterDraft() {
+  const from = document.getElementById('apptDraftFrom'), to = document.getElementById('apptDraftTo');
+  if (from) from.value = ''; if (to) to.value = '';
+  syncAppointmentDraftDateBounds();
+}
+function applyAppointmentFilters() {
+  const from = document.getElementById('apptDraftFrom'), to = document.getElementById('apptDraftTo');
+  if (!from || !to) return;
+  syncAppointmentDraftDateBounds();
+  RANGES.appt = { from: from.value || '', to: to.value || '' };
+  const popover = document.querySelector('.appointment-filter-popover');
+  if (popover) popover.open = false;
+  renderAppointments(true);
 }
 function visitorTimeSort(a, b) {
   return String(UniServeUX.appointmentTime(a.time) || '99:99').localeCompare(String(UniServeUX.appointmentTime(b.time) || '99:99'));
@@ -1320,31 +1382,22 @@ function renderAppointments(keep) {
       <div id="todayArrivalsList" class="arrival-list" aria-live="polite"></div>
     </section>
     <div class="card scheduled-visits-card">
-      <div class="card-head scheduled-visits-head"><div class="scheduled-visits-title"><h3>Scheduled Visits</h3><div class="desc">Choose a date to see requests for that day.</div></div>${appointmentView === 'list' ? `<div class="scheduled-approval-controls"><div class="approval-date-control"><label for="approvalDate">Approve requests <span>Choose a date</span></label><div class="approval-date-field"><input type="date" id="approvalDate" value="${escapeHtml(approvalDate)}" onchange="setApprovalDate(this.value)"></div></div><button type="button" class="btn btn-primary btn-sm scheduled-approve-button" aria-label="Approve selected appointment requests" onclick="bulkApproveAppointments()">Approve</button></div>` : ''}</div>
+      <div class="card-head scheduled-visits-head"><div class="scheduled-visits-title"><h3>Scheduled Visits</h3><div class="desc">Manage appointment requests and schedules.</div></div>${appointmentView === 'list' ? `<div class="scheduled-approval-controls"><div class="approval-date-control"><label for="approvalDate">Approval date</label><div class="approval-date-field"><input type="date" id="approvalDate" value="${escapeHtml(approvalDate)}" onchange="setApprovalDate(this.value)" aria-label="Approval date"></div></div><button type="button" class="btn btn-primary btn-sm scheduled-approve-button" aria-label="Approve selected appointment requests" onclick="bulkApproveAppointments()">Approve Requests</button></div>` : ''}</div>
       <div id="visitorSchedule" class="card-pad" ${appointmentView === 'calendar' ? '' : 'hidden'}></div>
       <div ${appointmentView === 'list' ? '' : 'hidden'}>
       ${approvalDate&&apptFilter==='Requested'?'<p class="field-hint">Automatic times are estimates and may change when requests are approved or availability changes.</p>':''}
-      <div class="filter-bar">${dateRangeHtml('appt')}${appointmentViewSwitchHtml()}<div class="search-box">${icon('search', 15)}<input id="apptSearch" placeholder="Name, code or visit ID" value="${escapeHtml(prev)}" oninput="renderApptTable()"></div></div>
-      <div class="subnav tab-row">${['all', 'Requested', 'Booked', 'Needs rescheduling', 'Checked-in', 'Completed', 'Unfinished', 'No-show', 'Cancelled'].map(f => `<button class="${apptFilter === f ? 'active' : ''}" onclick="setApptFilter('${f}',this)">${f === 'all' ? 'All' : f === 'Needs rescheduling' ? 'Reschedule' : f}</button>`).join('')}</div>
+      <div class="filter-bar txn-filter-row-primary appointment-filter-toolbar"><div class="search-box">${icon('search', 15)}<input id="apptSearch" aria-label="Search appointments by name, code or Visit ID" placeholder="Name, code or Visit ID" value="${escapeHtml(prev)}" oninput="renderApptTable()"></div><details class="staff-filter-popover appointment-filter-popover" ontoggle="if(this.open)syncAppointmentFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="apptFilterCount" class="staff-filter-count" hidden>0</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="apptDraftFrom" type="date" aria-label="From date" onchange="syncAppointmentDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="apptDraftTo" type="date" aria-label="To date" onchange="syncAppointmentDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetAppointmentFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyAppointmentFilters()">Apply</button></div></div></details><span class="appointment-toolbar-divider" aria-hidden="true"></span>${appointmentViewSwitchHtml()}</div>
+      <div class="subnav tab-row">${['all', 'Requested', 'Booked', 'Declined', 'Rescheduled', 'Needs rescheduling', 'Checked-in', 'Completed', 'Unfinished', 'No-show', 'Cancelled'].map(f => `<button class="${apptFilter === f ? 'active' : ''}" onclick="setApptFilter('${f}',this)">${f === 'all' ? 'All' : f === 'Needs rescheduling' ? 'Needs rescheduling' : UniServeUX.statusLabel(f)}</button>`).join('')}</div>
       <div class="table-wrap"><table><thead><tr><th class="appointment-select-cell"><input type="checkbox" id="selectAllAppointments" aria-label="Select all eligible requests shown" title="Select all eligible requests shown" onchange="selectAllAppointments(this.checked)" hidden></th><th>Visit ID</th><th>Requestor</th><th>Service</th><th>Date</th><th>Time</th><th>Requirements</th><th>Visit status</th><th>Arrival</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="apptBody"></tbody></table></div>
       </div>
     </div>`;
   organizeStaffToolbar('apptSearch');
-  window.requestAnimationFrame(()=>alignApprovalDateWithToolbar());
   renderTodayArrivals();
   renderApptTable();
+  updateAppointmentFilterCount();
   if (appointmentView === 'calendar') renderVisitorCalendar();
   if(arrivalFocused)document.getElementById('arrivalVisitId').focus();
 }
-function alignApprovalDateWithToolbar(){
-  const card=document.querySelector('.scheduled-visits-card'),head=card?.querySelector('.scheduled-visits-head'),controls=head?.querySelector('.scheduled-approval-controls'),title=head?.querySelector('.scheduled-visits-title'),divider=card?.querySelector('.filter-bar .date-range .dr-actions');
-  if(!head||!controls||!title||!divider)return;
-  head.classList.remove('approval-aligned');
-  const headRect=head.getBoundingClientRect(),titleRect=title.getBoundingClientRect(),dividerRect=divider.getBoundingClientRect();
-  const left=dividerRect.left-headRect.left,available=headRect.right-dividerRect.left-8;
-  if(dividerRect.left>=titleRect.right+12&&available>=controls.offsetWidth){head.style.setProperty('--approval-control-left',`${left}px`);head.classList.add('approval-aligned');}
-}
-window.addEventListener('resize',()=>window.requestAnimationFrame(alignApprovalDateWithToolbar));
 function arrivalVisitorHtml(r, options = {}) {
   const canCheckIn=r.shared&&r.status==='Booked'&&r.date===today()&&OfficeCalendar.status().open&&!UniServeUX.conflict(r);
   const note=r.status==='Booked'?(r.date!==today()?'Check in on the appointment day.':!OfficeCalendar.status().open?'Check-in is available during office hours.':UniServeUX.conflict(r)?'This appointment needs rescheduling.':'Confirm the visitor has arrived before checking in.'):r.status==='Requested'?'Staff approval is required before check-in.':r.status==='Checked-in'?'Already checked in.':'Check-in is unavailable for this visit.';
@@ -1379,7 +1432,7 @@ async function findArrivalVisitor(form) {
 function resetStaffTableFilters(kind) {
  if(kind==='appt'){if(staffViewMemory.appointments)staffViewMemory.appointments.apptFilter='all';apptFilter='all';RANGES.appt={from:'',to:''};renderAppointments(false);}
  if(kind==='log'){RANGES.log={from:'',to:''};renderVisitorLogbook(false);}
- if(kind==='txn'){txnFilter='all';txnServiceFilter=undefined;RANGES.txn={from:'',to:''};renderTxnCard(false);}
+ if(kind==='txn'){txnFilter='all';txnStatusFilter='all';txnPage=1;artaFilter='all';txnServiceFilter=undefined;txnPrimaryTab='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';RANGES.txn={from:'',to:''};renderTxnCard(false);}
 }
 function showAppointmentReviewFilter(filter) {
  apptFilter=filter;RANGES.appt={from:'',to:''};
@@ -1403,9 +1456,10 @@ function renderApptTable() {
   const selectAll=document.getElementById('selectAllAppointments');
   if(selectAll)selectAll.hidden=!approvalSelectionEnabled;
   let rows = [...db.appointments].sort((a,b)=>apptFilter==='Requested'?(new Date(a.createdAt).getTime()||0)-(new Date(b.createdAt).getTime()||0):(new Date(b.createdAt).getTime()||0)-(new Date(a.createdAt).getTime()||0));
-  if (apptFilter !== 'all') rows = rows.filter(r => apptFilter === 'Needs rescheduling' ? r.status!=='Cancelled' && !!(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) : r.status === apptFilter);
+  if (apptFilter !== 'all') rows = rows.filter(r => apptFilter === 'Needs rescheduling' ? !['Cancelled','Declined'].includes(r.status) && !!(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) : apptFilter==='Rescheduled' ? UniServeUX.appointmentStatus(r)==='Rescheduled' : r.status === apptFilter);
   if (apptFilter === 'Requested' && approvalDate) rows = rows.filter(r => r.date === approvalDate);
-  rows = rows.filter(r => inRange(r.date ? new Date(r.date + 'T00:00:00') : r.createdAt, RANGES.appt));
+  // Keep unresolved requests visible across dates; the date range narrows scheduled/history rows without hiding pending work.
+  rows = rows.filter(r => r.status === 'Requested' || r.rescheduleRequested || r.calendarReview || UniServeUX.conflict(r) || inRange(r.date || r.createdAt, RANGES.appt));
   if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.visitId || '').toLowerCase().includes(q));
   body.innerHTML = rows.length ? rows.map((r, i) => {
     const linkedQ = r.queueId ? db.queues.find(x => x.id === r.queueId) : null;
@@ -1416,7 +1470,7 @@ function renderApptTable() {
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>
-    <td><div class="appointment-status-list">${r.status==='Requested'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview)?'':statusPill(r.status)} ${r.status!=='Cancelled'&&r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${r.status!=='Cancelled'&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) ? '<span class="pill pill-warn">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
+    <td><div class="appointment-status-list">${statusPill(UniServeUX.appointmentStatus(r))}${r.status==='Cancelled'&&r.cancelledBy==='Visitor'?'<span class="appointment-status-note">By visitor</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) ? '<span class="appointment-status-note">Action needed: Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
     <td class="act-cell appointment-action-cell">${appointmentActionsHtml(r)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="10">${db.appointments.length?'No appointments match these filters.':'No appointments yet.'}</td></tr>`;
   syncAppointmentSelection();
@@ -1463,26 +1517,42 @@ function appointmentActionsHtml(r){
   const buttons=[`<button class="btn btn-ghost btn-sm" onclick="openAppointmentVisit('${r.id}')">View details</button>`];
   if(canEdit&&r.shared&&!['Cancelled','Completed','No-show'].includes(r.status))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openFollowUpAction('${r.id}')">Follow-up tasks</button>`);
   const editable=canEdit&&['Requested','Booked','No-show','Unfinished'].includes(r.status);
-  if(r.shared&&r.attachments?.length&&(['Requested','Booked'].includes(r.status)||(['Checked-in','Completed'].includes(r.status)&&r.attachments.some(f=>!f.review||f.review.status==='Pending review')))){const pending=canEdit&&r.attachments.some(f=>!f.review||f.review.status==='Pending review');buttons.push(`<button class="btn btn-ghost btn-sm" onclick="reviewAppointmentRequirements('${r.id}')">${pending?'Review requirements':'View requirements'}</button>`);}
-  if(editable&&r.status==='Requested')buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Review request</button>`);
+  if(canEdit&&r.shared&&['Requested','Booked','Checked-in'].includes(r.status))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="editAppointmentRequestStatus('${r.id}')">Update service request</button>`);
+  if(r.shared&&(['Requested','Booked'].includes(r.status)||(['Checked-in','Completed'].includes(r.status)&&(r.attachments||[]).some(f=>!f.review||f.review.status==='Pending review')))){const pending=canEdit&&(r.attachments||[]).some(f=>!f.review||f.review.status==='Pending review');buttons.push(`<button class="btn btn-ghost btn-sm" onclick="reviewAppointmentRequirements('${r.id}')">${pending?'Review requirements':'View requirements'}</button>`);}
+  if(editable&&r.status==='Requested'){buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Review request</button>`);buttons.push(`<button class="btn btn-danger-o btn-sm" onclick="declineAppointment('${r.id}')">Decline</button>`);}
   if(editable&&r.status==='Booked'){
     buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Reschedule</button>`);
   }
   if(editable&&['No-show','Unfinished'].includes(r.status))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="openApptDetail('${r.id}',true)">Reschedule</button>`);
   if(r.shared&&r.status!=='Cancelled'&&(r.date||r.status==='Completed'))buttons.push(`<button class="btn btn-ghost btn-sm" onclick="UniServeUX.notificationStatus(loadDB().appointments.find(a=>a.id==='${r.id}'))">Email details</button>`);
   if(r.status==='Completed')buttons.push(`<button class="btn btn-ghost btn-sm" onclick="printAppointmentRecord('${r.id}')">Print</button>`);
-  if(r.shared&&editable)buttons.push(`<button class="btn btn-danger-o btn-sm" onclick="cancelSharedAppointment('${r.id}')">Cancel</button>`);
-  const actionIcons={'View details':'eye','Follow-up tasks':'log','Review requirements':'checkin','View requirements':'eye','Review request':'eye','Reschedule':'calendar','Email details':'chat','Print':'print','Cancel':'x'};
+  if(r.shared&&editable&&r.status!=='Requested')buttons.push(`<button class="btn btn-danger-o btn-sm" onclick="cancelSharedAppointment('${r.id}')">Cancel appointment</button>`);
+  const actionIcons={'View details':'eye','Follow-up tasks':'log','Review requirements':'checkin','View requirements':'eye','Review request':'eye','Reschedule':'calendar','Email details':'chat','Print':'print','Cancel':'x','Decline':'x'};
   const items=buttons.map(button=>{const label=button.match(/">([^<]+)<\/button>$/)?.[1],withIcon=button.replace(/">([^<]+)<\/button>$/,`">${icon(actionIcons[label]||'log',14)} $1</button>`);return withIcon.replace(/class="btn btn-[^"]+"/,button.includes('btn-danger-o')?'class="kebab-item appointment-cancel-item"':'class="kebab-item"').replace('onclick="','onclick="closeKebabs(); ');});
   return `<button class="icon-btn kebab-btn" title="Appointment actions" aria-label="Appointment actions" aria-haspopup="true" onclick="toggleKebab(event,'appt_${r.id}')">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_appt_${r.id}" hidden>${items.join('')}</div>`;
+}
+async function editAppointmentRequestStatus(id) {
+ const record=loadDB().appointments.find(a=>a.id===id);if(!record)return;
+ const options=[['Under Review','Review'],['Approved','Approve'],['Awaiting Compliance','Return for Compliance'],['In Progress','Start Processing'],...(record.status==='Requested'?[['Declined','Decline']]:[])];
+ let supervisors=[];try{supervisors=(await SharedAppointments.request('/arta-authorities/immediate-supervisors')).supervisors||[];}catch(error){toast(escapeHtml(error.message),'err');return;}
+ openModal('Update service request','<p class="field-hint">Service request: '+escapeHtml(record.requestStatus||'Not recorded')+'</p><div class="field"><label for="apptRequestStatus">Action</label><select id="apptRequestStatus">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></div><div class="field"><label for="apptRequestReason">Note</label><textarea id="apptRequestReason" maxlength="1000" placeholder="Required when returning for compliance or declining"></textarea></div><div id="apptSupervisorApprovalFields" hidden><div class="field"><label for="apptSupervisorId">Immediate supervisor</label><select id="apptSupervisorId"><option value="">Select designated supervisor</option>'+supervisors.map(u=>'<option value="'+escapeHtml(u.id)+'">'+escapeHtml(u.full_name+' ('+u.arta_authority_designation+')')+'</option>').join('')+'</select></div><div class="field"><label for="apptSupervisorApprovalReference">Written approval evidence reference</label><input id="apptSupervisorApprovalReference" maxlength="500" placeholder="Official record or document reference"></div></div>',[
+  {label:'Cancel',cls:'btn-ghost',action:closeModal},
+  {label:'Save',cls:'btn-primary',action:async()=>{try{const status=document.getElementById('apptRequestStatus').value,data={status,reason:document.getElementById('apptRequestReason').value.trim(),revision:record.revision};if(status==='Declined'){data.supervisorId=document.getElementById('apptSupervisorId').value;data.supervisorApprovalReference=document.getElementById('apptSupervisorApprovalReference').value.trim();if(!data.supervisorId||data.supervisorApprovalReference.length<8)throw Error('Select the authorized immediate supervisor and enter the written approval reference.');}const result=await SharedAppointments.request('/appointments/'+encodeURIComponent(id)+'/request-status','PATCH',data);SharedAppointments.cache(result);closeModal();await renderAppointments(true);toast('Service request updated.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
+ ]);
+ const statusControl=document.getElementById('apptRequestStatus'),approvalFields=document.getElementById('apptSupervisorApprovalFields');if(statusControl&&approvalFields){const update=()=>{approvalFields.hidden=statusControl.value!=='Declined';};statusControl.addEventListener('change',update);update();}
+}
+function declineAppointment(id) {
+ const record=loadDB().appointments.find(a=>a.id===id);if(!record||record.status!=='Requested')return;
+ openModal('Decline appointment','<p class="field-hint">The visitor will receive the reason by email.</p><div class="field"><label for="appointmentDeclineReason">Reason</label><textarea id="appointmentDeclineReason" maxlength="1000" rows="3"></textarea></div>',[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Decline',cls:'btn-danger-o',action:async()=>{
+  const reason=document.getElementById('appointmentDeclineReason').value.trim();if(reason.length<5){toast('Enter a reason of at least 5 characters.','err');return;}
+  const button=document.getElementById('modalBtn1');if(button)button.disabled=true;
+  try{const result=await SharedAppointments.request('/appointments/'+encodeURIComponent(id)+'/decline','POST',{reason,revision:record.revision});SharedAppointments.cache(result);closeModal();renderAppointments(true);toast('Appointment declined.','ok');}catch(error){toast(escapeHtml(error.message),'err');}finally{if(button?.isConnected)button.disabled=false;}
+ }}]);
 }
 function showAppointmentAccess(id) {
   const db=loadDB(), appointment=db.appointments.find(a=>a.id===id);
   if(!appointment)return;
-  const record=appointment.confidentialCase ? {...appointment.confidentialCase,service:appointment.serviceKey} : {id:'appointment:'+appointment.id,code:appointment.visitId || appointment.code,service:appointment.serviceKey};
-  const actions=[{label:'Close',cls:'btn-ghost',action:closeModal}];
-  if(record && typeof requireConfUnlock==='function') actions.push({label:'Continue',cls:'btn-primary',action:()=>requireConfUnlock(record,async()=>{await SharedAppointments.reloadRecords();if(state_view==='appointments')await openAppointmentVisit(id);},'view')});
-  openModal('Confidential access required', '<p class="field-hint">Request access to this confidential appointment, or unlock it if access has already been granted.</p>', actions);
+  window.openConfidentialFilePicker('appointment',id,appointment.visitId||appointment.code||'');
 }
 async function openFollowUpAction(id){
   let appointment=loadDB().appointments.find(record=>record.id===id);
@@ -1510,9 +1580,8 @@ async function reviewAppointmentRequirements(id){
   if(appointment.restricted){toast('Confidential access required.','err');return;}
   const editable=appointment.permissions?.editAppointment!==false&&appointment.shared&&['Requested','Booked','Checked-in','Completed'].includes(appointment.status);
   const pending=appointment.attachments?.some(file=>!file.review||file.review.status==='Pending review');
-  openModal(pending&&editable?'Review requirements':'View requirements',`<div class="appointment-detail-panel"><p class="field-hint">${escapeHtml(appointment.name)} &middot; ${escapeHtml(appointment.service)}<br>${editable?'Open each file to check it, choose a review result, then save the review for that file.':'View the uploaded files and their saved review results.'}</p>${appointment.attachments?.length?documentReviewHtml(appointment,editable):'<p class="field-hint">No requirements uploaded.</p>'}</div>`,[]);
+  openModal(pending&&editable?'Review requirements':'View requirements',`<div class="appointment-detail-panel"><div class="requirement-visitor"><strong>${escapeHtml(appointment.name)}</strong><span>${escapeHtml(appointment.service)}</span></div>${documentReviewHtml(appointment,editable)}</div>`,[]);
   const confidentialId='appointment:'+appointment.id;
-  if(typeof confUnlocked!=='undefined'&&confUnlocked.has(confidentialId)){const modal=document.getElementById('activeModal');if(modal)modal.dataset.conf=confidentialId;}
 }
 async function openAppointmentVisit(id){
   try{await loadSharedQueue();if(typeof SharedAppointments!=='undefined'){const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id));SharedAppointments.cache(result);}openApptDetail(id,false,true);}catch(error){toast(escapeHtml(error.message),'err');}
@@ -1524,13 +1593,41 @@ async function loadAppointmentDetailsIfNeeded(id) {
   try{const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id));SharedAppointments.cache(result);return true;}
   catch(error){toast(escapeHtml(error.message||'Could not load appointment details. Please try again.'),'err');return false;}
 }
+const appointmentDeadlineRequests = new Map();
+let appointmentDeadlineWarningRevision = 0;
+async function calendarAppointmentWarning(appointmentId) {
+  const warning=document.getElementById('calendarApptWarning'),dateInput=document.getElementById('mApptDate'),timeInput=document.getElementById('mApptTime');
+  if(!warning||!dateInput||!timeInput)return;
+  const revision=++appointmentDeadlineWarningRevision,id=appointmentId||warning.dataset.appointmentId,date=dateInput.value,time=timeInput.value;
+  warning.hidden=true;warning.textContent='';
+  if(!id||!date||!time||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}$/.test(time))return;
+  let request=appointmentDeadlineRequests.get(id);
+  if(!request){
+    request=SharedAppointments.request('/personnel-assignments/appointment/'+encodeURIComponent(id)+'/timing?establishedOnly=1').then(data=>{
+      const timing=data?.artaTiming||{};
+      if(timing.status!=='calculated')return null;
+      const deadline=timing.applicableDeadline||timing.extendedDeadline||timing.correctedDeadline||timing.originalDeadline;
+      return typeof deadline==='string'&&!Number.isNaN(Date.parse(deadline))?deadline:null;
+    }).catch(()=>null);
+    appointmentDeadlineRequests.set(id,request);
+  }
+  const deadline=await request;
+  if(revision!==appointmentDeadlineWarningRevision||!warning.isConnected)return;
+  if(!deadline)return;
+  const selectedAt=Date.parse(`${date}T${time}:00+08:00`),deadlineAt=Date.parse(deadline);
+  if(!Number.isFinite(selectedAt)||!Number.isFinite(deadlineAt)||selectedAt<=deadlineAt)return;
+  const deadlineLabel=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}).format(new Date(deadlineAt));
+  warning.textContent=`The selected appointment schedule is beyond the service processing deadline (${deadlineLabel}). Ensure that the requested service can still be fulfilled within the prescribed processing period.`;
+  warning.hidden=false;
+}
+
 async function openApptDetail(id, editSchedule = false, viewOnly = false) {
   if(!await loadAppointmentDetailsIfNeeded(id))return;
   const db = loadDB(), r = db.appointments.find(x => x.id === id);
   if (!r) return;
   if(r.permissions?.editAppointment===false){editSchedule=false;viewOnly=true;}
   const linkedVisit=(db.queues||[]).find(q=>q.id===r.queueId||q.appointmentId===r.id);
-  const visitSummary=linkedVisit&&!linkedVisit.restricted?'<section class="appointment-summary"><h4>Visit and service</h4><div class="appointment-summary-grid"><div class="kv"><span>Queue status</span><span>'+statusPill(linkedVisit.status)+'</span></div><div class="kv"><span>Handled by</span><span>'+escapeHtml(linkedVisit.assignedAdminName||'Not assigned')+'</span></div>'+[['Arrival',linkedVisit.checkedInAt],['Called',linkedVisit.calledAt],['Service started',linkedVisit.servingAt],['Completed',linkedVisit.completedAt]].map(([label,value])=>'<div class="kv"><span>'+label+'</span><span>'+(value?escapeHtml(String(fmtDateTime(value)).replace(/&middot;/g,' / ')):'&mdash;')+'</span></div>').join('')+'</div>'+(linkedVisit.serviceHistory?.length&&typeof flowServiceHistory==='function'?flowServiceHistory(linkedVisit.serviceHistory):'')+'</section>':'';
+  const visitSummary=linkedVisit&&!linkedVisit.restricted?'<section class="appointment-summary"><h4>Visit and service</h4><div class="appointment-summary-grid"><div class="kv"><span>Queue status</span><span>'+statusPill(UniServeUX.visitStatus(linkedVisit))+'</span></div><div class="kv"><span>Handled by</span><span>'+escapeHtml(linkedVisit.assignedAdminName||'Not assigned')+'</span></div>'+[['Arrival',linkedVisit.checkedInAt],['Called',linkedVisit.calledAt],['Service started',linkedVisit.servingAt],['Completed',linkedVisit.completedAt]].map(([label,value])=>'<div class="kv"><span>'+label+'</span><span>'+(value?escapeHtml(String(fmtDateTime(value)).replace(/&middot;/g,' / ')):'&mdash;')+'</span></div>').join('')+'</div>'+(linkedVisit.serviceHistory?.length&&typeof flowServiceHistory==='function'?flowServiceHistory(linkedVisit.serviceHistory):'')+'</section>':'';
   const inQueue = !!r.queueId && ['Checked-in','Completed','Cancelled'].includes(r.status), canSetSchedule = !inQueue && ['Requested','Booked','No-show','Unfinished'].includes(r.status);
   const showSchedule = !viewOnly && canSetSchedule && (['Requested','No-show','Unfinished'].includes(r.status) || editSchedule);
   const canCheckIn = !inQueue && r.status === 'Booked' && r.date === today() && OfficeCalendar.status().open && !UniServeUX.conflict(r);
@@ -1543,27 +1640,29 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
       ${r.rescheduleRequested?'<p class="reschedule-notice reschedule-reason"><strong>Visitor requested a change</strong><span>'+escapeHtml(r.rescheduleReason||'Please arrange another visit.')+'</span></p>':''}
       ${r.preferredDate?'<p class="reschedule-preference">Preferred date: '+escapeHtml(r.preferredDate)+'</p>':''}
       <section class="reschedule-fields"><h4>${r.status==='Requested'?'Choose a schedule':'New schedule'}</h4><div class="form-row">
-        <div class="field"><label for="mApptDate">Date</label><input onchange="refreshStaffAppointmentSlots()" id="mApptDate" type="date" value="${r.date||''}" min="${today()}"></div>
+        <div class="field"><label for="mApptDate">Date</label><input onchange="refreshStaffAppointmentSlots();calendarAppointmentWarning()" id="mApptDate" type="date" value="${r.date||''}" min="${today()}"></div>
         <div class="field" hidden><label for="mApptTime">Time</label><select id="mApptTime" data-appointment-id="${escapeHtml(r.id)}" data-office="${escapeHtml(r.office||'Office of Student Services')}" data-current="${escapeHtml(UniServeUX.appointmentTime(r.time)||'')}" disabled><option value="">Loading slots...</option></select></div>
-      </div><div id="staffSlotChoices" class="staff-slot-choices"><p class="field-hint" role="status">Choose a date to see appointment times.</p></div><p id="calendarApptWarning" role="alert" class="field-hint"></p></section>
+      </div><div id="staffSlotChoices" class="staff-slot-choices"><p class="field-hint" role="status">Choose a date to see appointment times.</p></div><p id="calendarApptWarning" data-appointment-id="${escapeHtml(r.id)}" role="status" class="reschedule-notice reschedule-deadline-warning" hidden></p></section>
       <p class="reschedule-help">Choose a time during office hours. The visitor will receive the confirmed schedule by email.</p>
     </div>`:'';
   openModal(showSchedule ? (r.status === 'Requested' ? 'Approve or reschedule request' : 'Reschedule appointment') : 'Appointment details', showSchedule ? scheduleBody : `
     <div class="appointment-detail-panel record-detail-clean">
-    ${r.permissions?.editAppointment===false ? `<p class="field-hint" role="status">View-only access${confUnlocked.get('appointment:'+r.id)?' · unlock expires '+escapeHtml(String(fmtDateTime(new Date(confUnlocked.get('appointment:'+r.id)))).replace(/&middot;/g,' / ')):''}.</p>${!r.queueId&&r.status!=='Completed'&&typeof requestConfidentialAccess==='function'?`<button type="button" class="btn btn-ghost btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="requestAppointmentEditAccess(this.dataset.appointmentId)">Request editing access</button>`:''}` : ''}
+    ${r.permissions?.editAppointment===false ? `<p class="field-hint" role="status">View-only access.</p>` : ''}
     ${UniServeUX.conflict(r) ? `<div class="alert-banner warn"><b>Needs rescheduling</b>${escapeHtml(UniServeUX.conflict(r))}. Set a new date and time below.</div>` : ''}
     ${r.status!=='Cancelled'&&r.rescheduleRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
-    ${r.noShowHistory?.length ? `<div class="info-banner warn"><b>No-show record</b>${r.noShowHistory.map(item=>`<p>${escapeHtml(item.reason||'No check-in recorded.')} Marked: ${escapeHtml(String(fmtDateTime(item.markedAt)).replace(/&middot;/g,' / '))}</p>`).join('')}</div>` : ''}
-    ${r.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged as a possible duplicate active visit for this ID number or Gmail and service.</div>` : ''}
+    ${r.noShowHistory?.length ? `<div class="info-banner warn"><b>No-Show record</b>${r.noShowHistory.map(item=>`<p>${escapeHtml(item.reason||'No check-in recorded.')} Marked: ${escapeHtml(String(fmtDateTime(item.markedAt)).replace(/&middot;/g,' / '))}</p>`).join('')}</div>` : ''}
+    ${r.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged as a possible duplicate active visit for this ID number or Email and service.</div>` : ''}
     ${arrival && arrival.status !== 'OnTime' ? `<div class="alert-banner ${arrival.status === 'PastWindow' ? 'danger' : 'warn'}"><b>${icon('alert', 13)} ${arrival.status === 'PastWindow' ? 'Past Appointment Window' : 'Late Arrival'}</b>Scheduled time has passed by ${fmtMinutes(arrival.lateMinutes)}${arrival.status === 'PastWindow' ? ' — beyond the configured no-show threshold.' : ', still within the no-show threshold.'}</div>` : ''}
-    <div class="appointment-detail-identity"><div><strong>${escapeHtml(r.name || 'Visitor')}</strong><span class="mono">${escapeHtml(r.visitId || r.code || r.id)}</span></div><div class="appointment-detail-status">${statusPill(r.status)} ${arrivalStatusPill(r)}</div></div><section class="appointment-summary"><h4>Visitor details</h4><div class="appointment-summary-grid">
+    <div class="appointment-detail-identity"><div><strong>${escapeHtml(r.name || 'Visitor')}</strong><span class="mono">${escapeHtml(r.visitId || r.code || r.id)}</span></div><div class="appointment-detail-status">${statusPill(UniServeUX.appointmentStatus(r))} ${arrivalStatusPill(r)}</div></div><section class="appointment-summary"><h4>Visitor details</h4><div class="appointment-summary-grid">
     <div class="kv"><span>Reference Code</span><span class="mono">${escapeHtml(r.code)}</span></div>
     <div class="kv"><span>Visitor type</span><span>${escapeHtml(r.guestClass ? `${r.type}, ${r.guestClass}` : r.type)}</span></div>
     ${r.idNumber ? `<div class="kv"><span>${r.idType ? escapeHtml(r.idType) : 'ID Number'}</span><span>${escapeHtml(r.idNumber)}</span></div>` : `<div class="kv"><span>ID Type</span><span>${escapeHtml(r.idType || '—')}</span></div>`}
     <div class="kv"><span>Contact</span><span>${escapeHtml(r.contact || '—')}</span></div>
     <div class="kv"><span>Email</span><span>${escapeHtml(r.email || '—')}</span></div>
-    </div></section><section class="appointment-summary"><h4>Service details</h4><div class="appointment-summary-grid"><div class="kv"><span>Office</span><span>${escapeHtml(r.office||'Office of Student Services')}</span></div><div class="kv"><span>Service</span><span>${escapeHtml(r.service)}</span></div>
+    </div></section><section class="appointment-summary"><h4>Service details</h4><div class="appointment-summary-grid"><div class="kv"><span>Office</span><span>${escapeHtml(r.office||'Office of Student Services')}</span></div><div class="kv"><span>Service</span><span>${escapeHtml(r.service)}</span></div><div class="kv"><span>Service request</span><span>${escapeHtml(r.requestStatus||'Not recorded')}</span></div>${r.requestStatusReason?`<div class="kv"><span>Request note</span><span>${escapeHtml(r.requestStatusReason)}</span></div>`:''}
     <div class="kv"><span>Appointment</span><span>${r.date ? `${r.date} &middot; ${escapeHtml(UniServeUX.timeLabel(r.time))}` : 'Not yet set'}</span></div>
+    ${UniServeUX.appointmentStatus(r)==='Declined' ? `<div class="kv"><span>Declined by</span><span>${escapeHtml(r.declinedBy||'Not recorded')}</span></div>` : ''}
+    ${r.status==='Cancelled' ? `<div class="kv"><span>Cancelled by</span><span>${escapeHtml(r.cancelledBy==='Visitor'?'Visitor':r.cancelledByName||r.cancelledBy||'Not recorded')}</span></div>` : ''}
     ${r.preferredDate ? `<div class="kv"><span>Preferred date</span><span>${escapeHtml(r.preferredDate)}</span></div>` : ''}
     <div class="kv"><span>Requirements</span><span>${readinessPillHtml(readiness)}</span></div>
     <div class="kv"><span>Requested</span><span>${r.createdAt ? fmtDateTime(r.createdAt) : '&mdash;'}</span></div>
@@ -1578,11 +1677,12 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
       <div class="field"><label for="mApptTime">Time</label><input onchange="calendarAppointmentWarning()" id="mApptTime" type="time" value="${UniServeUX.appointmentTime(r.time) || '09:00'}"></div></div>
       <p id="calendarApptWarning" role="alert" class="field-hint"></p></section>` : ''}
     ${visitSummary}
-    <h4 class="staff-detail-heading">Documents</h4>${r.attachments?.length ? documentReviewHtml(r, !viewOnly) : '<p class="field-hint">No requirements uploaded.</p>'}
-    <h4 class="staff-detail-heading">History</h4><div class="appointment-detail-extras">${r.scheduleHistory?.length ? `<details class="schedule-history"><summary><span>Previous schedules</span><span class="schedule-history-count">${r.scheduleHistory.length}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ol>${r.scheduleHistory.map(s=>`<li><div class="schedule-history-details"><span class="schedule-history-date">${escapeHtml(s.date||'Not yet scheduled')}${s.time ? ` &middot; ${escapeHtml(UniServeUX.timeLabel(s.time))}` : ''}</span>${s.changedAt ? `<span class="schedule-history-updated">Updated ${escapeHtml(String(fmtDateTime(s.changedAt)).replace(/&middot;/g,String.fromCharCode(183)))}</span>` : ''}</div><span class="schedule-history-status">${escapeHtml(s.status||'Previous')}</span></li>`).join('')}</ol></details>` : ''}${visitExtrasHtml(r,true,'notasks')}</div></div>`, [
+    <h4 class="staff-detail-heading">Documents</h4>${documentReviewHtml(r, !viewOnly)}
+    <h4 class="staff-detail-heading">History</h4><div class="appointment-detail-extras">${r.scheduleHistory?.length ? `<details class="schedule-history"><summary><span>Previous schedules</span><span class="schedule-history-count">${r.scheduleHistory.length}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ol>${r.scheduleHistory.map(s=>`<li><div class="schedule-history-details"><span class="schedule-history-date">${escapeHtml(s.date||'Not yet scheduled')}${s.time ? ` &middot; ${escapeHtml(UniServeUX.timeLabel(s.time))}` : ''}</span>${s.changedAt ? `<span class="schedule-history-updated">Updated ${escapeHtml(String(fmtDateTime(s.changedAt)).replace(/&middot;/g,String.fromCharCode(183)))}</span>` : ''}</div><span class="schedule-history-status">${escapeHtml(UniServeUX.statusLabel(s.status||'Previous'))}</span></li>`).join('')}</ol></details>` : ''}${visitExtrasHtml(r,true,'notasks')}</div></div>`, [
     ...(canCheckIn&&!showSchedule&&!viewOnly ? [{label:'Check in',cls:'btn-primary',action:()=>adminCheckInAppointment(r.id)}] : []),
     ...(inQueue&&r.status==='Checked-in'&&!viewOnly ? [{label:'Open queue',cls:'btn-primary',action:()=>{closeModal();navigate('queue');}}] : []),
-    ...(showSchedule ? [{ label: r.status==='Requested'?'Approve schedule':'Save new schedule', cls: 'btn-primary', action: async () => {
+    ...(!showSchedule&&!viewOnly&&r.shared&&r.permissions?.editAppointment!==false ? [{label:'Receipt records',cls:'btn-ghost',action:()=>recordCanonicalReceipt('appointment',r.id)}] : []),
+    ...(showSchedule ? [{ label: r.status==='Requested'?'Approve':'Reschedule', cls: 'btn-primary', action: async () => {
       const dateVal = document.getElementById('mApptDate').value, timeVal = document.getElementById('mApptTime').value;
       if (!dateVal || !timeVal) { toast('Please set both a date and a time.', 'err'); return; }
       if (!await OfficeCalendar.refresh()) {toast('Cannot verify office hours. Please try again.', 'err'); return;}
@@ -1604,8 +1704,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
       }
     } }] : [])]);
   const confidentialId='appointment:'+r.id;
-  if(typeof confUnlocked!=='undefined'&&confUnlocked.has(confidentialId)){const modal=document.getElementById('activeModal');if(modal)modal.dataset.conf=confidentialId;}
-  if(showSchedule)refreshStaffAppointmentSlots();
+  if(showSchedule){appointmentDeadlineRequests.delete(r.id);refreshStaffAppointmentSlots();calendarAppointmentWarning(r.id);}
 }
 
 function completedVisitPrintDetails(db,q,transaction) {
@@ -1621,15 +1720,10 @@ function completedVisitPrintDetails(db,q,transaction) {
     (q.serviceHistory?.length?table('Service history',q.serviceHistory.map((step,index)=>row('Service '+(index+1),[step.serviceLabel||step.serviceKey,step.outcome,step.adminName,'Started: '+stamp(step.servingAt),'Ended: '+stamp(step.endedAt)].filter(Boolean).join(' / '))).join('')):'');
 }
 
-async function printAppointmentRecord(id, unlocked=false) {
+async function printAppointmentRecord(id) {
   try {
     let r=loadDB().appointments.find(record=>record.id===id);
     if(!r){toast('This appointment is unavailable.','err');return;}
-    if(isConfidentialTxn({...r,service:r.serviceKey||r.service})&&!unlocked){
-      const linked=loadDB().transactions.find(t=>t.visitId===r.visitId&&isConfidentialTxn(t));
-      if(linked)return requireConfUnlock(linked,()=>printAppointmentRecord(id,true),'print');
-      openModal('Unlock appointment printing','<div class="field"><label for="appointmentPrintPassword">Your password</label><input id="appointmentPrintPassword" type="password" autocomplete="current-password"></div>',[{label:'Unlock and print',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request('/confidential/cases/'+encodeURIComponent('apt:'+id)+'/unlock','POST',{password:document.getElementById('appointmentPrintPassword').value,reason:'Print appointment record',scope:'print'});closeModal();await printAppointmentRecord(id,true);}catch(error){toast(error.message,'err');}}}]);return;
-    }
     let reportDb=loadDB();
     if(r.shared){const result=await SharedAppointments.request('/report-data','POST',{kind:'appointment',id,includeConf:isConfidentialTxn({...r,service:r.serviceKey||r.service})});r=result.appointments[0];reportDb={...reportDb,appointments:result.appointments,queues:result.queues||[],transactions:result.transactions||[]};}
     if(!r||r.restricted){toast('This appointment is unavailable or requires confidential access.','err');return;}
@@ -1638,17 +1732,19 @@ async function printAppointmentRecord(id, unlocked=false) {
     const linkedVisit=(reportDb.queues||[]).find(q=>q.id===r.queueId||q.appointmentId===r.id);
     printInjected(reportLetterhead()+'<div class="doc-title-block"><h2>'+(r.status==='Completed'?'Completed Visit Record':'Appointment Record')+'</h2></div>'+
       '<table class="doc-form-table"><caption>I. Visitor details</caption>'+columns+rows([['Name',r.name],['Visitor type',r.type],['ID number',r.idNumber],['Contact',r.contact],['Email',r.email]])+'</table>'+
-      '<table class="doc-form-table"><caption>II. Appointment details</caption>'+columns+rows([['Visit ID',r.visitId],['Request reference',r.code||r.requestReference],['Office',r.office||'Office of Student Services'],['Service',r.service],['Date',r.date||'Not scheduled'],['Time',r.time?UniServeUX.timeLabel(r.time):'Not scheduled'],['Status',r.status],['Requested',r.createdAt?String(fmtDateTime(r.createdAt)).replace(/&middot;/g,' ? '):'?']])+'</table>'+
+      '<table class="doc-form-table"><caption>II. Appointment details</caption>'+columns+rows([['Visit ID',r.visitId],['Request reference',r.code||r.requestReference],['Office',r.office||'Office of Student Services'],['Service',r.service],['Date',r.date||'Not scheduled'],['Time',r.time?UniServeUX.timeLabel(r.time):'Not scheduled'],['Status',UniServeUX.appointmentStatus(r)],['Requested',r.createdAt?String(fmtDateTime(r.createdAt)).replace(/&middot;/g,' ? '):'?']])+'</table>'+
       completedVisitPrintDetails(reportDb,linkedVisit)+
       '<table class="doc-form-table"><caption>III. Supporting documents</caption>'+columns+rows((r.attachments||[]).length?r.attachments.map((file,index)=>['Document '+(index+1),[file.name,file.review?.status||'Pending review',file.review?.requirement,file.review?.reason,file.review?.reviewedAt?String(fmtDateTime(file.review.reviewedAt)).replace(/&middot;/g,' / '):null].filter(Boolean).join(' / ')]):[['Documents','No documents uploaded']])+'</table>'+
       (r.scheduleHistory?.length?'<table class="doc-form-table"><caption>IV. Schedule history</caption>'+columns+rows(r.scheduleHistory.map((entry,index)=>['Previous schedule '+(index+1),(entry.date||'Not scheduled')+(entry.time?' ? '+UniServeUX.timeLabel(entry.time):'')+' ? '+(entry.status||'')]))+'</table>':'')+
       '<p class="doc-footnote">Printed '+escapeHtml(String(fmtDateTime(new Date())).replace(/&middot;/g,' ? '))+'</p>');
-  } catch(error){toast(error.message||'Could not print the appointment record. Please try again.','err');}
+  } catch(error){toast(error.status===403?'This appointment is restricted to its assigned Admin.':'Could not print the appointment record. Please try again.','err');}
 }
 
-const RANGES = { log: { from: today(), to: today() }, appt: { from: '', to: '' }, txn: { from: '', to: '' }, fb: { from: '', to: '' } };
+const RANGES = { log: { from: '', to: '' }, appt: { from: '', to: '' }, txn: { from: '', to: '' }, fb: { from: '', to: '' } };
+let feedbackPage = 1;
+const FEEDBACK_PAGE_SIZE = 10;
 function inRange(d, r) { if (!d) return !r.from && !r.to; const k = fmtDate(d); return (!r.from || k >= r.from) && (!r.to || k <= r.to); }
-function rangeLabel(r) { return !r.from && !r.to ? 'All recorded dates' : (r.from === r.to ? r.from : `${r.from || 'start'} to ${r.to || 'today'}`); }
+function rangeLabel(r) { return !r.from && !r.to ? 'All dates' : (r.from === r.to ? r.from : `${r.from || 'start'} to ${r.to || 'today'}`); }
 function dateRangeHtml(which) {
   const r = RANGES[which];
   const active = (r.from || r.to) ? ' is-set' : '';
@@ -1657,12 +1753,14 @@ function dateRangeHtml(which) {
     <label class="dr-field"><span>From</span><input type="date" class="date-in" value="${r.from}" max="${r.to || ''}" aria-label="From date" onchange="setRange('${which}','from',this.value)"></label>
     <span class="dr-sep" aria-hidden="true">&ndash;</span>
     <label class="dr-field"><span>To</span><input type="date" class="date-in" value="${r.to}" min="${r.from || ''}" aria-label="To date" onchange="setRange('${which}','to',this.value)"></label>
-    <span class="dr-actions"><button type="button" class="dr-btn" onclick="setRange('${which}','today')">Today</button><button type="button" class="dr-btn" onclick="setRange('${which}','all')">All dates</button></span></div>`;
+  </div>`;
 }
 function setRange(which, k, v) {
   const r = RANGES[which];
   if (k === 'all') { r.from = ''; r.to = ''; } else if (k === 'today') { r.from = r.to = today(); } else r[k] = v;
   if (r.from && r.to && r.from > r.to) { if (k === 'from') r.to = r.from; else r.from = r.to; }
+  if(which==='txn')txnPage=1;
+  if(which==='fb')feedbackPage=1;
   ({ log: () => renderVisitorLogbook(true), appt: () => renderAppointments(true), txn: () => renderTxnCard(true), fb: renderFeedback })[which]();
 }
 
@@ -1700,34 +1798,50 @@ function renderVisitorLogbook(keep, loading=false) {
       <div class="stat-card"><div class="lbl">Average Visit Duration</div><div class="val">${loading?'&mdash;':fmtCompactMinutes(averageDuration)}</div></div>
     </div>
     <div class="card visitor-log-card"><div class="card-head"><div><h3>Visitor Log</h3><div class="desc">${escapeHtml(rangeLabel(RANGES.log))}</div></div>
-      <div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printVisitorLog()">${icon('print', 14)} Print report</button>
-        <button class="btn btn-ghost btn-sm" onclick="downloadLogbook()">${icon('download', 14)} Download CSV</button></div></div>
-      <div class="filter-bar">${dateRangeHtml('log')}<div class="search-box">${icon('search', 15)}<input id="logSearch" placeholder="Name, student number, ID type or Gmail" value="${escapeHtml(prev)}" oninput="renderLogbookTable()"></div></div>
-      <div class="table-wrap visitor-log-table-wrap"><table class="visitor-log-table"><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Entry</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Gmail</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead><tbody id="logBody"></tbody></table></div></div>`;
+      <div class="toolbar visitor-log-header-actions"><button class="btn btn-primary btn-sm visitor-log-print-report" onclick="UniServeUX.runButtonAction(this,'Preparing report…',printVisitorLog)">${icon('print', 14)} Print Report</button>
+        <button class="btn btn-ghost btn-sm visitor-log-download" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',downloadLogbook)">${icon('download', 14)} Download Excel</button></div></div>
+      <div class="filter-bar txn-filter-row-primary visitor-log-filter-toolbar"><div class="search-box">${icon('search', 15)}<input id="logSearch" aria-label="Search visitor log by name, student number, ID type or email" placeholder="Name, student number, ID type or Email" value="${escapeHtml(prev)}" oninput="renderLogbookTable()"></div><details class="staff-filter-popover log-filter-popover" ontoggle="if(this.open){syncLogFilterDraft();positionLogFilterPopover(this)}"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="logFilterCount" class="staff-filter-count" hidden>0</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="logDraftFrom" type="date" aria-label="From date" onchange="syncLogDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="logDraftTo" type="date" aria-label="To date" onchange="syncLogDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetLogFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyLogFilters()">Apply</button></div></div></details></div>
+      <div class="table-wrap visitor-log-table-wrap"><table class="visitor-log-table"><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Entry</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Email</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead><tbody id="logBody"></tbody></table></div></div>`;
   organizeStaffToolbar('logSearch');
-  if(loading){document.querySelector('.visitor-log-card').inert=true;document.getElementById('logBody').innerHTML='<tr><td colspan="12"><span class="staff-skeleton staff-skeleton--wide" role="status" aria-label="Loading visitor records"></span></td></tr>';}
+  if(loading){document.querySelector('.visitor-log-card').setAttribute('aria-busy','true');document.getElementById('logBody').innerHTML=UniServeUX.tableSkeleton(12,5);}
   else renderLogbookTable();
+  updateLogFilterCount();
 }
+function logAppliedFilterCount(){return Number(Boolean(RANGES.log.from||RANGES.log.to));}
+function updateLogFilterCount(){const node=document.getElementById('logFilterCount');if(!node)return;const count=logAppliedFilterCount();node.textContent=String(count);node.hidden=!count;}
+function syncLogFilterDraft(){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo');if(!from||!to)return;from.value=RANGES.log.from||'';to.value=RANGES.log.to||'';syncLogDraftDateBounds();}
+function positionLogFilterPopover(popover){if(!popover?.open)return;const trigger=popover.querySelector('summary'),rect=trigger?.getBoundingClientRect();if(!rect)return;popover.style.setProperty('--log-filter-panel-top',Math.min(rect.bottom+8,window.innerHeight-180)+'px');}
+window.addEventListener('resize',()=>positionLogFilterPopover(document.querySelector('.log-filter-popover[open]')));
+function syncLogDraftDateBounds(changed){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo');if(!from||!to)return;if(from.value&&to.value&&from.value>to.value){if(changed==='from')to.value=from.value;else from.value=to.value;}from.max=to.value||'';to.min=from.value||'';}
+function resetLogFilterDraft(){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo');if(from)from.value='';if(to)to.value='';syncLogDraftDateBounds();}
+function applyLogFilters(){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo'),popover=document.querySelector('.log-filter-popover');if(!from||!to)return;syncLogDraftDateBounds();RANGES.log={from:from.value||'',to:to.value||''};if(popover)popover.open=false;renderVisitorLogbook(true);}
 function logbookRows(db, ascending) {
-  return [...db.visitorLog].sort((a, b) => ascending ? a.timeIn - b.timeIn : b.timeIn - a.timeIn).filter(r => inRange(r.timeIn, RANGES.log));
+  const q=(document.getElementById('logSearch')?.value||'').toLowerCase(); return [...db.visitorLog].sort((a,b)=>ascending?new Date(a.timeIn)-new Date(b.timeIn):new Date(b.timeIn)-new Date(a.timeIn)).filter(r=>inRange(r.timeIn,RANGES.log)&&(!q||[r.name,logIdentity(db,r),logEmail(db,r)].some(v=>String(v||'').toLowerCase().includes(q))));
 }
 function renderLogbookTable() {
   const db = loadDB(), q = (document.getElementById('logSearch')?.value || '').toLowerCase();
   let rows = logbookRows(db, false);
   if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || logIdentity(db, r).toLowerCase().includes(q) || logEmail(db, r).toLowerCase().includes(q));
   document.getElementById('logBody').innerHTML = rows.length ? rows.map((r, i) => `<tr><td class="row-num">${i + 1}</td>
-    <td>${r.restricted?(r.confidentialCaseId?'<button type="button" class="log-unlock-link" data-case-id="'+escapeHtml(r.confidentialCaseId)+'" onclick="unlockVisitorLogEntry(this.dataset.caseId)">Request access</button>':'&mdash;'):escapeHtml(r.name)}${r.visitId ? `<div class="muted mono" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>` : ''}</td><td>${r.restricted?'&mdash;':escapeHtml(r.type)}</td>
+    <td>${r.restricted?(r.confidentialCaseId?'<button type="button" class="log-file-access-link" data-case-id="'+escapeHtml(r.confidentialCaseId)+'" onclick="requestVisitorLogFiles(this.dataset.caseId)">Request file access</button>':'&mdash;'):escapeHtml(r.name)}${r.visitId ? `<div class="muted mono" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>` : ''}</td><td>${r.restricted?'&mdash;':escapeHtml(r.type)}</td>
     <td>${r.restricted?'&mdash;':r.source === 'Appointment' ? '<span class="pill pill-info">Scheduled</span>' : '<span class="pill pill-gold">Walk-in</span>'}</td>
     <td class="mono">${r.type === 'Student' && r.idNumber ? escapeHtml(r.idNumber) : '&mdash;'}</td><td>${r.type !== 'Student' && logIdentity(db, r) ? escapeHtml(logIdentity(db, r)) : '&mdash;'}</td><td class="mono">${logContact(db, r) ? escapeHtml(logContact(db, r)) : '&mdash;'}</td><td class="mono" style="overflow-wrap:anywhere;">${logEmail(db, r) ? escapeHtml(logEmail(db, r)) : '&mdash;'}</td><td>${r.purpose ? (r.purpose.startsWith('Document pickup · ') ? `<span title="${escapeHtml(r.purpose)}">Document pickup</span>` : escapeHtml(r.purpose)) : '&mdash;'}</td>
     <td class="mono log-timestamp">${fmtDate(r.timeIn)}</td><td class="mono log-timestamp">${fmtTime(r.timeIn)}</td><td class="mono log-timestamp">${r.timeOut ? fmtTime(r.timeOut) : '&mdash;'}</td></tr>`).join('') : `<tr class="empty-row"><td colspan="12">${db.visitorLog.length?'No visitor entries match these filters.':'No visitor entries logged yet.'}</td></tr>`;
 }
-function downloadLogbook() {
+async function downloadLogbook() {
   if (!reportOutputActive) return authorizedReportOutput({kind:'logbook',includeConf:false},downloadLogbook);
-  const db = loadDB(), rows = logbookRows(db, true);
-  downloadCSV(`Visitor_Logbook_${RANGES.log.from || 'start'}_${RANGES.log.to || 'all'}.csv`, [
-    ['Visit ID', 'Name', 'Type', 'Student Number', 'ID Type', 'Contact', 'Gmail', 'Queue No.', 'Entry Method', 'Purpose', 'Date', 'Time In', 'Time Out'],
-    ...rows.map(r => [r.visitId || '', r.name, r.type, r.type === 'Student' ? r.idNumber || '' : '', r.type !== 'Student' ? logIdentity(db, r) : '', logContact(db, r), logEmail(db, r), queueNumberForVisit(db, r.visitId), r.source || 'Walk-in', r.purpose || '', fmtDate(r.timeIn), fmtTime(r.timeIn), r.timeOut ? fmtTime(r.timeOut) : '']),
-  ]);
+  const db = loadDB(), sourceRows = logbookRows(db, true);
+  const entries = sourceRows.map(r=>r.confidentialCaseId?{id:r.id,timeIn:r.timeIn,timeOut:r.timeOut,name:'Restricted record',type:'',restricted:true}:r);
+  const total=entries.length,inside=entries.filter(r=>!r.timeOut).length,appts=entries.filter(r=>r.source==='Appointment').length;
+  const rows=[
+    ['Republic of the Philippines'],['Polytechnic University of the Philippines'],['Office of the Vice President for Campuses'],['Santa Maria Campus'],['Visitor Logbook Report'],
+    ['Period: '+rangeLabel(RANGES.log)],['Generated: '+String(fmtDateTime(new Date())).replace(/&middot;/g,' / ')+' by '+currentUser.fullName],
+    ['Summary'],[`Total Entries: ${total}     Currently Inside: ${inside}     Checked Out: ${total-inside}     Walk-in / Scheduled: ${total-appts} / ${appts}`],
+    ['Visitor Entries'],
+    ['#','Visit ID','Name','Type','Student Number','ID Type','Contact','Email','Queue No.','Entry','Purpose','Date','Time In','Time Out'],
+    ...entries.map((r,i)=>[i+1,r.visitId||'',r.name||'',r.type||'',r.type==='Student'?r.idNumber||'':'',r.type!=='Student'?logIdentity(db,r):'',logContact(db,r),logEmail(db,r),queueNumberForVisit(db,r.visitId)||'',r.source==='Appointment'?'Scheduled':'Walk-in',r.purpose||'',fmtDate(r.timeIn),fmtTime(r.timeIn),r.timeOut?fmtTime(r.timeOut):'']),
+  ];
+  await SpreadsheetExport.download(`Visitor_Logbook_${RANGES.log.from || 'start'}_${RANGES.log.to || 'all'}.xlsx`,rows,[6,19,24,13,23,22,19,34,15,16,32,16,16,16],{sheetName:'Visitor Logbook',reportLayout:true,filter:false,sectionRows:[7,9],mergeRows:[5,6,8],tableHeaderRows:[10],tableStart:10,fitRows:true,fitPage:true,headerIndent:10,logoUrl:'../shared/pup.jpg',secondLogoUrl:'../shared/pilipinas.png'});
   logActivity(db, currentUser, 'Downloaded visitor log'); saveDB(db);
   toast('Logbook downloaded.', 'ok');
 }
@@ -1739,19 +1853,13 @@ function printVisitorLogSnapshot(includeConf=false) {
   const auditDb=loadDB();logActivity(auditDb,currentUser,'Opened visitor log print report',{category:'Data'});saveDB(auditDb);
   const db = loadDB(), sourceRows = logbookRows(db, true), rows=sourceRows.map(r=>r.confidentialCaseId&&!includeConf?{id:r.id,timeIn:r.timeIn,timeOut:r.timeOut,name:'Restricted record',type:'',restricted:true}:r);
   const period = escapeHtml(rangeLabel(RANGES.log));
-  const total = rows.length, inside = rows.filter(r => !r.timeOut).length, appts = rows.filter(r => r.source === 'Appointment').length;
   printInjected(`${reportLetterhead()}
     <div class="report-title-block"><h2>Visitor Logbook Report</h2><div class="report-meta"><span>Period: ${period}</span><span>Generated: ${fmtDateTime(new Date())} by ${escapeHtml(currentUser.fullName)}</span></div></div>
-    ${sourceRows.some(r=>r.confidentialCaseId||r.restricted)?'<p class="doc-footnote"><strong>Confidential access: '+(includeConf?'Unlocked for authorized printing.':'Locked. Confidential identities and details are excluded.')+'</strong></p>':''}
-    <div class="rpt-section"><h3 class="rpt-h">Summary</h3><div class="stat-grid rpt-stat-grid">
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Total Entries</div><div class="rpt-stat-val">${total}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Currently Inside</div><div class="rpt-stat-val">${inside}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Checked Out</div><div class="rpt-stat-val">${total - inside}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Walk-in / Sched.</div><div class="rpt-stat-val" style="font-size:1.15rem;">${total - appts} / ${appts}</div></div></div></div>
-    <div class="rpt-section"><h3 class="rpt-h">Visitor Entries</h3><div class="rpt-desc">${total} record${total === 1 ? '' : 's'} &mdash; ${period}, sorted by Time In</div>
+    ${sourceRows.some(r=>r.confidentialCaseId||r.restricted)?'<p class="doc-footnote"><strong>Confidential identities and details are included only for records the signed-in Admin is authorized to view.</strong></p>':''}
+    <div class="rpt-section"><h3 class="rpt-h">Visitor Entries</h3><div class="rpt-desc">${rows.length} record${rows.length === 1 ? '' : 's'} &mdash; ${period}, sorted by Time In</div>
       <div class="rpt-table-wrap"><table class="rpt-table">
 
-        <thead><tr><th>#</th><th>Visit ID</th><th>Name</th><th>Type</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Gmail</th><th>Queue No.</th><th>Entry</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead>
+        <thead><tr><th>#</th><th>Visit ID</th><th>Name</th><th>Type</th><th>Student Number</th><th>ID Type</th><th>Contact</th><th>Email</th><th>Queue No.</th><th>Entry</th><th>Purpose</th><th>Date</th><th>Time In</th><th>Time Out</th></tr></thead>
         <tbody>${rows.length ? rows.map((r, i) => `<tr><td class="mono">${i + 1}</td><td class="mono">${escapeHtml(r.visitId || '—')}</td><td>${escapeHtml(r.name)}</td><td class="nw">${escapeHtml(r.type || '—')}</td><td class="mono">${r.type === 'Student' && r.idNumber ? escapeHtml(r.idNumber) : '&mdash;'}</td><td>${r.type !== 'Student' && logIdentity(db, r) ? escapeHtml(logIdentity(db, r)) : '&mdash;'}</td><td class="mono">${logContact(db, r) ? escapeHtml(logContact(db, r)) : '&mdash;'}</td><td class="mono" style="overflow-wrap:anywhere;">${logEmail(db, r) ? escapeHtml(logEmail(db, r)) : '&mdash;'}</td><td class="mono nw">${escapeHtml(queueNumberForVisit(db, r.visitId) || '—')}</td><td class="nw">${r.source === 'Appointment' ? 'Scheduled' : 'Walk-in'}</td><td>${r.purpose ? escapeHtml(r.purpose) : '&mdash;'}</td><td class="mono nw">${fmtDate(r.timeIn)}</td><td class="mono nw">${fmtTime(r.timeIn)}</td><td class="mono nw">${r.timeOut ? fmtTime(r.timeOut) : '&mdash;'}</td></tr>`).join('') : `<tr class="empty-row"><td colspan="14">No visitor entries recorded for this period.</td></tr>`}</tbody></table></div></div>
     ${reportSignatureBlock()}`);
 }
@@ -1822,7 +1930,7 @@ function renderBubbles(c) {
 }
 function renderStaffAttachPreview() {
   const w = document.getElementById('staffAttachPreview');
-  if (w) w.innerHTML = pendingStaffAttachments.map((a, i) => `<span class="attach-preview-chip">${icon('paperclip', 11)}<span class="fname">${escapeHtml(a.name)}</span><span class="fsize">${fmtFileSize(a.size)}</span><button onclick="removeStaffAttachment(${i})" title="Remove">${icon('x', 11)}</button></span>`).join('');
+  if (w) w.innerHTML = pendingStaffAttachments.map((a, i) => `<span class="attach-preview-chip">${icon('paperclip', 11)}<span class="fname">${escapeHtml(a.name)}</span><span class="fsize">${fmtFileSize(a.size)}</span><button type="button" class="service-file-remove" onclick="removeStaffAttachment(${i})" aria-label="Remove ${escapeHtml(a.name)}" title="Remove ${escapeHtml(a.name)}">${icon('trash', 14)}</button></span>`).join('');
 }
 async function handleStaffFileSelect(el) {
   if (!el.files || !el.files.length) return;
@@ -1844,36 +1952,23 @@ function startMessagesPolling() {
 function stopMessagesPolling() { if (messagesPollTimer) { clearInterval(messagesPollTimer); messagesPollTimer = null; } }
 
 const CONFIDENTIAL_SERVICES = ['incident_report', 'concern', 'scholarship_txn', 'excuse_letter'];
-const confUnlocked = new Map(), confTimers = {};
 function isConfidentialTxn(t) { return !!t && (loadDB().services.find(s=>s.key===t.service)?.confidential ?? CONFIDENTIAL_SERVICES.includes(t.service)); }
 function isTxnLocked(t) {
   if (!isConfidentialTxn(t)) return false;
-  const exp = confUnlocked.get(t.id);
-  if (exp && exp > Date.now()) return false;
-  if (exp) confUnlocked.delete(t.id);
+  // This UI hint is set by the authenticated API after the existing case
+  // authorization policy passes; every data endpoint still enforces it again.
+  if (t.confidentialRecordAuthorized === true) return false;
   return true;
-}
-function lockConfTxn(id) {
-  confUnlocked.delete(id);
-  if(typeof staffPageSnapshots!=='undefined')staffPageSnapshots.clear();
-  if (confTimers[id]) { clearTimeout(confTimers[id]); delete confTimers[id]; }
-  const m = document.getElementById('activeModal');
-  if (m && m.dataset.conf === id) closeModal();
-  if (state_view === 'queue' || (id.startsWith('appointment:') && state_view === 'appointments')) {
-    showStaffPagePending(state_view);
-    if(state_view==='queue')renderQueueDashboard();else renderAppointments(true);
-    return;
-  }
-  if (state_view === 'transactions') renderTxnTable();
-  if (state_view === 'dashboard') renderDashboard();
-  if (state_view === 'logbook') renderVisitorLogbook(true);
 }
 function maskName(name) {
   const p = String(name || '').trim().split(/\s+/).filter(Boolean);
   return p.length < 2 ? (p[0] || '—') : `${p[0]} ${p[p.length - 1][0].toUpperCase()}.`;
 }
-let txnFilter = 'all';
-const TXN_STATUSES = ['Pending', 'Processing', 'Approved', 'Completed'];
+let txnFilter = 'all',txnStatusFilter='all',txnPage=1;
+let txnPrimaryTab='all',assignmentFilter='all',assignmentPage=1,assignmentSearchValue='',assignmentServiceFilter='',assignmentArtaFilter='all';
+const TXN_PAGE_SIZE=10,ASSIGNMENT_PAGE_SIZE=10;
+const TXN_STATUSES = ['Pending', 'Under Review', 'Approved', 'Declined', 'Awaiting Compliance', 'In Progress', 'For Release', 'Released', 'Resolved', 'Completed', 'Cancelled'];
+function requestStatusLabel(record){return record.requestStatus || 'Not recorded';}
 const ESCALATABLE_SERVICES = ['incident_report', 'concern'];
 function txnRequirements(db, t) {
   if (t.attachments && t.attachments.length) return t.attachments;
@@ -1891,9 +1986,9 @@ function serviceSelectOptions(db) {
   return `<option value="">All Transactions (${db.transactions.length})</option>` + db.services.map(s => `<option value="${s.key}" ${txnServiceFilter === s.key ? 'selected' : ''}>${escapeHtml(s.label)} (${counts[s.key] || 0})</option>`).join('');
 }
 function pickupEmailLabel(status) {
-  return ({pending:'Email queued',sending:'Email sending',sent:'Email sent',retrying:'Email retrying',failed:'Email failed',paused:'Email paused',cancelled:'Email cancelled',superseded:'Email no longer needed'})[status]||'';
+  return ({pending:'Email queued',queued:'Email queued',processing:'Email sending',uncertain:'Delivery needs review',sending:'Email sending',sent:'Email sent',retrying:'Email retrying',failed:'Email failed',paused:'Email paused',cancelled:'Email cancelled',superseded:'Email no longer needed'})[status]||'';
 }
-function documentPickupLabel(status) { return ({Preparing:'For preparation',Ready:'Ready for pickup',Claimed:'Claimed'})[status]||'—'; }
+function documentPickupLabel(status) { return ({Preparing:'In Progress',Ready:'For Release',Claimed:'Released'})[status]||'—'; }
 function documentDeliveryFormatCell(record,locked=false) {
   if(locked)return '<span class="muted">&mdash;</span>';
   if(!record.deliveryFormat)return '<span class="muted">Not selected</span>';
@@ -1904,60 +1999,136 @@ function documentDeliveryStatusCell(record,locked=false) {
   if(locked)return '<span class="muted">&mdash;</span>';
   const digital=record.deliveryFormat==='digital';
   const emailStatus=digital?(String(record.digitalDeliveryStatus||'').toLowerCase()==='sent'?'Sent':pickupEmailLabel(String(record.digitalDeliveryStatus||'').toLowerCase())):'';
-  const status=emailStatus||(record.pickupStatus==='Ready'?'Ready':record.pickupStatus==='Preparing'?'Preparing':record.pickupStatus?documentPickupLabel(record.pickupStatus):record.deliveryFormat?'Preference selected':'\u2014');
+  const status=emailStatus||(record.pickupStatus==='Ready'?'For Release':record.pickupStatus==='Preparing'?'In Progress':record.pickupStatus?documentPickupLabel(record.pickupStatus):record.deliveryFormat?'Preference selected':'\u2014');
   if(status==='\u2014')return '<span class="muted">&mdash;</span>';
   const tone=['Ready','Sent','Claimed'].includes(status)?'pill-ok':/failed|cancelled|no longer/i.test(status)?'pill-danger':/queued|sending|retrying/i.test(status)?'pill-info':'pill-warn';
   return `<span class="pill ${tone} document-delivery-status">${escapeHtml(status)}</span>`;
 }
 function documentPickupCounts(records) { return ['Preparing','Ready','Claimed'].map(status=>[documentPickupLabel(status),records.filter(record=>record.pickupStatus===status).length]); }
-function renderTransactions() { txnFilter = staffViewMemory.transactions?.txnFilter || 'all'; renderTxnCard(false); }
+function renderTransactions() {
+  const saved=staffViewMemory.transactions;
+  txnFilter=saved?.txnFilter||'all';txnStatusFilter=saved?.txnStatusFilter||'all';txnPage=saved?.txnPage||1;txnPrimaryTab=saved?.txnPrimaryTab||'all';assignmentFilter=saved?.assignmentFilter||'all';assignmentPage=saved?.assignmentPage||1;assignmentSearchValue=saved?.fields?.assignmentSearch||'';assignmentServiceFilter=saved?.assignmentServiceFilter||'';assignmentArtaFilter=saved?.assignmentArtaFilter||'all';
+  renderTxnCard(false);refreshStaffAssignments();
+}
 function renderTxnCard(keepSearch) {
   const db = loadDB(), prev = keepSearch ? (document.getElementById('txnSearch')?.value || '') : '';
-  const svc = txnServiceFilter ? findService(db, txnServiceFilter) : null, scope = txnScope(db);
-  const tabs = [['all', 'All', scope.length], ...TXN_STATUSES.map(s => [s, s, scope.filter(t => t.status === s).length]), ['preparing','Preparing',scope.filter(t=>t.pickupStatus==='Preparing').length], ['ready','Ready',scope.filter(t=>t.pickupStatus==='Ready').length]];
-  const title = txnServiceFilter ? serviceLabel(db, txnServiceFilter) : 'All Transactions';
+  const svc = txnServiceFilter ? findService(db, txnServiceFilter) : null;
   document.getElementById('content').innerHTML = `
-    <div class="card"><div class="card-head"><div><h3>${escapeHtml(title)}</h3><div class="desc">${svc && svc.desc ? escapeHtml(svc.desc) : 'Every service record logged by the office, newest first.'}</div></div>
-      <div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printTxnReport(txnServiceFilter || null, 'txn')" title="Print a report of ${escapeHtml(title)} for the selected dates">${icon('print', 14)} Print ${txnServiceFilter ? 'Service' : 'Transactions'} Report</button></div></div>
-      <div class="filter-bar">${dateRangeHtml('txn')}<select id="txnSvcSelect" class="filter-select" aria-label="Service" onchange="setTxnService(this.value || null)">${serviceSelectOptions(db)}</select>
-        <div class="search-box">${icon('search', 15)}<input id="txnSearch" placeholder="Name, code or visit ID" value="${escapeHtml(prev)}" oninput="renderTxnTable()"></div></div>
-      <div class="subnav tab-row" id="txnStatusNav">${tabs.map(([f, label, n]) => `<button data-f="${f}" class="${txnFilter === f ? 'active' : ''}" onclick="setTxnFilter('${f}')">${label}<span class="cnt">${n}</span></button>`).join('')}</div>
-      <div class="table-wrap"><table><thead><tr><th>#</th><th>Code</th><th>Requestor</th><th>ID number</th>${txnServiceFilter ? '' : '<th>Service</th>'}<th>Visit</th><th>Files</th><th>Format</th><th>Document status</th><th>Visit status</th><th>Logged</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="txnBody"></tbody></table></div></div>`;
+    <div id="staffAssignmentPanel" class="card"></div><div class="card txn-record-card"><div class="card-head"><div><h3>All Transactions</h3><div class="desc">Service history and records.</div></div>
+      <div class="toolbar" id="txnHeaderActions"><button class="btn btn-primary btn-sm txn-print-report" onclick="printTxnReport(txnServiceFilter || null, 'txn')" title="Print a report of ${escapeHtml(svc?serviceLabel(db,txnServiceFilter):'all transactions')} for the selected dates">${icon('print', 14)} Print Report</button></div></div>
+      <div class="subnav txn-owner-tabs" id="txnOwnerNav" role="tablist" aria-label="Transaction ownership"><button type="button" role="tab" data-f="all" aria-selected="${txnFilter==='all'}" class="${txnFilter==='all'?'active':''}" onclick="setTxnFilter('all')">All Records <span class="cnt" data-owner-count="all">0</span></button><button type="button" role="tab" data-f="my" aria-selected="${txnFilter==='my'}" class="${txnFilter==='my'?'active':''}" onclick="setTxnFilter('my')">Assigned to Me <span class="cnt" data-owner-count="my">0</span></button></div>
+      <div class="txn-filter-row txn-filter-row-primary"><div class="search-box">${icon('search', 15)}<input id="txnSearch" aria-label="Search transactions by name, code or Visit ID" placeholder="Name, code or visit ID" value="${escapeHtml(prev)}" oninput="txnPage=1;renderTxnTable()"></div><details class="staff-filter-popover txn-filter-popover" ontoggle="if(this.open)syncTxnFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="txnFilterCount" class="staff-filter-count" hidden>0</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="txnDraftFrom" type="date" aria-label="From date" onchange="syncTxnDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="txnDraftTo" type="date" aria-label="To date" onchange="syncTxnDraftDateBounds('to')"></label><label class="staff-filter-field staff-filter-field-full"><span>Transaction category</span><select id="txnSvcSelect" aria-label="Transaction category">${serviceSelectOptions(db)}</select></label><label class="staff-filter-field staff-filter-field-full"><span>Transaction status</span><select id="txnStatusSelect" aria-label="Transaction status"></select></label><label class="staff-filter-field staff-filter-field-full"><span>Processing status</span><select id="txnArtaSelect" aria-label="Processing status">${[['all','All Processing Statuses'],['within_deadline','Within Deadline'],['approaching','Approaching Deadline'],['due_today','Due Today'],['overdue','Overdue'],['completed_within_deadline','Completed Within Deadline'],['completed_beyond_deadline','Completed Beyond Deadline'],['review_required','For Verification'],['unavailable','Processing Status Unavailable']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetTxnFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyTxnFilters()">Apply</button></div></div></details></div>
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>Code</th><th>Requestor</th><th>ID number</th>${txnServiceFilter ? '' : '<th>Service</th>'}<th>Visit</th><th>Files</th><th>Format</th><th>Document status</th><th>Service request</th><th>Visit status</th><th>Logged</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="txnBody"></tbody></table></div><div id="txnPagination" class="assignment-pagination" aria-label="Transaction pages"></div></div>`;
+  organizeTxnPanels();
   organizeStaffToolbar('txnSearch');
   renderTxnTable();
+  renderStaffAssignments();
 }
-function setTxnService(key) { txnServiceFilter = key || undefined; txnFilter = 'all'; renderTxnCard(true); }
-function setTxnFilter(f) { txnFilter = f; document.querySelectorAll('#txnStatusNav button').forEach(b => b.classList.toggle('active', b.dataset.f === f)); renderTxnTable(); }
-async function openPendingDocuments() { navigate('transactions'); RANGES.txn={from:'',to:''};txnServiceFilter=undefined;staffViewMemory.transactions={fields:{},txnFilter:'preparing',txnServiceFilter:undefined};await renderTransactions();setTxnFilter('preparing'); }
+function organizeTxnPanels(){
+ const content=document.getElementById('content'),assignmentCard=document.getElementById('staffAssignmentPanel'),allCard=assignmentCard?.nextElementSibling;
+ if(!assignmentCard||!allCard)return;
+ const primary=document.createElement('nav');primary.className='txn-primary-tabs';primary.setAttribute('role','tablist');primary.setAttribute('aria-label','Transaction sections');
+ const allTab=document.createElement('button');allTab.type='button';allTab.id='txn-tab-all';allTab.setAttribute('role','tab');allTab.setAttribute('aria-controls','txn-panel-all');allTab.textContent='All Transactions';allTab.onclick=()=>setTxnPrimaryTab('all');
+ const assignmentsTab=document.createElement('button');assignmentsTab.type='button';assignmentsTab.id='txn-tab-assignments';assignmentsTab.setAttribute('role','tab');assignmentsTab.setAttribute('aria-controls','txn-panel-assignments');assignmentsTab.textContent='Active Assignments';assignmentsTab.onclick=()=>setTxnPrimaryTab('assignments');primary.append(allTab,assignmentsTab);primary.addEventListener('keydown',txnPrimaryTabKeydown);
+ const allPanel=document.createElement('section');allPanel.id='txn-panel-all';allPanel.setAttribute('role','tabpanel');allPanel.setAttribute('aria-labelledby','txn-tab-all');
+ const assignmentsPanel=document.createElement('section');assignmentsPanel.id='txn-panel-assignments';assignmentsPanel.setAttribute('role','tabpanel');assignmentsPanel.setAttribute('aria-labelledby','txn-tab-assignments');
+ content.insertBefore(primary,assignmentCard);content.insertBefore(allPanel,assignmentCard);content.insertBefore(assignmentsPanel,assignmentCard);
+ allPanel.append(allCard);assignmentsPanel.append(assignmentCard);setTxnPrimaryTab(txnPrimaryTab);
+}
+function setTxnPrimaryTab(tab){
+ if(!['all','assignments'].includes(tab))return;txnPrimaryTab=tab;
+ const activeId=tab==='all'?'txn-tab-all':'txn-tab-assignments';
+ document.querySelectorAll('.txn-primary-tabs [role="tab"]').forEach(button=>{const active=button.id===activeId;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+ const all=document.getElementById('txn-panel-all'),assignments=document.getElementById('txn-panel-assignments');
+ if(all)all.hidden=tab!=='all';if(assignments)assignments.hidden=tab!=='assignments';if(tab==='assignments')renderStaffAssignments();
+}
+function txnPrimaryTabKeydown(event){const buttons=[...document.querySelectorAll('.txn-primary-tabs [role="tab"]')],current=buttons.indexOf(event.target);if(current<0)return;let next;if(event.key==='ArrowRight')next=(current+1)%buttons.length;else if(event.key==='ArrowLeft')next=(current+buttons.length-1)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;event.preventDefault();buttons[next].click();buttons[next].focus();}
+async function openTransactionTabFromNotification(tab){if(state_view!=='transactions')await navigate('transactions');setTxnPrimaryTab(tab);}
+async function openTransactionFromNotification(id){await openTransactionTabFromNotification('all');openTxnDetail(id);}
+async function openAssignmentFromNotification(kind,id){if(kind==='transaction')return openTransactionFromNotification(id);await openTransactionTabFromNotification('assignments');if(kind==='appointment')openApptDetail(id,true);else if(kind==='queue')openQueueVisitDetail(id);}
+function txnFilteredRows(db,{owner=true,status=true,search=true,processing=true}={}){
+ let rows=[...txnScope(db)].sort((a,b)=>b.createdAt-a.createdAt);
+ if(owner&&txnFilter==='my')rows=rows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id);
+ if(search){const query=(document.getElementById('txnSearch')?.value||'').trim().toLocaleLowerCase();if(query)rows=rows.filter(record=>{if(isTxnLocked(record))return String(record.code||'').toLocaleLowerCase().includes(query);return [record.name,record.code,record.visitId].some(value=>String(value||'').toLocaleLowerCase().includes(query));});}
+ if(processing&&typeof artaFilter!=='undefined'&&artaFilter!=='all')rows=rows.filter(record=>(artaItem('transaction',record.id)?.state||'unavailable')===artaFilter);
+ if(status&&txnStatusFilter!=='all'){
+  if(txnStatusFilter==='document:preparing')rows=rows.filter(record=>record.pickupStatus==='Preparing');
+  else if(txnStatusFilter==='document:ready')rows=rows.filter(record=>record.pickupStatus==='Ready');
+  else if(txnStatusFilter.startsWith('transaction:'))rows=rows.filter(record=>requestStatusLabel(record)===txnStatusFilter.slice('transaction:'.length));
+ }
+ return rows;
+}
+function transactionStatusOptions(db){
+ const base=txnFilteredRows(db,{status:false}),count=predicate=>base.filter(predicate).length;
+ return `<option value="all">All statuses (${base.length})</option><optgroup label="Transaction status">${TXN_STATUSES.map(status=>`<option value="transaction:${escapeHtml(status)}">${escapeHtml(status)} (${count(record=>requestStatusLabel(record)===status)})</option>`).join('')}</optgroup><optgroup label="Document status"><option value="document:preparing">In Progress (documents) (${count(record=>record.pickupStatus==='Preparing')})</option><option value="document:ready">For Release (${count(record=>record.pickupStatus==='Ready')})</option></optgroup>`;
+}
+function txnAppliedFilterCount(){return Number(Boolean(RANGES.txn.from||RANGES.txn.to))+Number(!!txnServiceFilter)+Number(txnStatusFilter!=='all')+Number(typeof artaFilter!=='undefined'&&artaFilter!=='all');}
+function updateTxnFilterCount(){const node=document.getElementById('txnFilterCount');if(!node)return;const count=txnAppliedFilterCount();node.textContent=String(count);node.hidden=!count;}
+function syncTxnFilterDraft(){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo'),service=document.getElementById('txnSvcSelect'),status=document.getElementById('txnStatusSelect'),processing=document.getElementById('txnArtaSelect');if(!from||!to)return;from.value=RANGES.txn.from||'';to.value=RANGES.txn.to||'';if(service)service.value=txnServiceFilter||'';if(status)status.value=txnStatusFilter;if(processing)processing.value=typeof artaFilter==='undefined'?'all':artaFilter;syncTxnDraftDateBounds();}
+function syncTxnDraftDateBounds(changed){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;if(from.value&&to.value&&from.value>to.value){if(changed==='from')to.value=from.value;else from.value=to.value;}from.max=to.value||'';to.min=from.value||'';}
+function resetTxnFilterDraft(){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo'),service=document.getElementById('txnSvcSelect'),status=document.getElementById('txnStatusSelect'),processing=document.getElementById('txnArtaSelect');if(from)from.value='';if(to)to.value='';if(service)service.value='';if(status)status.value='all';if(processing)processing.value='all';syncTxnDraftDateBounds();}
+function applyTxnFilters(){const popover=document.querySelector('.txn-filter-popover'),from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;syncTxnDraftDateBounds();RANGES.txn={from:from.value||'',to:to.value||''};txnServiceFilter=document.getElementById('txnSvcSelect')?.value||undefined;txnStatusFilter=document.getElementById('txnStatusSelect')?.value||'all';artaFilter=document.getElementById('txnArtaSelect')?.value||'all';txnPage=1;if(popover)popover.open=false;renderTxnTable();}
+function setTxnService(key) { txnServiceFilter = key || undefined; txnPage=1; renderTxnCard(true); }
+function setTxnFilter(f) {
+ if(f==='preparing'){txnStatusFilter='document:preparing';txnPage=1;renderTxnTable();return;}
+ if(f==='ready'){txnStatusFilter='document:ready';txnPage=1;renderTxnTable();return;}
+ if(TXN_STATUSES.includes(f)){txnStatusFilter='transaction:'+f;txnPage=1;renderTxnTable();return;}
+ txnFilter=f==='my'?'my':'all';txnPage=1;
+ document.querySelectorAll('#txnOwnerNav button').forEach(button=>{const active=button.dataset.f===txnFilter;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));});renderTxnTable();
+}
+function setTxnStatusFilter(value){txnStatusFilter=value||'all';txnPage=1;renderTxnTable();}
+function changeTxnPage(page){txnPage=Math.max(1,page);renderTxnTable();}
+async function openPendingDocuments() { navigate('transactions'); RANGES.txn={from:'',to:''};txnServiceFilter=undefined;txnPrimaryTab='all';txnFilter='all';txnStatusFilter='document:preparing';txnPage=1;staffViewMemory.transactions={fields:{},txnFilter:'all',txnStatusFilter:'document:preparing',txnPage:1,txnServiceFilter:undefined,txnPrimaryTab:'all'};await renderTransactions(); }
+function txnProcessingStatusText(item){
+ if(!item)return '';
+ if(item.state==='unavailable'){
+  const reason=String(item.timing?.reason||'').trim();
+  if(/^(?:no processing time (?:is )?set|processing time (?:is )?(?:not set|missing|unconfigured))\.?$/i.test(reason))return 'No processing time set';
+  return 'Unavailable';
+ }
+ if(item.timing?.status==='calculated'&&item.timing.completedAt&&typeof item.timing.overdue==='boolean')return item.timing.overdue?'Completed Beyond Deadline':'Completed Within Deadline';
+ const label=ArtaTiming.label(item.state);return label==='Processing Status Unavailable'?'Unavailable':label;
+}
 function renderTxnTable() {
   const body = document.getElementById('txnBody');
   if (!body) return;
-  const db = loadDB(), q = (document.getElementById('txnSearch')?.value || '').toLowerCase(), showService = !txnServiceFilter;
-  let rows = [...txnScope(db)].sort((a, b) => b.createdAt - a.createdAt);
-  if (txnFilter !== 'all') rows = rows.filter(r => txnFilter==='preparing'?r.pickupStatus==='Preparing':txnFilter==='ready'?r.pickupStatus==='Ready':r.status === txnFilter);
-  if (q) rows = rows.filter(r => isTxnLocked(r) ? r.code.toLowerCase().includes(q) : (r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.visitId || '').toLowerCase().includes(q)));
-  body.innerHTML = rows.length ? rows.map((r, i) => {
+  const db = loadDB(), showService = !txnServiceFilter, allOwnerRows=txnFilteredRows(db,{owner:false}),rows=txnFilteredRows(db),count=rows.length;
+  const ownerAll=document.querySelector('[data-owner-count="all"]'),ownerMine=document.querySelector('[data-owner-count="my"]');if(ownerAll)ownerAll.textContent=String(allOwnerRows.length);if(ownerMine)ownerMine.textContent=String(allOwnerRows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id).length);
+  document.querySelectorAll('#txnOwnerNav button').forEach(button=>{const active=button.dataset.f===txnFilter;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));});
+  const statusSelect=document.getElementById('txnStatusSelect');if(statusSelect){const popover=document.querySelector('.txn-filter-popover'),draftValue=popover?.open?statusSelect.value:txnStatusFilter;statusSelect.innerHTML=transactionStatusOptions(db);statusSelect.value=draftValue;if(![...statusSelect.options].some(option=>option.value===draftValue)){if(!popover?.open){txnStatusFilter='all';statusSelect.value='all';}else statusSelect.value=txnStatusFilter;}}
+  const pages=Math.max(1,Math.ceil(count/TXN_PAGE_SIZE));txnPage=Math.min(txnPage,pages);const start=(txnPage-1)*TXN_PAGE_SIZE,visible=rows.slice(start,start+TXN_PAGE_SIZE);
+  body.innerHTML = visible.length ? visible.map((r, i) => {
     const locked = isTxnLocked(r), files = txnRequirements(db, r);
-    return `<tr><td class="row-num">${i + 1}</td>
+    const processingText=!locked&&typeof artaItem==='function'?txnProcessingStatusText(artaItem('transaction',r.id)):'';
+    return `<tr><td class="row-num">${start+i + 1}</td>
     <td class="mono">${r.code}</td>
     <td class="transaction-requestor">${locked ? '&mdash;' : escapeHtml(r.name)}</td>
     <td class="mono">${locked||!r.idNumber?'&mdash;':escapeHtml(r.idNumber)}</td>
     ${showService ? `<td>${serviceLabel(db, r.service)}</td>` : ''}
     <td>${locked ? '<span class="muted">&mdash;</span>' : (r.visitId ? `<span class="mono" style="font-size:.72rem;">${escapeHtml(r.visitId)}</span>${r.queueNumber ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(r.queueNumber)} &middot; ${escapeHtml(r.entryMethod || '')}</div>` : (r.entryMethod ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(r.entryMethod)}</div>` : '')}` : '<span class="muted" style="font-size:.76rem;">&mdash;</span>')}</td>
     <td>${locked ? '<span class="muted">&mdash;</span>' : (files.length ? `<span class="pill pill-gold">${files.length}</span>` : '<span class="muted" style="font-size:.76rem;">&mdash;</span>')}</td>
-    <td>${documentDeliveryFormatCell(r,locked)}</td><td>${documentDeliveryStatusCell(r,locked)}</td><td>${statusPill(r.status)} ${escalationPill(r.escalation)}</td><td class="muted">${fmtDateTime(r.createdAt)}</td>
-    <td class="act-cell appointment-action-cell">${locked ? `<button type="button" class="icon-btn kebab-btn" title="Request or unlock confidential access" aria-label="Request or unlock confidential access" data-record-id="${escapeHtml(r.id)}" onclick="openTxnDetail(this.dataset.recordId)">${icon('lock',16)}</button>` : `<button class="icon-btn kebab-btn" title="Actions" aria-haspopup="true" onclick="toggleKebab(event,'${r.id}')">${icon('dots', 16)}</button>
+    <td>${documentDeliveryFormatCell(r,locked)}</td><td>${documentDeliveryStatusCell(r,locked)}</td><td>${statusPill(requestStatusLabel(r))}${processingText?`<div class="muted txn-processing-subtext">${escapeHtml(processingText)}</div>`:''}</td><td>${statusPill(r.status)} ${escalationPill(r.escalation)}</td><td class="muted">${fmtDateTime(r.createdAt)}</td>
+    <td class="act-cell appointment-action-cell">${locked ? `<button type="button" class="icon-btn kebab-btn" title="Request access to confidential files" aria-label="Request access to confidential files" data-record-id="${escapeHtml(r.id)}" onclick="openTxnDetail(this.dataset.recordId)">${icon('lock',16)}</button>` : `<button class="icon-btn kebab-btn" title="Actions" aria-haspopup="true" onclick="toggleKebab(event,'${r.id}')">${icon('dots', 16)}</button>
       <div class="kebab-menu" id="kebab_${r.id}" hidden>
-        <button class="kebab-item" onclick="closeKebabs();openTxnDetail('${r.id}')">${icon('eye',14)} View</button>${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus!=='Ready' && r.pickupStatus!=='Claimed' ? `<button class="kebab-item" data-pickup-id="${escapeHtml(r.id)}" onclick="closeKebabs();pickupRecordAction(this.dataset.pickupId,'Ready')">${icon('checkin',14)} Mark ready</button>` : ''}${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus==='Ready' && r.deliveryFormat==='digital' && !['Queued','Sent'].includes(r.digitalDeliveryStatus) ? `<button class="kebab-item" data-record-id="${escapeHtml(r.id)}" onclick="closeKebabs();sendDigitalDocument(this.dataset.recordId)">${icon('download',14)} ${r.digitalDeliveryStatus==='Failed'?'Retry sending':'Send soft copy'}</button>` : ''}<button class="kebab-item" onclick="closeKebabs();printTransaction('${r.id}')">${icon('print',14)} Print report</button></div>`}</td></tr>`;
-  }).join('') : `<tr class="empty-row"><td colspan="${showService ? 12 : 11}">${db.transactions.length?'No transactions match these filters.':'No transactions yet.'}</td></tr>`;
+        <button class="kebab-item" onclick="closeKebabs();openTxnDetail('${r.id}')">${icon('eye',14)} View</button>${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus!=='Ready' && r.pickupStatus!=='Claimed' ? `<button class="kebab-item" data-pickup-id="${escapeHtml(r.id)}" onclick="closeKebabs();pickupRecordAction(this.dataset.pickupId,'Ready')">${icon('checkin',14)} Mark as Ready for Release</button>` : ''}${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus==='Ready' && r.deliveryFormat==='digital' && !['Queued','Processing','Uncertain','Sent'].includes(r.digitalDeliveryStatus) ? `<button class="kebab-item" data-record-id="${escapeHtml(r.id)}" onclick="closeKebabs();sendDigitalDocument(this.dataset.recordId)">${icon('download',14)} ${r.digitalDeliveryStatus==='Failed'?'Retry sending':'Send soft copy'}</button>` : ''}<button class="kebab-item" onclick="closeKebabs();printTransaction('${r.id}')">${icon('print',14)} Print report</button></div>`}</td></tr>`;
+  }).join('') : `<tr class="empty-row"><td colspan="${showService ? 13 : 12}">${db.transactions.length?'No transactions match these filters.':'No transactions yet.'}</td></tr>`;
+  const pagination=document.getElementById('txnPagination');if(pagination)pagination.innerHTML=count?`<span>${start+1}–${Math.min(start+TXN_PAGE_SIZE,count)} of ${count} records</span><div><button type="button" class="pagination-icon-button" ${txnPage<=1?'disabled':''} onclick="changeTxnPage(${txnPage-1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${txnPage} / ${pages}</span><button type="button" class="pagination-icon-button" ${txnPage>=pages?'disabled':''} onclick="changeTxnPage(${txnPage+1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`:`<span>0 records</span>`;
+  updateTxnFilterCount();
 }
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); }
+function runTransactionDetailMenuAction(button){
+  const id=button?.dataset.recordId,action=button?.dataset.action;if(!id||!action)return;
+  closeKebabs();
+  const actions={timing:()=>reportArtaCorrection('transaction',id),delay:()=>recordArtaDelay('transaction',id),extension:()=>requestArtaExtension('transaction',id),delivery:()=>reconcileDigitalDelivery(id)};
+  actions[action]?.();
+}
 function toggleKebab(ev, id) {
   ev.stopPropagation();
-  const menu = document.getElementById('kebab_' + id), wasOpen = !!menu && !menu.hidden;
+  const trigger=ev.currentTarget,menu = document.getElementById('kebab_' + id), wasOpen = !!menu && !menu.hidden;
   closeKebabs();
   if (!menu || wasOpen) return;
   menu.hidden = false;
+  trigger.setAttribute('aria-expanded','true');
   const b = ev.currentTarget.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
   menu.style.left = Math.max(8, b.right - w) + 'px';
   menu.style.top = (b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + 'px';
@@ -1968,12 +2139,19 @@ window.addEventListener('resize', closeKebabs);
 function openTxnDetail(id) {
   const db = loadDB(), r = db.transactions.find(x => x.id === id);
   if (!r) return;
-  if (isTxnLocked(r)) { requireConfUnlock(r, () => openTxnDetail(id)); return; }
+  if (isTxnLocked(r)) { requestConfidentialFileAccess(r, () => openTxnDetail(id)); return; }
   const sensitive = isConfidentialTxn(r), linkedQueue = r.queueId ? db.queues.find(x => x.id === r.queueId) : null, linkedAppt = r.appointmentId ? db.appointments.find(x => x.id === r.appointmentId) : null;
   const files = txnRequirements(db, r), isVisit = !!(linkedQueue || r.visitId), canEscalate = r.permissions?.editCase===true && ESCALATABLE_SERVICES.includes(r.service);
+  const assignment=assignmentForTransaction(id);
+  const canUpdateRequestStatus=r.shared&&r.permissions?.editCase===true&&['Not recorded','Pending','Under Review','Awaiting Compliance','In Progress',...(globalThis.window?.UniServeLifecycleIntegration?['Approved','For Release']:[])].includes(requestStatusLabel(r));
+  const canRecordReceipt=r.shared&&r.permissions?.editCase===true;
+  const timingMenuActions=[
+    ...(r.shared&&r.permissions?.editCase===true?[{key:'timing',label:'Report timing evidence',icon:'clock'},{key:'delay',label:'Document delay',icon:'calendar'},{key:'extension',label:'Request extension',icon:'log'}]:[]),
+    ...(r.shared&&r.permissions?.editCase===true&&r.deliveryFormat==='digital'&&['Queued','Processing','Uncertain','Failed','Sent'].includes(r.digitalDeliveryStatus)?[{key:'delivery',label:'Review delivery',icon:'eye'}]:[])
+  ];
   const buttons = [
-    ...(sensitive ? [{ label: 'Lock Again', cls: 'btn-ghost', action: () => { lockConfTxn(id); toast('Record locked.', 'ok'); } }] : []),
-    ...(canEscalate ? [{ label: 'Save', cls: 'btn-primary', action: async () => {
+    ...(assignment&&!assignment.assignedId ? [{label:'Accept transaction',cls:'btn-primary',action:()=>acceptStaffAssignment(assignment.kind,assignment.id,assignment.revision)}] : []),
+    ...(canEscalate ? [{ label: 'Save', cls: assignment&&!assignment.assignedId ? 'btn-ghost' : 'btn-primary', action: async () => {
       const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), notesField=document.getElementById('caseNotesField');
       const caseStatus=document.getElementById('mTxCaseStatus').value,finished=['Resolved','Closed'].includes(caseStatus),actionChoice=document.getElementById('caseAction').value,nextAction=finished?'':actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
       if(!finished&&!nextAction){toast('Select or enter the next action.','err');return;}
@@ -1984,18 +2162,39 @@ function openTxnDetail(id) {
     } }] : [])];
   openModal(`${r.code}`, `
     <div class="transaction-detail"><div class="staff-record-context"><strong>${escapeHtml(r.name || 'Visitor')}</strong><span class="mono">${escapeHtml(r.visitId || r.code || r.id)}</span><span>${statusPill(r.status)}</span></div>
-    ${sensitive ? `<p class="field-hint" style="margin-bottom:12px;">Access expires automatically after 5 minutes.</p>` : ''}
     ${r.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} This visit was originally flagged as a possible duplicate active visit.</div>` : ''}
+    <div class="txn-detail-section-head txn-detail-section-head-first"><h4 class="staff-detail-heading">Service request</h4>${canUpdateRequestStatus?`<button type="button" class="btn btn-arta-outline btn-sm txn-detail-inline-action" onclick="editServiceRequestStatus('${escapeHtml(id)}')">Update status</button>`:''}</div>
+    <div class="kv"><span>Service request status</span><span>${escapeHtml(requestStatusLabel(r))}</span></div>${r.requestStatusReason?`<div class="kv"><span>Request status note</span><span>${escapeHtml(r.requestStatusReason)}</span></div>`:''}
     ${r.caseStatus?`<div class="kv"><span>Case status</span><span>${escapeHtml(r.caseStatus)}</span></div>`:''}
     ${linkedQueue&&linkedQueue.status!==r.status?`<div class="kv"><span>Visit status</span><span>${queueStatusPill(linkedQueue.status)}</span></div>`:''}
+    <h4 class="staff-detail-heading">Properties</h4>
+    <div class="kv"><span>Reference number</span><span>${escapeHtml(r.code || r.id)}</span></div>
+    <div class="kv"><span>Client type</span><span>${escapeHtml(r.type || 'Not recorded')}</span></div>
+    <div class="kv"><span>Source</span><span>${escapeHtml(r.entryMethod || 'Not recorded')}</span></div>
+    <div class="kv"><span>Transaction type</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.classification) : 'Not set'}</span></div>
+    <div class="kv"><span>Processing time</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.processingTime+' '+r.artaSnapshot.processingUnit) : 'Not set'}</span></div>
+    <div class="kv"><span>Personnel</span><span>${escapeHtml(assignment?.assignedName || 'Unassigned')}</span></div>
+    <div class="txn-detail-section-head"><h4 class="staff-detail-heading">Receipt information</h4>${canRecordReceipt?`<button type="button" class="btn btn-arta-outline btn-sm txn-detail-inline-action" onclick="recordCanonicalReceipt('transaction','${escapeHtml(id)}')">Record receipt</button>`:''}</div>
+    <div class="kv"><span>Record received</span><span>${r.receivedAt ? fmtDateTime(r.receivedAt) : 'Not recorded'}</span></div>
+    <div class="kv"><span>Requirements</span><span>${r.requirementsVerification ? (r.requirementsVerification.ready ? 'Verified' : 'Incomplete') : 'Not recorded'}</span></div>
+    <div class="kv"><span>Payment requirement</span><span>${escapeHtml(({required:'Required',not_required:'Not required',unverified:'Not verified'})[r.artaSnapshot?.paymentRequirement]||'Not verified')}</span></div>
+    ${(r.artaEvidenceHistory||[]).filter(e=>e.transferRevision===(r.transferRevision||0)).map(e=>`<div class="kv"><span>${e.kind==='payment'?'Payment received':e.kind==='acceptance'?'Service accepted':'Complete requirements received'}</span><span>${escapeHtml(fmtDateTime(e.eventAt))}</span></div>`).join('')}
+    ${r.derivedRequirementsReceivedAt&&!(r.artaEvidenceHistory||[]).some(e=>e.transferRevision===(r.transferRevision||0)&&e.eventAt===r.derivedRequirementsReceivedAt)?`<div class="kv"><span>Requirements received</span><span>${escapeHtml(fmtDateTime(r.derivedRequirementsReceivedAt))} (from current receipt evidence)</span></div>`:''}
+    <div class="txn-detail-section-head"><h4 class="staff-detail-heading">Processing information</h4>${timingMenuActions.length?`<div class="txn-detail-overflow"><button type="button" class="btn btn-arta-outline btn-sm txn-detail-actions-trigger" title="Processing information actions" aria-label="Processing information actions" aria-haspopup="true" aria-expanded="false" onclick="toggleKebab(event,'txn_detail_${String(id).replace(/[^a-zA-Z0-9_-]/g,'_')}')"><span>Actions</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="kebab-menu" id="kebab_txn_detail_${String(id).replace(/[^a-zA-Z0-9_-]/g,'_')}" hidden>${timingMenuActions.map(action=>`<button type="button" class="kebab-item" data-record-id="${escapeHtml(id)}" data-action="${action.key}" onclick="runTransactionDetailMenuAction(this)">${icon(action.icon,14)} ${escapeHtml(action.label)}</button>`).join('')}</div></div>`:''}</div><div id="artaTimingDetails">${UniServeUX.loadingStatus('Loading processing information')}</div>
     <h4 class="staff-detail-heading">Visitor details</h4>
     <div class="kv"><span>Requestor</span><span>${escapeHtml(requestorLabel(r.name, r.type))}</span></div>
     ${r.idNumber ? `<div class="kv"><span>ID Number</span><span>${escapeHtml(r.idNumber)}</span></div>` : ''}
     ${r.section ? `<div class="kv"><span>Section / Org</span><span>${escapeHtml(r.section)}</span></div>` : ''}
     <h4 class="staff-detail-heading">Service details</h4><div class="kv"><span>Service</span><span>${serviceLabel(db, r.service)}</span></div>
-    ${r.pickupStatus ? `<div class="kv"><span>Document pickup</span><span>${escapeHtml(r.pickupStatus==='Preparing'?'For preparation':r.pickupStatus==='Ready'?'Ready for pickup':'Claimed')}</span></div>` : ''}
+    ${r.pickupStatus ? `<div class="kv"><span>Document pickup</span><span>${escapeHtml(documentPickupLabel(r.pickupStatus))}</span></div>` : ''}
     ${r.deliveryFormat?`<div class="kv"><span>Delivery format</span><span>${r.deliveryFormat==='digital'?'Soft copy by email':'Hard copy at OSS'}</span></div>`:''}
     ${r.digitalDeliveryStatus?`<div class="kv"><span>Soft-copy delivery</span><span>${escapeHtml(r.digitalDeliveryStatus)}</span></div>`:''}
+    ${r.digitalDeliveryQueuedAt?`<div class="kv"><span>Delivery initiated</span><span>${fmtDateTime(r.digitalDeliveryQueuedAt)} · ${escapeHtml(r.digitalDeliveryInitiatedByName||'Not recorded')}</span></div>`:''}
+    ${r.digitalDeliverySentAt?`<div class="kv"><span>Sent at</span><span>${fmtDateTime(r.digitalDeliverySentAt)}</span></div>`:''}
+    ${r.digitalDeliverySentVerifiedAt?`<div class="kv"><span>Sending verified</span><span>${fmtDateTime(r.digitalDeliverySentVerifiedAt)}</span></div>`:''}
+    ${r.digitalDeliveryReceivedAt?`<div class="kv"><span>Receipt confirmed</span><span>${fmtDateTime(r.digitalDeliveryReceivedAt)}</span></div>`:''}
+    ${r.serviceFulfilledAt?`<div class="kv"><span>Service fulfilled</span><span>${fmtDateTime(r.serviceFulfilledAt)}</span></div>`:''}
+    ${r.digitalDeliveryHistory?.length?`<h5 class="record-subheading">Delivery history</h5>${r.digitalDeliveryHistory.map(e=>`<div class="kv"><span>${escapeHtml(e.action||e.status)} · ${fmtDateTime(e.at)}</span><span>${escapeHtml(e.actor||'System')}${e.reason?' — '+escapeHtml(e.reason):''}${e.evidence?' · '+escapeHtml(e.evidence):''}</span></div>`).join('')}`:''}
     ${r.pickupStatus==='Ready' ? `<div class="kv"><span>Pickup notification</span><span>${escapeHtml(pickupEmailLabel(r.pickupEmailStatus)||(r.email?'Email not queued':'No email address'))}</span></div>` : ''}
     ${!isVisit && r.details ? `<div class="kv"><span>Details</span><span style="max-width:260px; text-align:right;">${escapeHtml(r.details)}</span></div>` : ''}
 
@@ -2009,18 +2208,92 @@ function openTxnDetail(id) {
     ${linkedQueue ? `<div class="kv"><span>Entry Method</span><span>${linkedQueue.number ? `<span class="pill pill-info">${escapeHtml(linkedQueue.number)}</span> ` : ''}${escapeHtml(entryMethodLabel(linkedQueue))}</span></div>` : ''}
     ${linkedAppt ? `<div class="kv"><span>Appointment</span><span>${escapeHtml(linkedAppt.code)}${linkedAppt.date ? ` &middot; ${linkedAppt.date} ${escapeHtml(UniServeUX.timeLabel(linkedAppt.time))}` : ''}</span></div>` : ''}
     <h4 class="staff-detail-heading">Documents</h4>
-    <div class="field"><label>Uploaded Requirements</label>${attachListHtml(files)}</div>
+    <div class="field"><label>Uploaded Requirements</label>${attachListHtml(files,'No files uploaded.',{sourceType:'transaction',recordId:r.id,reference:r.code||r.visitId||r.id})}</div>
     <h4 class="staff-detail-heading">History</h4>
     ${typeof flowServiceHistory==='function'?flowServiceHistory(r.serviceHistory):''}
     ${feedbackReadoutHtml(linkedQueue)}
     ${r.firstVisit ? `<h5 class="record-subheading">First visit</h5>${timelineBlockHtml(r.firstVisit,linkedAppt,false)}` : linkedQueue ? timelineBlockHtml(linkedQueue, linkedAppt) : ''}
-    ${r.pickupStatus?`<h5 class="record-subheading">Pickup visit</h5>${r.pickupVisit?`<div class="kv"><span>Visit ID</span><span class="mono">${escapeHtml(r.pickupVisit.visitId||'—')}</span></div><div class="kv"><span>Queue number</span><span class="mono">${escapeHtml(r.pickupVisit.number||'—')}</span></div><div class="kv"><span>Visit status</span><span>${escapeHtml(r.pickupVisit.status||'—')}</span></div>${timelineBlockHtml(r.pickupVisit,null,false)}${r.pickupStatus==='Claimed'&&r.pickupClaimedBy?`<div class="kv"><span>Released by</span><span>${escapeHtml(r.pickupClaimedBy)}</span></div>`:''}${r.pickupStatus==='Claimed'&&r.pickupIdentityCheck?`<div class="kv"><span>ID checked</span><span>${escapeHtml(r.pickupIdentityCheck)}</span></div>`:''}`:'<p class="field-hint">No pickup visit recorded.</p>'}`:''}
+    ${r.pickupStatus?`<h5 class="record-subheading">Pickup visit</h5>${r.pickupVisit?`<div class="kv"><span>Visit ID</span><span class="mono">${escapeHtml(r.pickupVisit.visitId||'—')}</span></div><div class="kv"><span>Queue number</span><span class="mono">${escapeHtml(r.pickupVisit.number||'—')}</span></div><div class="kv"><span>Visit status</span><span>${escapeHtml(UniServeUX.visitStatus(r.pickupVisit)||'—')}</span></div>${timelineBlockHtml(r.pickupVisit,null,false)}${r.pickupStatus==='Claimed'&&r.pickupClaimedBy?`<div class="kv"><span>Released by</span><span>${escapeHtml(r.pickupClaimedBy)}</span></div>`:''}${r.pickupStatus==='Claimed'&&r.pickupIdentityCheck?`<div class="kv"><span>ID checked</span><span>${escapeHtml(r.pickupIdentityCheck)}</span></div>`:''}`:'<p class="field-hint">No pickup visit recorded.</p>'}`:''}
     ${r.waitingTimeMin != null || r.serviceTimeMin != null || r.totalTimeMin != null ? timeMetricsGrid(r.waitingTimeMin, r.serviceTimeMin, r.totalTimeMin) : ''}
 
     ${caseWorkflowHtml(r,canEscalate)}
     </div>`, buttons);
   if(canEscalate)loadVisitOwners('caseOwner',r.caseOwnerId||currentUser.id);
+  if(r.shared && window.ArtaTiming){const target=document.getElementById('artaTimingDetails');if(target)ArtaTiming.load(target,'transaction',id,(...args)=>SharedAppointments.request(...args),typeof artaItem==='function'?artaItem('transaction',id)?.state:null);}
   if (sensitive) { const m = document.getElementById('activeModal'); if (m) m.dataset.conf = id; }
+}
+async function reportArtaCorrection(kind,id){
+ const path='/deadline-corrections/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;
+ try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
+ if(data.request){toast('A correction request is already pending.','warn');return;}
+ if(!data.original||!data.evidence.length){toast('An original deadline and recorded receipt evidence are required.','warn');return;}
+ openModal('Report timing evidence','<p class="field-hint">Report a calculation error for Super Admin review. Formal processing-period extensions are handled separately.</p><div class="field"><label for="artaCorrectionEvidence">Recorded receipt evidence</label><select id="artaCorrectionEvidence">'+data.evidence.map((e,i)=>'<option value="'+i+'">'+escapeHtml((e.kind||'Receipt')+' — '+(e.eventAt||'Time unavailable')+' — '+(e.evidence||''))+'</option>').join('')+'</select></div><div class="field"><label for="artaCorrectionReason">Reason</label><textarea id="artaCorrectionReason" maxlength="500"></textarea></div><div class="field"><label for="artaCorrectionSupport">Supporting evidence</label><textarea id="artaCorrectionSupport" maxlength="1000"></textarea></div>',[
+  {label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Submit report',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path,'POST',{revision:data.revision,evidenceRevision:data.evidenceRevision,evidenceIndex:Number(document.getElementById('artaCorrectionEvidence').value),reason:document.getElementById('artaCorrectionReason').value.trim(),supportingEvidence:document.getElementById('artaCorrectionSupport').value.trim()});closeModal();toast('Timing evidence reported for review.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+ ]);
+}
+async function recordArtaDelay(kind,id){
+ const path='/arta-delays/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;
+ try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
+ const history=data.history.map(h=>`<div class="kv"><span>${escapeHtml(fmtDateTime(h.recordedAt))} · ${escapeHtml(h.recordedBy)}</span><span>${escapeHtml(h.reason)}<br>${escapeHtml(h.evidence)}</span></div>`).join('');
+ openModal('Document processing delay',`<div class="transaction-detail"><p class="field-hint">Documenting a delay does not extend the deadline or resolve an overdue transaction.</p>${ArtaTiming.render(data.timing)}<h4 class="staff-detail-heading">Delay history</h4>${history||'<p class="field-hint">No delays recorded.</p>'}<div class="field"><label for="artaDelayReason">Delay reason</label><textarea id="artaDelayReason" maxlength="500"></textarea></div><div class="field"><label for="artaDelayEvidence">Supporting evidence or explanation</label><textarea id="artaDelayEvidence" maxlength="1000"></textarea></div></div>`,[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Save delay',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaDelayReason').value.trim(),evidence:document.getElementById('artaDelayEvidence').value.trim()});closeModal();toast('Delay documented.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}]);
+}
+async function requestArtaExtension(kind,id){
+ const path='/arta-extensions/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
+ const history=(data.history||[]).map(h=>`<div class="kv"><span>${escapeHtml(h.decision)} · ${escapeHtml(fmtDateTime(h.decidedAt))}</span><span>Proposed deadline: ${escapeHtml(fmtDateTime(h.request.proposedDeadline))}<br>${h.effective?'Effective':'Not effective — applicant notice requirements remain'}</span></div>`).join('');
+ const latest=data.history?.at(-1);if(latest?.decision==='approve'&&!latest.effective){openModal('Extension notice',`<div class="transaction-detail">${history}<p class="field-hint">Notice status: ${escapeHtml(latest.noticeStatus||'not sent')}. The original or corrected deadline remains in force until the required evidence is confirmed.</p></div>`,[{label:'Close',cls:'btn-ghost',action:closeModal},{label:'Queue or retry notice',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path+'/notice','POST',{revision:data.revision});toast('Notice queued for delivery.','ok');await requestArtaExtension(kind,id);}catch(e){toast(escapeHtml(e.message),'err');}}}]);return;}
+ if(data.request){openModal('Extension request',`<p>Pending Approval. Proposed deadline: ${escapeHtml(fmtDateTime(data.request.proposedDeadline))}.</p><p class="field-hint">The existing deadline still applies.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
+ openModal('Request processing extension',`<div class="transaction-detail"><p class="field-hint">The proposed deadline is calculated using the verified service rule. Approval and a queued notice alone do not change the existing deadline.</p>${history}<div class="field"><label for="artaExtensionReason">Reason</label><textarea id="artaExtensionReason" maxlength="500"></textarea></div><div class="field"><label for="artaExtensionEvidence">Supporting evidence</label><textarea id="artaExtensionEvidence" maxlength="1000"></textarea></div></div>`,[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Submit request',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaExtensionReason').value.trim(),evidence:document.getElementById('artaExtensionEvidence').value.trim()});openModal('Extension requested',`<p>Proposed deadline: ${escapeHtml(fmtDateTime(result.request.proposedDeadline))}</p><p class="field-hint">Pending review; the existing deadline still applies.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);}catch(e){toast(escapeHtml(e.message),'err');}}}]);
+}
+function recordArtaReceipt(id){
+ const r=loadDB().transactions.find(t=>t.id===id);if(!r)return;const revision=r.artaEvidenceRevision||0,current=(r.artaEvidenceHistory||[]).filter(e=>e.transferRevision===(r.transferRevision||0));const options=[];
+ const requirements=r.artaSnapshot?.requirements;
+ const noDocuments=Array.isArray(requirements)&&requirements.length===0;
+ if(!current.some(e=>e.kind==='requirements'||e.kind==='acceptance'))options.push(noDocuments?['acceptance','Service accepted; no documents required']:['requirements','Complete requirements received']);
+ if(r.artaSnapshot?.paymentRequirement==='required'&&!current.some(e=>e.kind==='payment'))options.push(['payment','Payment received']);
+ if(!options.length){toast('No receipt evidence is available to record for this service.','warn');return;}
+ openModal('Record receipt',`<div class="field"><label for="artaReceiptKind">Event</label><select id="artaReceiptKind">${options.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></div><div class="field"><label for="artaReceiptTime">Actual receipt or acceptance date and time (Philippine time)</label><input type="datetime-local" id="artaReceiptTime"></div><div class="field"><label for="artaReceiptEvidence">Supporting evidence</label><textarea id="artaReceiptEvidence" maxlength="1000" placeholder="Describe the evidence or payment reference"></textarea></div>`,[
+ {label:'Cancel',cls:'btn-arta-outline',action:()=>openTxnDetail(id)},
+ {label:'Save evidence',cls:'btn-primary',action:async()=>{const value=document.getElementById('artaReceiptTime').value;if(!value){toast('Enter the actual receipt date and time.','err');return;}try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/arta-evidence','POST',{kind:document.getElementById('artaReceiptKind').value,eventAt:new Date(value+':00+08:00').toISOString(),evidence:document.getElementById('artaReceiptEvidence').value.trim(),revision});await SharedAppointments.reloadRecords();closeModal();renderTxnTable();toast('Receipt record saved.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
+ ]);
+}
+async function recordCanonicalReceipt(kind,id){
+ let current;const path='/receipt-evidence/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);
+ try{current=await SharedAppointments.request(path);}catch(error){if(kind==='transaction'&&error.status===503){recordArtaReceipt(id);return;}toast(escapeHtml(error.message),'err');return;}
+ if(current.legacyPending){openModal('Receipt records','<p>Existing evidence must be reconciled before recording another receipt.</p>',[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Reconcile evidence',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path+'/reconcile','POST',{revision:current.revision});await recordCanonicalReceipt(kind,id);}catch(error){toast(escapeHtml(error.message),'err');}}}]);return;}
+ const active=current.history.filter(e=>e.serviceKey===current.serviceKey&&(e.transferRevision??0)===(current.transferRevision??0));
+  const options=[];const noDocuments=current.requirementsCount===0;if(!active.some(e=>e.kind==='requirements'||e.kind==='acceptance'))options.push(noDocuments?['acceptance','Service accepted; no documents required']:['requirements','Complete requirements received']);
+ if(current.paymentRequirement==='required'&&!active.some(e=>e.kind==='payment'))options.push(['payment','Payment received']);
+  const history=current.history.map(e=>'<div class="kv"><span>'+escapeHtml(e.kind==='payment'?'Payment received':e.kind==='acceptance'?'Service accepted; no documents required':'Complete requirements received')+' — '+escapeHtml(e.serviceKey||'Service unverified')+'</span><span>'+escapeHtml(e.eventAt?fmtDateTime(e.eventAt):'Time unverified')+'<br>'+escapeHtml(e.evidence||'Evidence unavailable')+'</span></div>').join('');
+ const warning=current.needsReview?'<p class="field-hint">Conflicting or unverified evidence requires authorized review. No value has been selected.</p>':'';
+  const corrections=current.history.map((e,i)=>({e,i})).filter(({e})=>e.serviceKey===current.serviceKey&&(e.transferRevision??0)===(current.transferRevision??0));
+ if(!options.length&&!corrections.length){openModal('Receipt records',warning+history||'<p>No receipt evidence recorded.</p>',[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
+  openModal('Receipt records',warning+history+'<div class="field"><label for="canonicalReceiptKind">Event</label><select id="canonicalReceiptKind">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+corrections.map(({e,i})=>'<option value="correction:'+i+'">Correct '+escapeHtml(e.kind==='payment'?'payment':e.kind==='acceptance'?'service acceptance':'requirements receipt')+'</option>').join('')+'</select></div><div class="field"><label for="canonicalReceiptTime">Actual receipt or acceptance date and time (Philippine time)</label><input type="datetime-local" id="canonicalReceiptTime"></div><div class="field"><label for="canonicalReceiptEvidence">Supporting evidence</label><textarea id="canonicalReceiptEvidence" maxlength="1000"></textarea></div><div class="field"><label for="canonicalReceiptReason">Reason for correction, if applicable</label><input id="canonicalReceiptReason" maxlength="500"></div>',[
+ {label:'Cancel',cls:'btn-arta-outline',action:closeModal},
+ {label:'Save evidence',cls:'btn-primary',action:async()=>{const time=document.getElementById('canonicalReceiptTime').value;if(!time){toast('Enter the actual receipt date and time.','err');return;}const choice=document.getElementById('canonicalReceiptKind').value;const correction=choice.startsWith('correction:')?Number(choice.slice(11)):null;try{await SharedAppointments.request(path,'POST',{kind:correction===null?choice:current.history[correction].kind,eventAt:new Date(time+':00+08:00').toISOString(),evidence:document.getElementById('canonicalReceiptEvidence').value.trim(),revision:current.revision,transferRevision:current.transferRevision??0,...(correction===null?{}:{correctionOf:correction,reason:document.getElementById('canonicalReceiptReason').value.trim()})});closeModal();toast('Receipt record saved.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
+ ]);
+}
+function editServiceRequestStatus(id){
+  const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
+  const choices=[['Under Review','Review'],['Awaiting Compliance','Return for Compliance'],['In Progress','Start Processing'],...(window.UniServeLifecycleIntegration?[['Approved','Approve service request'],['Declined','Disapprove service request']]:[]),['Completed','Confirm service fulfilled']];
+  openModal('Update service request','<div class="field"><label for="requestStatusChoice">Action</label><select id="requestStatusChoice">'+choices.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></div><div class="field"><label for="requestStatusReason">Note</label><textarea id="requestStatusReason" maxlength="1000" placeholder="Required for missing requirements or disapproval"></textarea></div><div class="field" id="requestFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="requestFulfillmentConfirm"><input type="checkbox" id="requestFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div>',[
+    {label:'Cancel',cls:'btn-arta-outline',action:()=>openTxnDetail(id)},
+    {label:'Save',cls:'btn-primary',action:async()=>{const status=document.getElementById('requestStatusChoice').value,confirmed=document.getElementById('requestFulfillmentConfirm');if(status==='Completed'&&!confirmed?.checked){toast('Confirm that the service has been fulfilled.','err');return;}try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/request-status','PATCH',{status,reason:document.getElementById('requestStatusReason').value.trim(),revision:record.requestStatusRevision||0,...(status==='Completed'?{fulfillmentConfirmed:confirmed.checked}:{})});await SharedAppointments.reloadRecords();closeModal();renderTxnTable();toast('Service request updated.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+  ]);
+  const statusControl=document.getElementById('requestStatusChoice'),fulfillmentField=document.getElementById('requestFulfillmentField'),fulfillmentControl=document.getElementById('requestFulfillmentConfirm'),note=document.getElementById('requestStatusReason');
+  if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Compliance'?'Explain what requirements or information remain outstanding.':statusControl.value==='Declined'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}
+}
+function reconcileDigitalDelivery(id){
+  const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
+  const status=record.digitalDeliveryStatus,choices=[];
+  if(['Queued','Processing','Uncertain','Failed'].includes(status))choices.push(['retry','Prepare a safe retry']);
+  if(['Processing','Uncertain'].includes(status))choices.push(['sent','Confirm transmission']);
+  if(status==='Sent'&&!record.digitalDeliveryReceivedAt)choices.push(['receipt','Record applicant receipt']);
+  if(status==='Sent'&&!record.serviceFulfilledAt)choices.push(['fulfill','Record service fulfillment']);
+  if(!choices.length){toast('No delivery action is available.','warn');return;}
+  openModal('Review digital delivery',`<p class="field-hint">Current status: ${escapeHtml(status)}. For a retry, verify the earlier worker has stopped and the document was not sent. Processing attempts can be reviewed after 10 minutes.</p><div class="field"><label for="deliveryReviewAction">Action</label><select id="deliveryReviewAction">${choices.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></div><div class="field"><label for="deliveryReviewEvidence">Evidence reference</label><textarea id="deliveryReviewEvidence" maxlength="1000" placeholder="Mail log, applicant confirmation, or other evidence"></textarea></div><div class="field"><label for="deliveryReviewReason">Reason</label><textarea id="deliveryReviewReason" maxlength="1000"></textarea></div><div class="field"><label for="deliveryReviewTime">Actual event date and time (for receipt or fulfillment)</label><input type="datetime-local" id="deliveryReviewTime"></div><label><input type="checkbox" id="deliveryReviewConfirm"> I verified the evidence and this action.</label>`,[
+    {label:'Cancel',cls:'btn-ghost',action:()=>openTxnDetail(id)},
+    {label:'Save',cls:'btn-primary',action:async()=>{const time=document.getElementById('deliveryReviewTime').value;const payload={action:document.getElementById('deliveryReviewAction').value,status,attempt:record.digitalDeliveryAttemptId||null,reason:document.getElementById('deliveryReviewReason').value.trim(),evidence:document.getElementById('deliveryReviewEvidence').value.trim(),confirmed:document.getElementById('deliveryReviewConfirm').checked,eventAt:time?new Date(time).toISOString():null};try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/digital-reconciliation','POST',payload);await SharedAppointments.reloadRecords();closeModal();renderTxnTable();toast(payload.action==='retry'?'Delivery ready to retry.':'Delivery review saved.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+  ]);
 }
 function sendDigitalDocument(id){
   const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
@@ -2032,9 +2305,9 @@ function sendDigitalDocument(id){
 function pickupRecordAction(id,status) {
   const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
   if(!['Preparing','Ready'].includes(status))return;
-  openModal(status==='Preparing'?'For preparation':'Ready for pickup',status==='Preparing'?'<p class="field-hint">Add this document to pending documents. Mark it ready when it can be collected.</p>':'<p class="field-hint">Confirm the document is ready. The visitor will be notified by email if an address is available.</p>',[
+  openModal(status==='Preparing'?'In Progress':'For Release',status==='Preparing'?'<p class="field-hint">Add this document to pending documents. Mark it ready when it can be collected.</p>':'<p class="field-hint">Confirm the document is ready. The visitor will be notified by email if an address is available.</p>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
-    {label:status==='Preparing'?'Add to pending':'Mark ready',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/pickup','PATCH',{status});await SharedAppointments.reloadRecords();closeModal();if(state_view==='transactions')renderTxnCard(true);const message=status==='Preparing'?'Document added to preparation.':(result.emailQueued?'Document ready. Notification email queued.':result.emailAvailable?'Document ready. No new email was queued.':'Document ready. No email address is available; notify the visitor another way.');toast(message,status==='Ready'&&!result.emailAvailable?'warn':'ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
+    {label:status==='Preparing'?'Start Processing':'Mark as Ready for Release',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/pickup','PATCH',{status});await SharedAppointments.reloadRecords();closeModal();if(state_view==='transactions')renderTxnCard(true);const message=status==='Preparing'?'Document processing started.':(result.emailQueued?'Document For Release. Notification email queued.':result.emailAvailable?'Document For Release. No new email was queued.':'Document For Release. No email address is available; notify the visitor another way.');toast(message,status==='Ready'&&!result.emailAvailable?'warn':'ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
   ]);
 }
 async function openPickupTransaction(id) {
@@ -2048,7 +2321,7 @@ function printTransaction(id) {
 function printTransactionSnapshot(id) {
   const db = loadDB(), r = db.transactions.find(x => x.id === id);
   if (!r) { toast('Transaction not found.', 'err'); return; }
-  if (isTxnLocked(r)) { requireConfUnlock(r, () => printTransaction(id)); return; }
+  if (isTxnLocked(r)) { requestConfidentialFileAccess(r, () => printTransaction(id)); return; }
   const sensitive = isConfidentialTxn(r), linkedQueue = r.queueId ? db.queues.find(x => x.id === r.queueId) : null, linkedAppt = r.appointmentId ? db.appointments.find(x => x.id === r.appointmentId) : null;
   const files = txnRequirements(db, r), isVisit = !!(linkedQueue || r.visitId), cg = '<colgroup><col style="width:32%"><col style="width:68%"></colgroup>';
   printInjected(`
@@ -2062,7 +2335,7 @@ function printTransactionSnapshot(id) {
     <table class="doc-form-table"><caption>II. Service Details</caption>${cg}
       <tr><th>Service</th><td>${escapeHtml(serviceLabel(db, r.service))}</td></tr>
       ${!isVisit && r.details ? `<tr><th>Details</th><td>${escapeHtml(r.details)}</td></tr>` : ''}
-      <tr><th>Status</th><td>${escapeHtml(r.status)}</td></tr>
+      <tr><th>Status</th><td>${escapeHtml(UniServeUX.statusLabel(r.status))}</td></tr>
       ${r.pickupStatus?`<tr><th>Document pickup</th><td>${escapeHtml(documentPickupLabel(r.pickupStatus))}</td></tr>${r.pickupUpdatedAt?`<tr><th>Document status updated</th><td>${fmtDateTime(r.pickupUpdatedAt)}</td></tr>`:''}${r.pickupStatus==='Claimed'&&r.pickupClaimedBy?`<tr><th>Released by</th><td>${escapeHtml(r.pickupClaimedBy)}</td></tr>`:''}${r.pickupStatus==='Claimed'&&r.pickupIdentityCheck?`<tr><th>Identity check</th><td>${escapeHtml(r.pickupIdentityCheck)}</td></tr>`:''}`:''}
       ${r.visitId ? `<tr><th>Visit ID</th><td>${escapeHtml(r.visitId)}</td></tr>` : ''}
       ${linkedQueue ? `<tr><th>Entry</th><td>${linkedQueue.number ? escapeHtml(linkedQueue.number) + ' ' : ''}(${escapeHtml(entryMethodLabel(linkedQueue))})</td></tr>` : ''}
@@ -2073,7 +2346,7 @@ function printTransactionSnapshot(id) {
       ${r.waitingTimeMin != null ? `<tr><th>Waiting Time</th><td>${fmtMinutes(r.waitingTimeMin)}</td></tr>` : ''}
       ${r.serviceTimeMin != null ? `<tr><th>Service Time</th><td>${fmtMinutes(r.serviceTimeMin)}</td></tr>` : ''}
       ${r.totalTimeMin != null ? `<tr><th>Total Visit Time</th><td>${fmtMinutes(r.totalTimeMin)}</td></tr>` : ''}</table>
-    ${r.pickupStatus?`<table class="doc-form-table"><caption>Pickup visit</caption>${cg}${r.pickupVisit?`<tr><th>Visit ID</th><td>${escapeHtml(r.pickupVisit.visitId||'—')}</td></tr><tr><th>Queue number</th><td>${escapeHtml(r.pickupVisit.number||'—')}</td></tr><tr><th>Visit status</th><td>${escapeHtml(r.pickupVisit.status||'—')}</td></tr>${[['Checked in',r.pickupVisit.checkedInAt],['Called',r.pickupVisit.calledAt],['Service started',r.pickupVisit.servingAt],['Completed',r.pickupVisit.completedAt]].map(([label,time])=>`<tr><th>${label}</th><td>${time?fmtDateTime(time):'—'}</td></tr>`).join('')}`:'<tr><th>Pickup visit</th><td>No pickup visit recorded.</td></tr>'}</table>`:''}
+    ${r.pickupStatus?`<table class="doc-form-table"><caption>Pickup visit</caption>${cg}${r.pickupVisit?`<tr><th>Visit ID</th><td>${escapeHtml(r.pickupVisit.visitId||'—')}</td></tr><tr><th>Queue number</th><td>${escapeHtml(r.pickupVisit.number||'—')}</td></tr><tr><th>Visit status</th><td>${escapeHtml(UniServeUX.visitStatus(r.pickupVisit)||'—')}</td></tr>${[['Checked in',r.pickupVisit.checkedInAt],['Called',r.pickupVisit.calledAt],['Service started',r.pickupVisit.servingAt],['Completed',r.pickupVisit.completedAt]].map(([label,time])=>`<tr><th>${label}</th><td>${time?fmtDateTime(time):'—'}</td></tr>`).join('')}`:'<tr><th>Pickup visit</th><td>No pickup visit recorded.</td></tr>'}</table>`:''}
     <table class="doc-form-table"><caption>III. Uploaded Requirements</caption>${cg}
       ${files.length ? files.map((f, i) => `<tr><th>File ${i + 1}</th><td>${escapeHtml(f.name)} &mdash; ${fmtFileSize(f.size)}</td></tr>`).join('') : `<tr><th>Files</th><td><em>No files were uploaded with this visit.</em></td></tr>`}</table>
     ${completedVisitPrintDetails(db,linkedQueue,r)}
@@ -2099,81 +2372,129 @@ function printTxnReport(serviceKey, which, includeConf) {
   if (!reportOutputActive) return authorizedReportOutput({kind:serviceKey?'service':'combined',serviceKey:serviceKey||null,includeConf:!!includeConf},()=>printTxnReport(serviceKey,which,includeConf));
   const all = db.transactions.filter(t => (!serviceKey || t.service === serviceKey) && inRange(t.createdAt, range)).sort((a, b) => a.createdAt - b.createdAt);
   const listAll = !!includeConf, confCount = listAll ? 0 : all.filter(isConfidentialTxn).length, rows = listAll ? all : all.filter(t => !isConfidentialTxn(t)), total = all.length;
-  const ORDER = ['Completed', 'Approved', 'Processing', 'Pending', 'Rejected'], sc = {}; ORDER.forEach(s => sc[s] = 0);
-  all.forEach(t => { if (sc[t.status] !== undefined) sc[t.status]++; });
-  const pct = n => total ? Math.round(n / total * 100) : 0, rate = pct(sc.Completed);
-  const walkIns = all.filter(t => t.entryMethod && t.entryMethod !== 'Scheduled').length, sched = all.filter(t => t.entryMethod === 'Scheduled').length;
-  const avgOf = k => averageReportMetric(all,k);
-  const byService = db.services.map(s => ({ label: s.label, count: all.filter(t => t.service === s.key).length })).filter(r => r.count).sort((a, b) => b.count - a.count);
   const cg = '<colgroup>'+Array.from({length:13},()=>'<col>').join('')+'</colgroup>';
   printInjected(`${reportLetterhead()}
     <div class="report-title-block"><h2>Transaction Report &mdash; ${escapeHtml(title)}</h2><div class="report-meta"><span>Period: ${period}</span><span>Generated: ${fmtDateTime(new Date())} by ${escapeHtml(currentUser.fullName)}</span></div></div>
-    ${all.some(isConfidentialTxn)?'<p class="doc-footnote"><strong>Confidential access: '+(listAll?'Unlocked for this authorized report.':'Locked. Private details are excluded; confidential records are counted only.')+'</strong></p>':''}
+    ${all.some(isConfidentialTxn)?'<p class="doc-footnote"><strong>Private details are included only for individually authorized records; other confidential records are counted without identifying details.</strong></p>':''}
     ${svc ? `<div class="rpt-section"><h3 class="rpt-h">Service Information</h3>
       <table class="doc-form-table"><colgroup><col style="width:24%"><col style="width:76%"></colgroup>
         <tr><th>Service</th><td>${escapeHtml(svc.label)}</td></tr>
         ${svc.desc ? `<tr><th>Description</th><td>${escapeHtml(svc.desc)}</td></tr>` : ''}
         <tr><th>Requirements</th><td>${svc.requirements && svc.requirements.length ? svc.requirements.map(escapeHtml).join('; ') : 'None required'}</td></tr></table></div>` : ''}
-    <div class="rpt-section"><h3 class="rpt-h">Summary</h3><div class="stat-grid rpt-stat-grid">
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Total Transactions</div><div class="rpt-stat-val">${total}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Completed</div><div class="rpt-stat-val">${sc.Completed}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Pending / Processing</div><div class="rpt-stat-val">${sc.Pending + sc.Processing}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Completion Rate</div><div class="rpt-stat-val">${rate}%</div></div></div>
-      <div class="stat-grid rpt-stat-grid">
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Walk-in / Scheduled</div><div class="rpt-stat-val" style="font-size:1.15rem;">${walkIns} / ${sched}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Avg. Waiting Time</div><div class="rpt-stat-val" style="font-size:1.15rem;">${reportDuration(avgOf('waitingTimeMin'))}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Avg. Service Time</div><div class="rpt-stat-val" style="font-size:1.15rem;">${reportDuration(avgOf('serviceTimeMin'))}</div></div>
-      <div class="rpt-stat"><div class="rpt-stat-lbl">Avg. Total Visit</div><div class="rpt-stat-val" style="font-size:1.15rem;">${reportDuration(avgOf('totalTimeMin'))}</div></div></div></div>
-    <div class="rpt-section rpt-grid-2"><div class="rpt-table-wrap"><h3 class="rpt-h">Status Breakdown</h3><table class="rpt-table"><colgroup><col style="width:50%"><col style="width:25%"><col style="width:25%"></colgroup><thead><tr><th>Status</th><th>Count</th><th>%</th></tr></thead>
-        <tbody>${ORDER.map(s => `<tr><td>${s}</td><td>${sc[s]}</td><td>${pct(sc[s])}%</td></tr>`).join('')}<tr class="rpt-total-row"><td>Total</td><td>${total}</td><td>${total ? '100%' : '0%'}</td></tr></tbody></table></div>
-      ${!svc ? `<div class="rpt-table-wrap"><h3 class="rpt-h">By Service</h3><table class="rpt-table"><colgroup><col style="width:64%"><col style="width:18%"><col style="width:18%"></colgroup><thead><tr><th>Service</th><th>Count</th><th>%</th></tr></thead>
-        <tbody>${byService.length ? byService.map(r => `<tr><td>${escapeHtml(r.label)}</td><td>${r.count}</td><td>${pct(r.count)}%</td></tr>`).join('') : '<tr class="empty-row"><td colspan="3">No transactions.</td></tr>'}</tbody></table></div>` : '<div></div>'}</div>
-    <div class="rpt-section"><h3 class="rpt-h">Document pickup</h3><p class="rpt-desc">Current document status for transactions logged in this period.</p><div class="rpt-table-wrap"><table class="rpt-table"><thead><tr><th>Status</th><th>Documents</th></tr></thead><tbody>${documentPickupCounts(all).map(([label,count])=>`<tr><td>${escapeHtml(label)}</td><td>${count}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="rpt-section"><h3 class="rpt-h">Detailed Transaction Log</h3>
-      <div class="rpt-desc">${rows.length} record${rows.length === 1 ? '' : 's'} itemized &mdash; ${period}, sorted by date logged${confCount ? ` &mdash; ${confCount} record${confCount === 1 ? '' : 's'} counted in the totals above but not listed` : ''}</div>
+      <div class="rpt-desc">${rows.length} record${rows.length === 1 ? '' : 's'} itemized &mdash; ${period}, sorted by date logged${confCount ? ` &mdash; ${confCount} confidential record${confCount === 1 ? '' : 's'} excluded from this detail table` : ''}</div>
       <div class="rpt-table-wrap"><table class="rpt-table">${cg}
         <thead><tr><th>#</th><th>Code</th><th>Name</th><th>Type</th><th>ID Number</th><th>Visit ID</th><th>Queue No.</th><th>Entry</th><th>Status</th><th>Document</th><th>Served By</th><th>Logged</th><th>Total Time</th></tr></thead>
-        <tbody>${rows.length ? rows.map((t, i) => `<tr><td class="mono">${i + 1}</td><td class="mono">${escapeHtml(t.code)}</td><td>${escapeHtml(t.name)}</td><td class="nw">${escapeHtml(t.type || '—')}</td><td class="mono">${escapeHtml(t.idNumber || '—')}${t.section ? `<br>${escapeHtml(t.section)}` : ''}</td><td class="mono">${escapeHtml(t.visitId || '—')}</td><td class="mono nw">${escapeHtml(t.queueNumber || '—')}</td><td class="nw">${escapeHtml(t.entryMethod || '—')}</td><td class="nw">${escapeHtml(t.status)}</td><td>${escapeHtml(documentPickupLabel(t.pickupStatus))}</td><td>${escapeHtml(t.servedBy || '—')}</td><td class="mono">${fmtDate(t.createdAt)}<br>${fmtTime(t.createdAt)}</td><td>${fmtMinutes(t.totalTimeMin)}</td></tr>`).join('') : `<tr class="empty-row"><td colspan="13">${confCount ? 'The records in this period are not listed.' : 'No transactions recorded for this period.'}</td></tr>`}</tbody></table></div></div>
+        <tbody>${rows.length ? rows.map((t, i) => `<tr><td class="mono">${i + 1}</td><td class="mono">${escapeHtml(t.code)}</td><td>${escapeHtml(t.name)}</td><td class="nw">${escapeHtml(t.type || '—')}</td><td class="mono">${escapeHtml(t.idNumber || '—')}${t.section ? `<br>${escapeHtml(t.section)}` : ''}</td><td class="mono">${escapeHtml(t.visitId || '—')}</td><td class="mono nw">${escapeHtml(t.queueNumber || '—')}</td><td class="nw">${escapeHtml(t.entryMethod || '—')}</td><td class="nw">${escapeHtml(UniServeUX.statusLabel(t.status))}</td><td>${escapeHtml(documentPickupLabel(t.pickupStatus))}</td><td>${escapeHtml(t.servedBy || '—')}</td><td class="mono">${fmtDate(t.createdAt)}<br>${fmtTime(t.createdAt)}</td><td>${fmtMinutes(t.totalTimeMin)}</td></tr>`).join('') : `<tr class="empty-row"><td colspan="13">${confCount ? 'The records in this period are not listed.' : 'No transactions recorded for this period.'}</td></tr>`}</tbody></table></div></div>
     ${reportSignatureBlock()}
     <p class="doc-footnote">This report was generated by the OSS UniServe system.</p>`);
   logActivity(db, currentUser, `Printed transaction report &mdash; ${escapeHtml(title)} (${total} record${total === 1 ? '' : 's'}${includeConf ? ', confidential records listed by name' : ''})`, { category: 'Transactions' });
   saveDB(db);
 }
 
-function renderFeedback() {
-  const db = loadDB(), when = q => new Date(q.completedAt || q.createdAt);
-  const rows = feedbackStats(db).rows.filter(q => inRange(when(q), RANGES.fb)).sort((a, b) => when(b) - when(a));
+function renderFeedback(refreshEvaluations = false) {
+  const db = loadDB(), when = q => new Date(q.feedback?.submittedAt || q.completedAt || q.createdAt);
+  const rows = feedbackRowsInRange(feedbackStats(db).rows, RANGES.fb).sort((a, b) => when(b) - when(a));
   const avg = rows.length ? (rows.reduce((s, q) => s + q.feedback.rating, 0) / rows.length).toFixed(1) : '—';
+  const pages = Math.max(1, Math.ceil(rows.length / FEEDBACK_PAGE_SIZE));
+  feedbackPage = Math.min(feedbackPage, pages);
+  const start = (feedbackPage - 1) * FEEDBACK_PAGE_SIZE, visibleRows = rows.slice(start, start + FEEDBACK_PAGE_SIZE);
   document.getElementById('content').innerHTML = `
-    <div class="stat-grid">
+    <div class="feedback-page-heading"><h2>Feedback</h2><div class="feedback-filter-tools"><span id="feedbackDateRange" class="feedback-date-range">${escapeHtml(feedbackRangeLabel(RANGES.fb))}</span><details class="staff-filter-popover feedback-filter-popover" ontoggle="if(this.open)syncFeedbackFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count" id="feedbackFilterCount"${RANGES.fb.from||RANGES.fb.to?'':' hidden'}>${RANGES.fb.from||RANGES.fb.to?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="feedbackDraftFrom" type="date" aria-label="From date" onchange="syncFeedbackDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="feedbackDraftTo" type="date" aria-label="To date" onchange="syncFeedbackDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetFeedbackFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyFeedbackFilters()">Apply</button></div></div></details></div></div>
+    <div class="stat-grid feedback-summary-cards">
       <div class="stat-card"><div class="lbl">Responses</div><div class="val">${rows.length}</div></div>
       <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${avg}</div></div>
       <div class="stat-card"><div class="lbl">Satisfied (4&ndash;5 stars)</div><div class="val">${rows.filter(q => q.feedback.rating >= 4).length}</div></div></div>
-    <div class="card"><div class="card-head"><div><h3>Visitor Feedback</h3><div class="desc">${escapeHtml(rangeLabel(RANGES.fb))}</div></div></div>
-      <div class="filter-bar">${dateRangeHtml('fb')}</div>
+    <section class="card feedback-section"><div class="card-head"><div><h3>Visitor Feedback</h3></div></div>
       <div class="table-wrap"><table><thead><tr><th>#</th><th>Visit</th><th>Visitor</th><th>Service</th><th>Rating</th><th>Comment</th><th>Date</th></tr></thead>
-      <tbody>${rows.length ? rows.map((q, i) => {
+      <tbody>${rows.length ? visibleRows.map((q, i) => {
         const txn = q.transactionId ? db.transactions.find(t => t.id === q.transactionId) : null, locked = !!txn && isTxnLocked(txn);
-        return `<tr><td class="row-num">${i + 1}</td><td class="mono">${escapeHtml(q.visitId || q.number)}</td><td>${escapeHtml(locked ? maskName(q.name) : (q.name || '—'))}</td><td>${escapeHtml(serviceQueueLabel(db, q))}</td>
+        return `<tr><td class="row-num">${start + i + 1}</td><td class="mono">${escapeHtml(q.visitId || q.number)}</td><td>${escapeHtml(locked ? maskName(q.name) : (q.name || '—'))}</td><td>${escapeHtml(serviceQueueLabel(db, q))}</td>
           <td><span class="fb-readout"><span class="stars">${STARS(q.feedback.rating)}</span></span></td>
           <td class="fb-comment-cell">${locked ? '<span class="muted">Hidden</span>' : (q.feedback.comment ? feedbackCommentHtml(q.id, q.feedback.comment) : '<span class="muted">&mdash;</span>')}</td><td class="muted nw">${fmtDateTime(when(q))}</td></tr>`;
-      }).join('') : '<tr class="empty-row"><td colspan="7">No feedback in this date range.</td></tr>'}</tbody></table></div></div>`;
+      }).join('') : '<tr class="empty-row"><td colspan="7">No feedback in this date range.</td></tr>'}</tbody></table></div>
+      <div id="feedbackPagination" class="assignment-pagination" aria-label="Visitor feedback pages">${renderFeedbackPagination(rows.length, start, feedbackPage, pages)}</div></section>
+    <section class="feedback-evaluations-section" aria-labelledby="feedbackEvaluationsHeading"><h2 id="feedbackEvaluationsHeading">Service Evaluations</h2><div id="feedbackEvaluations" class="feedback-evaluations-content" aria-live="polite"><div class="card card-pad" role="status">Loading service evaluations…</div></div></section>`;
+  if (typeof renderServiceEvaluations === 'function') renderServiceEvaluations('feedbackEvaluations', {...RANGES.fb}, refreshEvaluations);
+}
+
+function feedbackDateKey(value) {
+  if(!value)return '';
+  if(/^\d{4}-\d{2}-\d{2}$/.test(String(value)))return String(value);
+  const date=new Date(value);if(!Number.isFinite(date.getTime()))return '';
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+  return ['year','month','day'].map(type=>parts.find(part=>part.type===type)?.value||'').join('-');
+}
+
+function feedbackRowsInRange(rows,range) {
+  return rows.filter(row=>{
+    const key=feedbackDateKey(row.feedback?.submittedAt||row.completedAt||row.createdAt);
+    if(!key)return !range.from&&!range.to;
+    return (!range.from||key>=range.from)&&(!range.to||key<=range.to);
+  });
+}
+
+function feedbackRangeLabel(range) {
+  if(!range.from&&!range.to)return 'All dates';
+  if(range.from&&range.to&&range.from===range.to)return range.from;
+  return `${range.from||'Any date'} to ${range.to||'Any date'}`;
+}
+
+function syncFeedbackFilterDraft() {
+  const from=document.getElementById('feedbackDraftFrom'),to=document.getElementById('feedbackDraftTo');
+  if(!from||!to)return;
+  from.value=RANGES.fb.from||'';to.value=RANGES.fb.to||'';syncFeedbackDraftDateBounds();
+}
+
+function syncFeedbackDraftDateBounds(changed) {
+  const from=document.getElementById('feedbackDraftFrom'),to=document.getElementById('feedbackDraftTo');
+  if(!from||!to)return;
+  from.max=to.value||'';to.min=from.value||'';
+  if(from.value&&to.value&&from.value>to.value){if(changed==='from')to.value=from.value;else from.value=to.value;}
+}
+
+function resetFeedbackFilterDraft() {
+  const from=document.getElementById('feedbackDraftFrom'),to=document.getElementById('feedbackDraftTo');
+  if(from)from.value='';if(to)to.value='';syncFeedbackDraftDateBounds();
+}
+
+function applyFeedbackFilters() {
+  const from=document.getElementById('feedbackDraftFrom'),to=document.getElementById('feedbackDraftTo'),popover=document.querySelector('.feedback-filter-popover');
+  if(!from||!to)return;
+  syncFeedbackDraftDateBounds();RANGES.fb={from:from.value||'',to:to.value||''};feedbackPage=1;
+  if(popover)popover.open=false;
+  renderFeedback();
+}
+
+function renderFeedbackPagination(count, start, page, pages) {
+  if (!count) return '<span>0 records</span>';
+  return `<span>${start + 1}–${Math.min(start + FEEDBACK_PAGE_SIZE, count)} of ${count} records</span><div><button type="button" class="pagination-icon-button" ${page <= 1 ? 'disabled' : ''} onclick="changeFeedbackPage(${page - 1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${page} / ${pages}</span><button type="button" class="pagination-icon-button" ${page >= pages ? 'disabled' : ''} onclick="changeFeedbackPage(${page + 1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`;
+}
+
+function changeFeedbackPage(page) {
+  feedbackPage = Math.max(1, page);
+  renderFeedback();
 }
 
 function renderServicesManage() {
-  document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Service Catalog</h3></div><button class="btn btn-primary btn-sm" onclick="openServiceForm()">${icon('plus', 14)} Create service</button></div><div class="card-pad"><div class="svc-manage-grid" id="svcManageGrid"></div></div></div>`;
+  document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Service Catalog</h3></div><button class="btn btn-primary btn-sm" onclick="openServiceForm()">${icon('plus', 14)} Create service</button></div><div class="card-pad service-catalog-body"><div class="filter-bar service-catalog-toolbar"><div class="search-box">${icon('search',15)}<input id="svcManageSearch" type="search" placeholder="Search services" aria-label="Search services" value="${escapeHtml(svcManageSearch)}" oninput="svcManageSearch=this.value;renderSvcManageGrid()"></div></div><div class="svc-manage-list" id="svcManageGrid"></div></div></div>`;
   renderSvcManageGrid();
 }
+let svcManageSearch = '';
 function renderSvcManageGrid() {
   const db = loadDB(), grid = document.getElementById('svcManageGrid');
   if (!db.services.length) { grid.innerHTML = `<div class="helper-empty">${icon('folder', 30)}<p>No services yet. Create one to get started.</p></div>`; return; }
-  grid.innerHTML = db.services.map(s => `<div class="svc-manage-card">
-    <div class="top"><span class="ic">${icon(s.icon || 'home', 18)}</span><div style="display:flex; gap:6px;"><button class="icon-btn" title="Edit" onclick="openServiceForm('${s.key}')">${icon('edit', 14)}</button><button class="icon-btn" title="Delete" onclick="deleteService('${s.key}')">${icon('trash', 14)}</button></div></div>
-    <h4>${escapeHtml(s.label)}</h4><div class="desc-txt">${escapeHtml(s.desc || '')}</div>
-    <div class="req-mini">Walk-in: ${escapeHtml((s.walkinRequirements??s.requirements??[]).join(', ') || 'None')}<br>Appointment: ${escapeHtml((s.appointmentRequirements??s.requirements??[]).join(', ') || 'None')}</div>
-    ${(s.templates || []).length ? `<div class="req-mini">${icon('paperclip', 11)} ${s.templates.length} downloadable form(s)</div>` : ''}
-    ${(s.examples || []).length ? `<div class="req-mini">${icon('paperclip', 11)} ${s.examples.length} filled-out example(s)</div>` : ''}
-    <div class="req-mini mono">${countTxnForService(db, s.key)} transaction(s) logged</div></div>`).join('');
+  const query=svcManageSearch.trim().toLocaleLowerCase();
+  const services=db.services.filter(service=>`${service.label||''} ${service.desc||''}`.toLocaleLowerCase().includes(query));
+  if(!services.length){grid.innerHTML='<div class="helper-empty service-catalog-empty"><p>No matching services.</p></div>';return;}
+  grid.innerHTML = services.map(s => {
+    const count=countTxnForService(db,s.key),serviceKey=escapeHtml(s.key);
+    return `<article class="svc-manage-row">
+      <span class="ic" aria-hidden="true">${icon(s.icon || 'home', 18)}</span>
+      <div class="svc-manage-info"><h4>${escapeHtml(s.label)}</h4><p class="desc-txt">${escapeHtml(s.desc || '')}</p><span class="svc-manage-count">${count} transaction${count===1?'':'s'}</span></div>
+      <div class="svc-manage-actions"><button type="button" class="icon-btn" title="Edit service" aria-label="Edit ${escapeHtml(s.label)}" onclick="openServiceForm('${serviceKey}')">${icon('edit', 14)}</button><button type="button" class="icon-btn" title="Delete service" aria-label="Delete ${escapeHtml(s.label)}" onclick="deleteService('${serviceKey}')">${icon('trash', 14)}</button></div>
+    </article>`;
+  }).join('');
 }
 let svcFormTemplates = [];
 let svcFormExamples = [];
@@ -2189,9 +2510,18 @@ async function handleTemplateFiles(el) {
   renderSvcTplList();
 }
 function removeSvcTpl(i) { svcFormTemplates.splice(i, 1); renderSvcTplList(); }
+function serviceFileVisitTypeSelected(file,type) { return !file.visitType||file.visitType==='both'||file.visitType===type; }
+function setServiceFileVisitType(kind,index,type,checked) {
+  const files=kind==='template'?svcFormTemplates:svcFormExamples,file=files[index];if(!file)return;
+  let walkin=serviceFileVisitTypeSelected(file,'walkin'),appointment=serviceFileVisitTypeSelected(file,'appointment');
+  if(type==='walkin')walkin=checked;else if(type==='appointment')appointment=checked;
+  if(!walkin&&!appointment){toast('Choose Walk-in, Appointment, or both for this file.','err');renderSvcTplList();renderServiceExamples();return;}
+  file.visitType=walkin&&appointment?'both':walkin?'walkin':'appointment';
+}
+function serviceFileVisitOptions(file,kind,index) { return `<div class="service-file-visit-options" role="group" aria-label="Availability for ${escapeHtml(file.name)}">${[['walkin','Walk-in'],['appointment','Appointment']].map(([type,label])=>`<label class="service-file-visit-option"><input type="checkbox" value="${type}" ${serviceFileVisitTypeSelected(file,type)?'checked':''} onchange="setServiceFileVisitType('${kind}',${index},'${type}',this.checked)"><span>${label}</span></label>`).join('')}</div>`; }
 function renderSvcTplList() {
   const w = document.getElementById('svcTplList');
-  if (w) w.innerHTML = svcFormTemplates.map((t, i) => `<span class="attach-preview-chip">${icon('paperclip', 11)}<span class="fname">${escapeHtml(t.name)}</span>${Number.isFinite(t.size)?`<span class="fsize">${fmtFileSize(t.size)}</span>`:''}<button type="button" onclick="removeSvcTpl(${i})" aria-label="Remove ${escapeHtml(t.name)}">${icon('x', 11)}</button></span>`).join('');
+  if (w) w.innerHTML = svcFormTemplates.map((t, i) => `<div class="service-file-row">${icon('paperclip', 15)}<span class="service-file-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>${serviceFileVisitOptions(t,'template',i)}<button type="button" class="service-file-remove" onclick="removeSvcTpl(${i})" aria-label="Remove ${escapeHtml(t.name)}" title="Remove ${escapeHtml(t.name)}">${icon('trash', 15)}</button></div>`).join('');
 }
 async function handleServiceExamples(el) {
   const files=Array.from(el.files||[]);el.value='';
@@ -2207,7 +2537,7 @@ async function handleServiceExamples(el) {
 function removeServiceExample(index){svcFormExamples.splice(index,1);renderServiceExamples();}
 function renderServiceExamples(){
   const list=document.getElementById('svcExampleList');if(!list)return;
-  list.innerHTML=svcFormExamples.map((file,index)=>`<span class="attach-preview-chip">${icon('paperclip',11)}<span class="fname">${escapeHtml(file.name)}</span>${Number.isFinite(file.size)?`<span class="fsize">${fmtFileSize(file.size)}</span>`:''}<button type="button" onclick="removeServiceExample(${index})" aria-label="Remove ${escapeHtml(file.name)}">${icon('x',11)}</button></span>`).join('');
+  list.innerHTML=svcFormExamples.map((file,index)=>`<div class="service-file-row">${icon('paperclip',15)}<span class="service-file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>${serviceFileVisitOptions(file,'example',index)}<button type="button" class="service-file-remove" onclick="removeServiceExample(${index})" aria-label="Remove ${escapeHtml(file.name)}" title="Remove ${escapeHtml(file.name)}">${icon('trash',15)}</button></div>`).join('');
 }
 function numberServiceRequirements(textarea) {
   const value=textarea.value;
@@ -2221,60 +2551,54 @@ function numberServiceRequirements(textarea) {
   const nextCaret=numbered.slice(0,lineIndex).reduce((sum,line)=>sum+line.length+1,0)+String(lineIndex+1).length+2+contentColumn;
   textarea.setSelectionRange(nextCaret,nextCaret);
 }
+function artaServiceReadout(a) {
+  if (!a) return '<p class="service-processing-empty">No processing requirements configured.</p>';
+  const rows=[['Classification',a.classification],['Processing time',`${a.processingTime} ${a.processingUnit}`],['Service procedures',a.procedures],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
+  return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
+}
+let svcEditing = null;
 async function openServiceForm(key) {
-  const db = loadDB();
-  let editing = null;
+  const db=loadDB();let editing=null;
   if(key){
-    if(!db.services.some(s=>s.key===key)){toast('Service not found. Refresh the service list.','err');return;}
+    if(!db.services.some(service=>service.key===key)){toast('Service not found. Refresh the service list.','err');return;}
     try{
-      const result=await SharedAppointments.request('/services/'+encodeURIComponent(key));
-      editing=result.service;
+      const result=await SharedAppointments.request('/services/'+encodeURIComponent(key));editing=result.service;
       if(!editing||editing.key!==key||['templates','examples'].some(field=>!Array.isArray(editing[field]??[])||(editing[field]??[]).some(file=>typeof file.dataUrl!=='string'||!file.dataUrl)))throw Error('Service files could not be loaded. Please try again.');
       if(state_view!=='services')return;
     }catch(error){toast(escapeHtml(error.message||'Could not load the service. Please try again.'),'err');return;}
   }
-  svcFormTemplates = editing && editing.templates ? editing.templates.map(t => ({ ...t })) : [];
-  svcFormExamples = editing && editing.examples ? editing.examples.map(t => ({ ...t })) : [];
-  openModal(editing ? 'Edit service' : 'Create service', `
-    <div class="field"><label>Service Name</label><input id="mSvcLabel" value="${editing ? escapeHtml(editing.label) : ''}" placeholder="e.g. Good Moral Character"></div>
-    <div class="field"><label>Short Description</label><textarea id="mSvcDesc" placeholder="Shown as the card blurb on the visitor portal">${editing ? escapeHtml(editing.desc || '') : ''}</textarea></div>
-    <div class="field"><label for="mSvcNotice">Service announcement</label><textarea id="mSvcNotice" maxlength="1000" placeholder="Optional notice or deadline for visitors">${escapeHtml(editing?.announcement || '')}</textarea></div>
-    <div class="field"><label for="mSvcWalkinReq">Walk-in requirements</label><textarea id="mSvcWalkinReq" placeholder="One requirement per line">${escapeHtml((editing?.walkinRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div>
-    <div class="field"><label for="mSvcAppointmentReq">Appointment requirements</label><textarea id="mSvcAppointmentReq" placeholder="One requirement per line">${escapeHtml((editing?.appointmentRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div>
-    <div class="field"><label>Downloadable forms <span class="muted" style="font-weight:400;">(optional)</span></label>
-      <input type="file" id="mSvcFiles" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" onchange="handleTemplateFiles(this)">
-      <div id="svcTplList"></div><div class="field-hint">PDF, DOC, DOCX, XLS, XLSX, or image files. Up to 2 MB each.</div></div>
-    <div class="field"><label for="mSvcExamples">Filled-out examples <span class="muted" style="font-weight:400;">(optional)</span></label>
-      <input type="file" id="mSvcExamples" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" onchange="handleServiceExamples(this)">
-      <div id="svcExampleList"></div><div class="field-hint">PDF, DOCX, PNG, or JPEG files. Up to 2 MB each.</div><div class="field-hint">Up to 10 examples.</div></div>
-    ${currentUser.confidentialAccess ? `<div class="field service-privacy-field"><label class="service-privacy-control" for="mSvcConfidential"><input id="mSvcConfidential" type="checkbox" aria-describedby="mSvcPrivacyHint" ${(editing?.confidential ?? CONFIDENTIAL_SERVICES.includes(key)) ? "checked" : ""}> <span>Confidential service</span></label><div id="mSvcPrivacyHint" class="field-hint">Protect existing and new records. Authorized staff only.</div></div>` : ""}
-    <div class="field"><label>Icon</label><div class="icon-picker">${ICON_CHOICES.map(ic => `<label><input type="radio" name="mSvcIcon" value="${ic}" ${(editing ? editing.icon : ICON_CHOICES[0]) === ic ? 'checked' : ''}><span>${icon(ic, 18)}</span></label>`).join('')}</div></div>`, [
-    { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-    { label: editing ? 'Save changes' : 'Create service', cls: 'btn-primary', action: async () => {
-      const label = document.getElementById('mSvcLabel').value.trim();
-      if (!label) { toast('Service name is required.', 'err'); return; }
-      const privacyInput=document.getElementById('mSvcConfidential'),confidential=privacyInput?privacyInput.checked:(editing?.confidential ?? CONFIDENTIAL_SERVICES.includes(key));
-      if(editing && privacyInput && confidential!==(editing.confidential ?? CONFIDENTIAL_SERVICES.includes(key)) && !await UniServeUX.confirm('Change service privacy', confidential?'Protect existing and new records for this service?':'Allow normal staff access to existing and new records for this service?', 'Confirm change'))return;
-      const announcement=document.getElementById('mSvcNotice').value.trim();
-      const desc = document.getElementById('mSvcDesc').value.trim(), readRequirements=id=>document.getElementById(id).value.split('\n').map(s=>s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), walkinRequirements=readRequirements('mSvcWalkinReq'), appointmentRequirements=readRequirements('mSvcAppointmentReq'), reqs=appointmentRequirements;
-      const iconEl = document.querySelector('input[name="mSvcIcon"]:checked'), iconVal = iconEl ? iconEl.value : 'home', db2 = loadDB();
-      const serviceKey=editing?editing.key:slugify(label);
-      if(!serviceKey){toast('Service name must include at least one English letter or number.','err');return;}
-      if (editing) {
-        Object.assign(db2.services.find(s => s.key === editing.key), { label, desc, announcement, requirements: reqs, walkinRequirements, appointmentRequirements, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
-        logActivity(db2, currentUser, `Updated service "${label}"`);
-      } else {
-        const k = serviceKey;
-        if (db2.services.some(s => s.key === k)) { toast('A service with a similar name already exists.', 'err'); return; }
-        db2.services.push({ key: k, label, desc, announcement, requirements: reqs, walkinRequirements, appointmentRequirements, icon: iconVal, templates: svcFormTemplates, examples:svcFormExamples, confidential });
-        logActivity(db2, currentUser, `Created service "${label}"`);
-      }
-      try { await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey), 'PUT', {label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2); } catch (e) { toast(escapeHtml(e.message), 'err'); return; }
-      closeModal(); renderSvcManageGrid(); renderSidebar();
-    } }]);
+  svcEditing=editing;svcFormTemplates=(editing?.templates||[]).map(file=>({...file}));svcFormExamples=(editing?.examples||[]).map(file=>({...file}));
+  renderServiceEditor();
+}
+function renderServiceEditor() {
+  const content=document.getElementById('content');if(!content)return;
+  const editing=svcEditing,key=editing?.key||'';
+  content.innerHTML=`<div class="card service-editor-card"><div class="card-head page-back-heading service-editor-head"><button type="button" class="page-back-button" onclick="cancelServiceEditor()" aria-label="Back to Service Catalog" title="Back to Service Catalog">${icon('arrowleft',18)}</button><div class="page-back-heading-copy"><h3>${editing?'Edit service':'Create service'}</h3></div></div><div class="service-editor-body">
+    <form id="serviceEditorForm" class="service-editor-form" onsubmit="event.preventDefault();saveServiceForm()">
+      <section class="service-editor-section" aria-labelledby="serviceInformationHeading"><h4 id="serviceInformationHeading">Service Information</h4><div class="service-editor-grid service-information-grid"><div class="field"><label for="mSvcLabel">Service Name</label><input id="mSvcLabel" value="${editing?escapeHtml(editing.label):''}" placeholder="e.g. Good Moral Character" required></div><div class="field"><label for="mSvcDesc">Short Description</label><textarea id="mSvcDesc" placeholder="Shown on the visitor portal">${editing?escapeHtml(editing.desc||''):''}</textarea></div><div class="field"><label for="mSvcNotice">Service Announcement</label><textarea id="mSvcNotice" maxlength="1000" placeholder="Optional notice or deadline for visitors">${escapeHtml(editing?.announcement||'')}</textarea></div>${currentUser.confidentialAccess?`<div class="field service-privacy-field"><label class="service-privacy-control" for="mSvcConfidential"><input id="mSvcConfidential" type="checkbox" aria-describedby="mSvcPrivacyHint" ${(editing?.confidential??CONFIDENTIAL_SERVICES.includes(key))?'checked':''}><span>Confidential service</span></label><div id="mSvcPrivacyHint" class="field-hint">Protect existing and new records. Authorized staff only.</div></div>`:''}<div class="field service-editor-icon-field"><label>Service Icon</label><div class="icon-picker" role="group" aria-label="Service icon">${ICON_CHOICES.map(ic=>`<label><input type="radio" name="mSvcIcon" value="${ic}" ${(editing?editing.icon:ICON_CHOICES[0])===ic?'checked':''}><span>${icon(ic,18)}</span></label>`).join('')}</div></div></div></section>
+      <section class="service-editor-section" aria-labelledby="serviceRequirementsHeading"><h4 id="serviceRequirementsHeading">Service Requirements</h4><div class="service-editor-grid service-requirements-grid"><div class="field"><label for="mSvcWalkinReq">Walk-in requirements</label><textarea id="mSvcWalkinReq" placeholder="One requirement per line">${escapeHtml((editing?.walkinRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div><div class="field"><label for="mSvcAppointmentReq">Appointment requirements</label><textarea id="mSvcAppointmentReq" placeholder="One requirement per line">${escapeHtml((editing?.appointmentRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div></div></section>
+      <section class="service-editor-section" aria-labelledby="serviceAttachmentsHeading"><h4 id="serviceAttachmentsHeading">Service Attachments</h4><div class="service-attachments-list"><section class="service-attachment-group" aria-labelledby="serviceFormsLabel"><div class="service-attachment-heading"><label id="serviceFormsLabel" for="mSvcFiles">Downloadable forms</label><input type="file" id="mSvcFiles" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" onchange="handleTemplateFiles(this)" hidden><button type="button" class="service-file-add" onclick="document.getElementById('mSvcFiles').click()">${icon('upload',15)} Add files</button></div><div id="svcTplList"></div></section><section class="service-attachment-group" aria-labelledby="serviceExamplesLabel"><div class="service-attachment-heading"><label id="serviceExamplesLabel" for="mSvcExamples">Filled-out examples</label><input type="file" id="mSvcExamples" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" onchange="handleServiceExamples(this)" hidden><button type="button" class="service-file-add" onclick="document.getElementById('mSvcExamples').click()">${icon('upload',15)} Add files</button></div><div id="svcExampleList"></div></section><p class="service-file-limit">Maximum file size: 2 MB each.</p></div></section>
+      <section class="service-editor-section service-editor-processing" aria-labelledby="serviceProcessingHeading"><h4 id="serviceProcessingHeading">Processing Requirements</h4>${artaServiceReadout(editing?.arta)}</section>
+      <div class="service-editor-actions"><button type="button" class="btn btn-ghost" onclick="cancelServiceEditor()">Cancel</button><button type="submit" class="btn btn-primary">${editing?'Save changes':'Create service'}</button></div>
+    </form></div></div>`;
   for(const id of ['mSvcWalkinReq','mSvcAppointmentReq'])document.getElementById(id).addEventListener('input',event=>numberServiceRequirements(event.currentTarget));
-  renderSvcTplList();
-  renderServiceExamples();
+  renderSvcTplList();renderServiceExamples();
+}
+function cancelServiceEditor(){svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();}
+async function saveServiceForm() {
+  const editing=svcEditing,key=editing?.key||'',label=document.getElementById('mSvcLabel').value.trim();
+  if(!label){toast('Service name is required.','err');document.getElementById('mSvcLabel').focus();return;}
+  const privacyInput=document.getElementById('mSvcConfidential'),confidential=privacyInput?privacyInput.checked:(editing?.confidential??CONFIDENTIAL_SERVICES.includes(key));
+  if(editing&&privacyInput&&confidential!==(editing.confidential??CONFIDENTIAL_SERVICES.includes(key))&&!await UniServeUX.confirm('Change service privacy',confidential?'Protect existing and new records for this service?':'Allow normal staff access to existing and new records for this service?','Confirm change'))return;
+  const announcement=document.getElementById('mSvcNotice').value.trim(),desc=document.getElementById('mSvcDesc').value.trim(),readRequirements=id=>document.getElementById(id).value.split('\n').map(value=>value.replace(/^\s*\d+[.)]\s*/,'').trim()).filter(Boolean),walkinRequirements=readRequirements('mSvcWalkinReq'),appointmentRequirements=readRequirements('mSvcAppointmentReq'),reqs=appointmentRequirements;
+  const iconEl=document.querySelector('input[name="mSvcIcon"]:checked'),iconVal=iconEl?iconEl.value:'home',db2=loadDB(),serviceKey=editing?editing.key:slugify(label);
+  if(!serviceKey){toast('Service name must include at least one English letter or number.','err');return;}
+  if(editing){Object.assign(db2.services.find(service=>service.key===editing.key),{label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,confidential});logActivity(db2,currentUser,`Updated service "${label}"`);}
+  else{if(db2.services.some(service=>service.key===serviceKey)){toast('A service with a similar name already exists.','err');return;}db2.services.push({key:serviceKey,label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,confidential});logActivity(db2,currentUser,`Created service "${label}"`);}
+  const saveButton=document.querySelector('.service-editor-actions button[type="submit"]'),restoreSaveButton=saveButton?UniServeUX.setButtonLoading(saveButton,'Saving…'):()=>{};
+  try{await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey),'PUT',{label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(privacyInput?{confidential}:{})});saveDB(db2);}
+  catch(error){if(saveButton?.isConnected)restoreSaveButton();toast(escapeHtml(error.message),'err');return;}
+  svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();renderSidebar();toast(editing?'Service updated.':'Service created.','ok');
 }
 async function deleteService(key) {
   const db = loadDB(), s = db.services.find(x => x.key === key);
@@ -2288,149 +2612,248 @@ async function deleteService(key) {
   saveDB(db); renderSvcManageGrid(); renderSidebar(); toast('Service deleted.', 'ok');
 }
 
-let reportPeriod = 'Daily';
+let reportPeriod = 'Custom';
+let reportCustomRange = {from:'',to:''};
+let reportServiceRange = {from:'',to:''};
+let reportTypeSelection = 'summary';
+let reportExtraFilters = { arta:{classification:'',service:'',personnel:'',timing:''}, service:{serviceKey:'',academicYear:''} };
+let reportArtaOptions = {services:[],personnel:[]};
+let reportServiceOptions = {services:[],years:[],default:{serviceKey:'',academicYear:''}};
+function reportBounds() { return reportPeriod === 'Custom' ? reportCustomRange : {from:fmtDate(periodStart(reportPeriod)),to:today()}; }
+function reportPeriodLabel() { return reportPeriod === 'Custom' && !reportCustomRange.from && !reportCustomRange.to ? 'All dates' : reportPeriod; }
+function reportRecords(db) { return db.transactions.filter(t=>inRange(t.createdAt,reportBounds())); }
+function reportRangeText(range=reportBounds()) { const raw=!range.from&&!range.to?'All dates':`${range.from||'Start'} to ${range.to||'Present'}`;let readable=raw;try{readable=decodeURIComponent(readable);}catch(_){}return readable.replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>'); }
+function reportServiceYear(id=reportExtraFilters.service.academicYear){return reportServiceOptions.years.find(year=>year.id===id)||null;}
+function reportFilterDefaults(type=reportTypeSelection) { if(type==='service')return reportServiceOptions.default||{serviceKey:'',academicYear:''};return type==='arta'?{classification:'',service:'',personnel:'',timing:''}:{}; }
+function reportFilterCount() { if(reportTypeSelection==='service'){let count=Number(Boolean(reportServiceRange.from||reportServiceRange.to));const applied=reportExtraFilters.service||{},defaults=reportFilterDefaults('service');for(const [key,value]of Object.entries(applied))if(value!==(defaults[key]??''))count++;return count;}let count=reportPeriod==='Custom'?(reportCustomRange.from||reportCustomRange.to?1:0):1;const applied=reportExtraFilters[reportTypeSelection]||{},defaults=reportFilterDefaults();for(const [key,value]of Object.entries(applied))if(value!==(defaults[key]??''))count++;return count; }
+function reportSelectOptions(items,selected,placeholder='All') { return `<option value="">${placeholder}</option>${items.map(([value,label])=>`<option value="${escapeHtml(value)}" ${value===selected?'selected':''}>${escapeHtml(label)}</option>`).join('')}`; }
+function reportSpecificFilterFields() {
+ if(reportTypeSelection==='arta')return `<label class="staff-filter-field"><span>Classification</span><select id="reportDraftClassification">${reportSelectOptions([['Simple','Simple'],['Complex','Complex'],['Highly Technical','Highly Technical']],reportExtraFilters.arta.classification)}</select></label><label class="staff-filter-field"><span>Service</span><select id="reportDraftArtaService">${reportSelectOptions(reportArtaOptions.services.map(s=>[s.serviceKey,s.service]),reportExtraFilters.arta.service)}</select></label>${reportArtaOptions.personnel.length?`<label class="staff-filter-field"><span>Personnel</span><select id="reportDraftArtaPersonnel">${reportSelectOptions(reportArtaOptions.personnel.filter(p=>p.id).map(p=>[p.id,p.name]),reportExtraFilters.arta.personnel)}</select></label>`:''}<label class="staff-filter-field"><span>Processing status</span><select id="reportDraftArtaTiming">${reportSelectOptions([['within_deadline','Within Deadline'],['approaching','Approaching Deadline'],['due_today','Due Today'],['overdue','Overdue'],['completed_within_deadline','Completed Within Deadline'],['completed_beyond_deadline','Completed Beyond Deadline'],['review_required','For Verification'],['unavailable','Processing Status Unavailable']],reportExtraFilters.arta.timing)}</select></label>`;
+ if(reportTypeSelection==='service'){const selectedService=reportExtraFilters.service.serviceKey||reportServiceOptions.default.serviceKey,selectedYear=reportExtraFilters.service.academicYear||reportServiceOptions.default.academicYear;return `<label class="staff-filter-field"><span>Service</span><select id="reportDraftService" onchange="updateServiceReportYearDraft()">${reportServiceOptions.services.map(s=>`<option value="${escapeHtml(s.key)}" ${s.key===selectedService?'selected':''}>${escapeHtml(s.label)}</option>`).join('')}</select></label><label class="staff-filter-field"><span>Academic year</span><select id="reportDraftAcademicYear" onchange="updateServiceReportYearDraft()">${(reportServiceOptions.years.length?`<option value="" ${selectedYear?'':'selected'}>Select academic year</option>`+reportServiceOptions.years.map(year=>`<option value="${escapeHtml(year.id)}" ${year.id===selectedYear?'selected':''}>${escapeHtml(year.label)}${year.isCurrent?' (Current)':''}</option>`).join(''):'<option value="">No academic year configured</option>')}</select></label>`;}
+ return '';
+}
+function reportFilterPopoverHtml() { const count=reportFilterCount(),range=reportTypeSelection==='service'?reportServiceRange:reportBounds(),year=reportTypeSelection==='service'?reportServiceYear(document.getElementById('reportDraftAcademicYear')?.value||reportExtraFilters.service.academicYear):null,periodField=reportTypeSelection==='service'?'':`<label class="staff-filter-field staff-filter-field-full"><span>Period</span><select id="reportDraftPeriod" aria-label="Report period" onchange="setReportPeriodDraft(this.value)">${['Daily','Weekly','Monthly','Quarterly','Custom'].map(period=>`<option value="${period}" ${period===reportPeriod?'selected':''}>${period===reportPeriod?reportPeriodLabel():period}</option>`).join('')}</select></label>`;return `<details class="staff-filter-popover report-filter-popover" ontoggle="if(this.open)syncReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="reportFilterCount" class="staff-filter-count" ${count?'':'hidden'}>${count}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="reportDraftFrom" type="date" value="${escapeHtml(range.from||'')}" aria-label="Report start date" ${year?`min="${escapeHtml(year.startDate)}" max="${escapeHtml(year.endDate)}"`:''} onchange="onReportDateDraft()"></label><label class="staff-filter-field"><span>To</span><input id="reportDraftTo" type="date" value="${escapeHtml(range.to||'')}" aria-label="Report end date" ${year?`min="${escapeHtml(year.startDate)}" max="${escapeHtml(year.endDate)}"`:''} onchange="onReportDateDraft()"></label>${periodField}${reportSpecificFilterFields()}</div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyReportFilters()">Apply</button></div></div></details>`; }
+function updateReportContext() {
+  const label=reportRangeText(reportTypeSelection==='service'?reportServiceRange:reportBounds());document.querySelectorAll('.report-context-range').forEach(range=>range.textContent=label);
+  const count=document.getElementById('reportFilterCount');
+  if(count){const value=reportFilterCount();count.textContent=value;count.hidden=!value;}
+}
+function syncReportFilterDraft() {
+  const range=reportTypeSelection==='service'?reportServiceRange:reportBounds(),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo'),period=document.getElementById('reportDraftPeriod');
+  if(from)from.value=range.from||'';if(to)to.value=range.to||'';if(period)period.value=reportPeriod;
+  const applied=reportExtraFilters[reportTypeSelection]||{};for(const [key,id] of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&applied[key]!==undefined)field.value=applied[key];}
+  if(reportTypeSelection==='service')updateServiceReportYearDraft();
+}
+function onReportDateDraft(){if(reportTypeSelection!=='service')setReportPeriodDraft('Custom');}
+function setReportPeriodDraft(value) {
+  const period=document.getElementById('reportDraftPeriod'),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');
+  if(period)period.value=value;
+  if(value!=='Custom'){const bounds={from:fmtDate(periodStart(value)),to:today()};if(from)from.value=bounds.from;if(to)to.value=bounds.to;}
+}
+function updateServiceReportYearDraft(){const year=reportServiceYear(document.getElementById('reportDraftAcademicYear')?.value||''),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');for(const field of [from,to]){if(!field)continue;field.min=year?.startDate||'';field.max=year?.endDate||'';if(field.value&&year&&(field.value<year.startDate||field.value>year.endDate))field.value='';}}
+function resetReportFilterDraft() { const period=document.getElementById('reportDraftPeriod'),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');if(period)period.value='Custom';if(from)from.value='';if(to)to.value='';const defaults=reportFilterDefaults();for(const [key,id]of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&defaults[key]!==undefined)field.value=defaults[key];}if(reportTypeSelection==='service')updateServiceReportYearDraft(); }
+function applyReportFilters() {
+  const from=document.getElementById('reportDraftFrom')?.value||'',to=document.getElementById('reportDraftTo')?.value||'',period=document.getElementById('reportDraftPeriod')?.value||'Custom';
+  if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}
+  if(reportTypeSelection==='service'){
+    const serviceKey=document.getElementById('reportDraftService')?.value||'',academicYear=document.getElementById('reportDraftAcademicYear')?.value||'',year=reportServiceYear(academicYear);
+    if(!reportServiceOptions.years.length){toast('Academic year configuration is required. Ask a Super Admin to add an academic year in System Settings.','err');return;}
+    if(!serviceKey||!year){toast('Select a service and configured academic year.','err');return;}
+    if(from&&(from<year.startDate||from>year.endDate)||to&&(to<year.startDate||to>year.endDate)){toast('The date range must stay within the selected academic year.','err');return;}
+    reportServiceRange={from,to};reportExtraFilters.service={serviceKey,academicYear};
+  }else{reportPeriod=period;if(period==='Custom')reportCustomRange={from,to};}
+  if(reportTypeSelection==='arta')reportExtraFilters.arta={classification:document.getElementById('reportDraftClassification')?.value||'',service:document.getElementById('reportDraftArtaService')?.value||'',personnel:document.getElementById('reportDraftArtaPersonnel')?.value||'',timing:document.getElementById('reportDraftArtaTiming')?.value||''};
+  const popover=document.querySelector('.report-filter-popover');if(popover)popover.open=false;
+  updateReportContext();if(reportTypeSelection==='summary')renderReportOverview();else if(reportTypeSelection==='arta')window.refreshArtaReportPreview?.();else if(reportTypeSelection==='service')window.refreshServiceReportPreview?.();
+}
+function selectAdminReport(type) {
+  if(!['summary','arta','service'].includes(type))return;
+  reportTypeSelection=type;
+  const select=document.getElementById('reportTypeSelect');if(select)select.value=type;
+  const page=document.querySelector('.reports-page');
+  page?.classList.toggle('service-report-active',type==='service');
+  page?.classList.toggle('arta-report-active',type==='arta');
+  page?.classList.toggle('summary-report-active',type==='summary');
+  document.getElementById('reportOverview')?.toggleAttribute('hidden',type!=='summary');
+  updateReportContext();
+  const content=document.getElementById('reportTypeContent'); if(content)content.replaceChildren();
+  if(type==='summary') { renderReportOverview(); return; }
+  if(type==='arta')return openArtaReport();
+  if(type==='service')return openServiceReport();
+}
+function runAdminReportAction(kind) {
+  if(reportTypeSelection==='summary')return kind==='print'?printReport():downloadReportExcel();
+  if(reportTypeSelection==='arta')return window.runArtaReportAction?.(kind==='print'?'pdf':'excel');
+  if(reportTypeSelection==='service')return window.runServiceReportAction?.(kind==='print'?'print':'excel');
+}
 async function renderReports(queueRefresh) {
   const reportDb = loadDB(); if (sweepNoShows(reportDb)) saveDB(reportDb);
   let reportRefreshFailed = false;
   try { if(queueRefresh){if(!await queueRefresh)reportRefreshFailed=true;}else await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
-    <div class="card reports-page"><section class="reports-controls no-print"><div class="reports-filter"><span class="reports-filter-label">Report period</span><div class="subnav" aria-label="Report period">${['Daily', 'Weekly', 'Monthly', 'Quarterly'].map(p => `<button class="${p===reportPeriod?'active':''}" aria-pressed="${p===reportPeriod}" onclick="setReportPeriod('${p}',this)">${p}</button>`).join('')}</div><p id="reportRange" class="field-hint"></p></div><div class="reports-heading"><div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="downloadReportExcel()">${icon('download', 14)} Download Excel</button></div></div></section>
-    <div id="reportOverview" class="reports-overview"></div></div>
+    <div class="card reports-page ${reportTypeSelection==='service'?'service-report-active':''} ${reportTypeSelection==='arta'?'arta-report-active':''} ${reportTypeSelection==='summary'?'summary-report-active':''}"><section class="reports-controls no-print"><div class="reports-toolbar-row"><div class="report-type-select-container"><select id="reportTypeSelect" class="filter-select report-type-select" aria-label="Select report" onchange="selectAdminReport(this.value)"><option value="summary" ${reportTypeSelection==='summary'?'selected':''}>Transaction Summary Report</option><option value="arta" ${reportTypeSelection==='arta'?'selected':''}>ARTA Monitoring Report</option><option value="service" ${reportTypeSelection==='service'?'selected':''}>Service Transaction Report</option></select></div><div class="reports-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>runAdminReportAction('print'))">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>runAdminReportAction('excel'))">${icon('download',14)} Download Excel</button></div></div></section>
+    <div id="reportTypeContent" class="report-type-content"></div>
+    <div id="reportOverview" class="reports-overview" ${reportTypeSelection!=='summary'?'hidden':''}></div></div>
     <div id="reportSheet" hidden aria-hidden="true">${reportLetterhead()}
-      <div class="report-title-block"><h2 id="repTitle">Daily Transaction Report</h2><div class="report-meta"><span id="repPeriodLbl"></span><span id="repGenLbl"></span></div></div>
+      <div class="report-title-block"><h2 id="repTitle">Transaction Summary Report</h2><div class="report-meta"><span id="repPeriodLbl"></span><span id="repGenLbl"></span></div></div>
       <div id="repBody"></div></div>`;
-  renderReportOverview();
+  updateReportContext();
+  if(reportTypeSelection==='service') openServiceReport(); else if(reportTypeSelection==='arta') openArtaReport(); else renderReportOverview();
   if(reportRefreshFailed)document.getElementById('reportOverview').insertAdjacentHTML('afterbegin','<div class="err-box">Shared queue could not be refreshed. Showing available records. <button class="btn btn-ghost btn-sm" onclick="renderReports()">Retry</button></div>');
 }
 function reportDuration(minutes) {
   if(typeof minutes!=='number'||!Number.isFinite(minutes)||minutes<0)return 'No timed records';
   const seconds=Math.round(minutes*60);return Math.floor(seconds/60)+' min '+String(seconds%60).padStart(2,'0')+' sec';
 }
-function reportAppointmentSummary(db,startDate,endDate) {
-  const appointments=(db.appointments||[]).filter(a=>a.date&&a.date>=startDate&&a.date<=endDate);
-  const rows=[['Awaiting approval','Requested'],['Confirmed','Booked'],['Checked in','Checked-in'],['Completed','Completed'],['Cancelled','Cancelled'],['No-shows','No-show']];
-  const unscheduled=(db.appointments||[]).filter(a=>a.status==='Requested'&&!a.date).length;
-  return '<section class="card"><div class="card-head"><div><h3>Appointment summary</h3><div class="desc">Scheduled within the selected period</div></div></div><dl class="reports-timing reports-appointments">'+rows.map(([label,status])=>'<div><dt>'+label+'</dt><dd>'+appointments.filter(a=>a.status===status).length+'</dd></div>').join('')+'</dl><p class="reports-note">Unscheduled requests: <strong>'+unscheduled+'</strong> · All dates</p></section>';
+function reportAppointmentStatusRows(appointments) {
+  const labels=['Pending','Approved','Declined','Rescheduled','Checked In','No-Show','Completed','Cancelled','Unfinished'];
+  const counts=new Map(labels.map(label=>[label,0]));
+  for(const appointment of appointments){const label=UniServeUX.appointmentStatus(appointment);counts.set(label,(counts.get(label)||0)+1);}
+  return Array.from(counts);
 }
+function reportTransactionStatusRows(records) {
+  const counts=new Map(['Pending','Under Review','Awaiting Requirements','In Progress','Approved','Ready for Release','Completed','Disapproved','Cancelled','Not recorded'].map(label=>[label,0]));
+  for(const record of records){const label=record.transactionStatus||'Not recorded';counts.set(label,(counts.get(label)||0)+1);}
+  return Array.from(counts);
+}
+function reportAppointmentSummary(db,startDate,endDate) {
+  const appointments=(db.appointments||[]).filter(a=>a.date&&(!startDate||a.date>=startDate)&&(!endDate||a.date<=endDate));
+  const rows=reportAppointmentStatusRows(appointments);
+  const unscheduled=reportUnscheduledAppointmentCount(db);
+  return '<section class="card"><div class="card-head"><div><h3>Appointment summary</h3><div class="desc">Scheduled within the selected period</div></div></div><dl class="reports-timing reports-appointments">'+rows.map(([label,count])=>'<div><dt>'+escapeHtml(label)+'</dt><dd>'+count+'</dd></div>').join('')+'</dl><p class="reports-note">Unscheduled requests: <strong>'+unscheduled+'</strong> · All dates</p></section>';
+}
+function reportUnscheduledAppointmentCount(db) { return (db.appointments||[]).filter(a=>a.status==='Requested'&&!a.date).length; }
 function renderReportOverview() {
-  const db=loadDB(),start=periodStart(reportPeriod),end=new Date();
-  const records=db.transactions.filter(t=>new Date(t.createdAt)>=start&&new Date(t.createdAt)<=end);
-  const completed=records.filter(t=>t.status==='Completed').length;
-  const pending=records.filter(t=>['Pending','Processing'].includes(t.status)).length;
+  const db=loadDB(),range=reportBounds();
+  const records=reportRecords(db);
+  const transactionStatuses=reportTransactionStatusRows(records);
   const services=db.services.map(s=>({label:s.label,count:records.filter(t=>t.service===s.key).length}));
   for(const key of new Set(records.map(t=>t.service)))if(!db.services.some(s=>s.key===key))services.push({label:serviceLabel(db,key),count:records.filter(t=>t.service===key).length});
   services.sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label));
-  document.getElementById('reportRange').textContent=fmtDate(start)+' to '+today();
-  document.getElementById('reportOverview').innerHTML=`<section class="card reports-summary-card"><div class="card-head"><div><h3>Transaction overview</h3><div class="desc">Transactions logged in the selected period</div></div></div><div class="reports-summary" aria-label="Transaction summary">${[['Transactions',records.length],['Completed',completed],['Pending / processing',pending],['Completion rate',records.length?Math.round(completed/records.length*100)+'%':'—']].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div><p class="reports-summary-note">Completion rate uses transactions logged in this period. Confidential records are included in totals.</p></section>
-    <div class="reports-columns"><section class="card"><div class="card-head"><div><h3>Document pickup</h3><div class="desc">Current status for transactions in this period</div></div></div><dl class="reports-timing reports-appointments">${documentPickupCounts(records).map(([label,count])=>`<div><dt>${escapeHtml(label)}</dt><dd>${count}</dd></div>`).join('')}</dl></section>
+  document.getElementById('reportOverview').innerHTML=`<div class="reports-columns"><section class="card"><div class="card-head reports-section-head"><div class="reports-section-title"><h3>Document pickup</h3><span class="report-context-range">${reportRangeText()}</span><div class="desc">Current status for transactions in this period</div></div>${reportFilterPopoverHtml()}</div><dl class="reports-timing reports-appointments">${documentPickupCounts(records).map(([label,count])=>`<div><dt>${escapeHtml(label)}</dt><dd>${count}</dd></div>`).join('')}</dl></section>
     <section class="card"><div class="card-head"><div><h3>Visit timing</h3><div class="desc">Recorded times for transactions in this period</div></div></div><dl class="reports-timing">${[['Average wait','waitingTimeMin'],['Average service','serviceTimeMin'],['Average total visit','totalTimeMin']].map(([label,key])=>{const samples=records.filter(t=>typeof t[key]==='number'&&Number.isFinite(t[key])&&t[key]>=0);return `<div><dt>${label}<small>${samples.length} timed record${samples.length===1?'':'s'}</small></dt><dd>${reportDuration(averageReportMetric(records,key))}</dd></div>`;}).join('')}</dl></section>
-    ${reportAppointmentSummary(db,fmtDate(start),today())}<section class="card reports-services"><div class="card-head"><div><h3>Service totals</h3><div class="desc">Transactions logged in the selected period</div></div></div><div class="table-wrap"><table><thead><tr><th>Service</th><th class="reports-count">Transactions</th></tr></thead><tbody>${services.map(s=>`<tr><td>${escapeHtml(s.label)}</td><td class="reports-count">${s.count}</td></tr>`).join('')||'<tr><td colspan="2">No services configured.</td></tr>'}</tbody></table></div></section></div>`;
+    ${reportAppointmentSummary(db,range.from,range.to)}<section class="card"><div class="card-head"><div><h3>Transaction status</h3><div class="desc">Status distribution for transactions in this period</div></div></div><div class="table-wrap"><table><thead><tr><th>Status</th><th class="reports-count">Transactions</th></tr></thead><tbody>${transactionStatuses.map(([label,count])=>`<tr><td>${escapeHtml(label)}</td><td class="reports-count">${count}</td></tr>`).join('')}</tbody></table></div></section><section class="card reports-services"><div class="card-head"><div><h3>Service totals</h3><div class="desc">Transactions logged in the selected period</div></div></div><div class="table-wrap"><table><thead><tr><th>Service</th><th class="reports-count">Transactions</th></tr></thead><tbody>${services.map(s=>`<tr><td>${escapeHtml(s.label)}</td><td class="reports-count">${s.count}</td></tr>`).join('')||'<tr><td colspan="2">No services configured.</td></tr>'}</tbody></table></div></section></div><p class="reports-summary-note">Confidential records are included only in aggregate counts; identifying information is excluded.</p>`;
 }
-let reportIncludeConf = false;
-function printReport(includeConf) {
+function printReport() {
   const sheet = document.getElementById('reportSheet');
   if (!sheet) return;
-  if (includeConf === undefined) {
-    const start = periodStart(reportPeriod), n = loadDB().transactions.filter(t => t.createdAt >= start && isConfidentialTxn(t)).length;
-    askIncludeConf(n, inc => printReport(inc)); return;
-  }
-  if (!reportOutputActive) return authorizedReportOutput({kind:'combined',includeConf:!!includeConf},()=>printReport(includeConf));
-  reportIncludeConf = !!includeConf; buildReport();
+  if (!reportOutputActive) return authorizedReportOutput({kind:'combined',includeConf:false},printReport);
+  buildReport();
   printInjected(sheet.innerHTML, true);
-  reportIncludeConf = false; buildReport();
-  const db = loadDB(); logActivity(db, currentUser, `Printed ${reportPeriod} report${includeConf ? ' (confidential records listed by name)' : ''}`); saveDB(db);
+  const db = loadDB(); logActivity(db, currentUser, `Printed ${reportPeriod} Transaction Summary Report`); saveDB(db);
 }
-function setReportPeriod(p, el) { reportPeriod = p; document.querySelectorAll('.reports-controls .subnav button').forEach(b => {b.classList.remove('active');b.setAttribute('aria-pressed','false');}); el.classList.add('active');el.setAttribute('aria-pressed','true');renderReportOverview(); }
+function setReportPeriod(p) { if(p==='Custom'&&reportPeriod!=='Custom')reportCustomRange={...reportBounds()};reportPeriod=p;renderReports(); }
 function periodStart(p) { const d=new Date(today()+'T00:00:00+08:00'),calendar=new Date(today()+'T00:00:00Z');if(p==='Weekly')calendar.setUTCDate(calendar.getUTCDate()-((calendar.getUTCDay()+6)%7));else if(p==='Monthly')calendar.setUTCDate(1);else if(p==='Quarterly'){calendar.setUTCDate(1);calendar.setUTCMonth(Math.floor(calendar.getUTCMonth()/3)*3);}return p==='Daily'?d:new Date(calendar.toISOString().slice(0,10)+'T00:00:00+08:00'); }
 function buildReport() {
-  const db=loadDB(),start=periodStart(reportPeriod),end=new Date();
-  const records=db.transactions.filter(t=>new Date(t.createdAt)>=start&&new Date(t.createdAt)<=end).sort((a,b)=>new Date(a.createdAt)-new Date(b.createdAt));
-  const visible=reportIncludeConf?records:records.filter(t=>!isConfidentialTxn(t)),hidden=records.length-visible.length;
-  const completed=records.filter(t=>t.status==='Completed').length,pending=records.filter(t=>['Pending','Processing'].includes(t.status)).length;
+  const db=loadDB(),range=reportBounds(),end=new Date();
+  const records=reportRecords(db);
   const cell=value=>escapeHtml(String(value??'?'));
   const table=(title,headers,rows)=>'<table class="rpt-table compact-report-table"><caption>'+cell(title)+'</caption><thead><tr>'+headers.map(h=>'<th>'+cell(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+cell(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
   const services=db.services.map(s=>({key:s.key,label:s.label}));
   for(const key of new Set(records.map(t=>t.service)))if(!services.some(s=>s.key===key))services.push({key,label:serviceLabel(db,key)});
   const servicesRows=services.map(s=>[s.label,records.filter(t=>t.service===s.key).length]);
-  const statusRows=[...new Set(['Completed','Approved','Processing','Pending','Rejected',...records.map(t=>t.status)])].map(status=>[status,records.filter(t=>t.status===status).length]);
-  const scheduled=(db.appointments||[]).filter(a=>a.date&&a.date>=fmtDate(start)&&a.date<=today());
-  document.getElementById('repTitle').textContent=reportPeriod+' Transaction Report';
-  document.getElementById('repPeriodLbl').textContent='Period: '+fmtDate(start)+' to '+today();
+  const statusRows=reportTransactionStatusRows(records);
+  const scheduled=(db.appointments||[]).filter(a=>a.date&&(!range.from||a.date>=range.from)&&(!range.to||a.date<=range.to));
+  const timingRows=[['Average waiting time','waitingTimeMin'],['Average service time','serviceTimeMin'],['Average total visit time','totalTimeMin']].map(([label,key])=>[label,reportDuration(averageReportMetric(records,key)),records.filter(t=>typeof t[key]==='number'&&Number.isFinite(t[key])&&t[key]>=0).length]);
+  document.getElementById('repTitle').textContent='Transaction Summary Report';
+  document.getElementById('repPeriodLbl').textContent='Period: '+rangeLabel(range);
   document.getElementById('repGenLbl').textContent='Generated: '+String(fmtDateTime(end)).replace(/&middot;/g,' / ')+' by '+currentUser.fullName;
-  document.getElementById('repBody').innerHTML='<div class="compact-office-report">'+
-    table('Summary',['Metric','Value','Metric','Value'],[
-      ['Transactions logged',records.length,'Completed',completed],
-      ['Pending / processing',pending,'Completion rate',records.length?Math.round(completed/records.length*100)+'%':'?'],
-      ['Average waiting time',reportDuration(averageReportMetric(records,'waitingTimeMin')),'Average service time',reportDuration(averageReportMetric(records,'serviceTimeMin'))],
-      ['Average total visit',reportDuration(averageReportMetric(records,'totalTimeMin')),'Confidential records',records.filter(isConfidentialTxn).length]
-    ])+'<p class="doc-footnote">Completion rate uses transactions logged in this period. Timing averages use valid recorded durations for each metric.'+(hidden?' '+hidden+' confidential record(s) included in totals; identities excluded.':'')+'</p>'+
+  const summaryTables=table('Visit timing',['Metric','Average','Valid timed records'],timingRows)+
     table('Service totals',['Service','Transactions'],servicesRows)+
     table('Transaction status',['Status','Transactions'],statusRows)+
-    table('Document pickup — current status of transactions logged in this period',['Status','Documents'],documentPickupCounts(records))+
-    table('Appointments scheduled in this period',['Status','Appointments'],[['Awaiting approval','Requested'],['Confirmed','Booked'],['Checked in','Checked-in'],['Completed','Completed'],['Cancelled','Cancelled'],['No-shows','No-show']].map(([label,status])=>[label,scheduled.filter(a=>a.status===status).length]))+
-    table('Transaction records',['Reference','Visitor','Service','Visit status','Document','Logged','Completed','Handled by'],visible.length?visible.map(t=>[t.code,t.name,serviceLabel(db,t.service),t.status,documentPickupLabel(t.pickupStatus),String(fmtDateTime(t.createdAt)).replace(/&middot;/g,' / '),t.completedAt?String(fmtDateTime(t.completedAt)).replace(/&middot;/g,' / '):'?',t.servedBy||'Not recorded']):[['No accessible transaction records in this period.','','','','','','','']])+
+    table('Document pickup - current status of transactions logged in this period',['Status','Documents'],documentPickupCounts(records));
+  document.getElementById('repBody').innerHTML='<div class="compact-office-report">'+summaryTables+
+    table('Appointments scheduled in this period',['Status','Appointments'],reportAppointmentStatusRows(scheduled))+
+    table('Unscheduled appointment requests',['Scope','Requests'],[['All dates',reportUnscheduledAppointmentCount(db)]])+
+    '<p class="doc-footnote">Confidential records are included only in aggregate counts; identifying information is excluded.</p>'+ 
     reportSignatureBlock()+'</div>';
 }
-function downloadReportExcel() {
+async function downloadReportExcel() {
   if (!reportOutputActive) return authorizedReportOutput({kind:'combined',includeConf:false},downloadReportExcel);
-  const db = loadDB(), start = periodStart(reportPeriod), end = new Date(), txns = db.transactions.filter(t => new Date(t.createdAt) >= start && new Date(t.createdAt) <= end), counts = {};
-  db.services.forEach(s => counts[s.key] = 0);
-  txns.forEach(t => { counts[t.service] = (counts[t.service] || 0) + 1; });
-  const rows = [
-    ['Polytechnic University of the Philippines - Santa Maria Campus'], ['Office of Student Services'], [`${reportPeriod} Transaction Report`], [`Period: ${fmtDate(start)} to ${today()}`],
-    [`Generated: ${fmtDateTime(new Date()).replace('&middot;', '-')} by ${currentUser.fullName}`], [],
-    ['Summary'], ['Total Transactions', txns.length], ['Completed', txns.filter(t => t.status === 'Completed').length], ['Pending', txns.filter(t => t.status === 'Pending').length],
-    ['Records not listed (count only)', txns.filter(isConfidentialTxn).length], ['Chat Conversations Started', db.chats.filter(c => new Date(c.createdAt) >= start && new Date(c.createdAt) <= end).length], [],
-    ['Breakdown by Service'], ['Service', 'Count'], ...db.services.map(s => [s.label, counts[s.key] || 0]), [],
-    ['Document pickup — current status of transactions logged in this period'], ['Status','Documents'], ...documentPickupCounts(txns), [],
-    ['Detailed Transaction Log'], ['Code','Name','Visitor type','ID number','Visit ID','Queue number','Service','Visit status','Document','Logged'],
-    ...txns.filter(t=>!isConfidentialTxn(t)).map(t=>[t.code,t.name,t.type||'',t.idNumber||'',t.visitId||'',t.queueNumber||'',serviceLabel(db,t.service),t.status,documentPickupLabel(t.pickupStatus),fmtDateTime(t.createdAt)]),
-  ];
-  const headings=new Set(['Summary','Breakdown by Service','Service','Document pickup — current status of transactions logged in this period','Detailed Transaction Log','Code']);
-  SpreadsheetExport.download(`OSS_${reportPeriod}_Report_${today()}.xlsx`,rows,[24,28,20,26,24,20,36,20,22,28],{sheetName:'Admin Report',filter:false,headingRows:rows.flatMap((row,index)=>index===0||headings.has(row[0])?[index]:[])});
-  logActivity(db, currentUser, `Downloaded ${reportPeriod} report`); saveDB(db);
-  toast('Report downloaded.', 'ok');
+  buildReport();
+  const db=loadDB(), sheet=document.getElementById('reportSheet');
+  const rows=[['Republic of the Philippines'],['Polytechnic University of the Philippines'],['Office of the Vice President for Campuses'],['Santa Maria Campus'],[document.getElementById('repTitle').textContent],[document.getElementById('repPeriodLbl').textContent],[document.getElementById('repGenLbl').textContent],[]], headingRows=[0,1,4],sectionRows=[],tableHeaderRows=[];
+  sheet.querySelectorAll('.compact-report-table').forEach(table=>{ sectionRows.push(rows.length); rows.push([table.caption.textContent]); tableHeaderRows.push(rows.length); rows.push(...Array.from(table.rows,row=>Array.from(row.cells,cell=>cell.textContent))); rows.push([]); });
+  rows.push(['Confidential records are included only in aggregate counts; identifying information is excluded.']);
+  await SpreadsheetExport.download('OSS_Transaction_Summary_Report_'+today()+'.xlsx',rows,[28,28,28,28,28,28,28,28],{sheetName:'Transaction Summary',filter:false,headingRows,sectionRows,tableHeaderRows,tableStart:8,reportLayout:true,mergeRows:[5,6],fitRows:true,fitPage:true,headerIndent:10,logoUrl:'../shared/pup.jpg',secondLogoUrl:'../shared/pilipinas.png'});
+  logActivity(db,currentUser,'Downloaded Transaction Summary Report'); saveDB(db); toast('Report downloaded.','ok');
+}
+
+let profilePasswordSaving = false;
+function profilePasswordMeetsPolicy(password) {
+  return password.length >= 12 && password.length <= 72 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\s]/.test(password);
+}
+function profilePasswordFormReady() {
+  const current = document.getElementById('pfCurrentPass')?.value || '';
+  const password = document.getElementById('pfPass')?.value || '';
+  const confirmation = document.getElementById('pfPass2')?.value || '';
+  return Boolean(current && password && confirmation && profilePasswordMeetsPolicy(password) && password === confirmation);
+}
+function updateProfilePasswordButtonState() {
+  const button = document.querySelector('.profile-password-actions .btn');
+  if (button) button.disabled = profilePasswordSaving || !profilePasswordFormReady();
 }
 
 function renderProfile() {
   const u = currentUser, initials = u.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
   document.getElementById('content').innerHTML = `
-    <div class="card staff-profile-card super-profile-card">
-      <div class="profile-head"><div class="profile-avatar">${initials}</div><div><div style="font-weight:700; font-size:1.05rem;">${escapeHtml(u.fullName)}</div><span class="pill pill-gold">${ROLES[u.role].label}</span></div></div>
-      <div class="card-pad staff-profile-grid"><section class="staff-profile-details" aria-label="Profile details"><h4 class="profile-section-title">Account details</h4><p class="profile-section-note">Your account information is managed by your Super Admin.</p>
-        <div class="field"><label>Full Name</label><input value="${escapeHtml(u.fullName)}" disabled></div>
-        <div class="field"><label>Username</label><input value="${escapeHtml(u.username)}" disabled></div>
-        <div class="field"><label>Email</label><input value="${escapeHtml(u.email || 'Not set — ask your Super Admin to add one')}" disabled></div>
-        <div class="field-hint" style="margin-top:-8px; margin-bottom:14px;">Full name, username and email are managed by your Super Admin.</div>
-        </section><section class="staff-profile-password" aria-label="Change password"><h4 class="profile-section-title">Change password</h4><p class="profile-section-note">Use your current password to confirm a new password.</p>
+    <div class="profile-page">
+    <section class="card profile-main-card" aria-label="Profile and account details">
+      <div class="profile-head"><div class="profile-avatar">${initials}</div><div class="profile-identity"><strong>${escapeHtml(u.fullName)}</strong><span>${ROLES[u.role].label}</span></div></div>
+      <div class="profile-account-section"><h4 class="profile-section-title">Account details</h4>
+        <div class="profile-info-list">
+          <div class="profile-info-row"><span>Full name</span><span>${escapeHtml(u.fullName)}</span></div>
+          <div class="profile-info-row"><span>Username</span><span>${escapeHtml(u.username)}</span></div>
+          <div class="profile-info-row"><span>Email address</span><span>${escapeHtml(u.email || 'Not set')}</span></div>
+        </div>
+        <p class="profile-managed-note">Account information is managed by your Super Admin.</p>
+      </div>
+    </section>
+    <section class="card profile-password-card" aria-label="Change password">
+      <div class="profile-panel-heading"><h4 class="profile-section-title">Change password</h4></div>
+      <div class="profile-password-body">
         <div class="field"><label>Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
-        <div class="form-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
-        <p id="pfPasswordHint" class="field-hint" aria-live="polite" style="margin-bottom:10px;">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
-        <div class="profile-section-action"><button type="button" class="btn btn-primary" onclick="saveProfile()">Update password</button></div>
-      </section></div></div>
-<section class="card super-profile-security" aria-label="Account security"><div class="profile-security-heading"><h4 class="profile-section-title">Account security</h4><p class="profile-section-note">Manage how you sign in and where your account is active.</p></div><div class="security-profile-tools"><div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" onclick="openSecuritySessions()">View sessions</button></div></div></section>`;
+        <div class="profile-password-new-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
+        <p id="pfPasswordHint" class="field-hint profile-password-requirements" aria-live="polite">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
+        <div class="profile-password-actions"><button type="button" class="btn btn-primary" disabled onclick="saveProfile()">Update password</button></div>
+      </div>
+    </section>
+    <section class="card profile-security-card" aria-label="Account security">
+      <div class="profile-panel-heading"><h4 class="profile-section-title">Account security</h4></div>
+      <div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" class="btn btn-ghost btn-sm profile-security-view" onclick="openSecuritySessions()">View sessions</button></div>
+    </section>
+    </div>`;
+  ['pfCurrentPass','pfPass','pfPass2'].forEach(id => document.getElementById(id)?.addEventListener('input', updateProfilePasswordButtonState));
+  updateProfilePasswordButtonState();
 }
 async function saveProfile() {
+  if (profilePasswordSaving) return;
+  const currentPassword = document.getElementById('pfCurrentPass').value;
   const pass = document.getElementById('pfPass').value, pass2 = document.getElementById('pfPass2').value;
-  if (!pass && !pass2) { toast('Enter a new password to save changes.', 'err'); return; }
-  if (pass.length < 12 || pass.length > 72 || !/[A-Z]/.test(pass) || !/[a-z]/.test(pass) || !/[0-9]/.test(pass) || !/[^A-Za-z0-9\s]/.test(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); return; }
+  if (!currentPassword) { toast('Enter your current password.', 'err'); document.getElementById('pfCurrentPass').focus(); updateProfilePasswordButtonState(); return; }
+  if (!pass || !pass2) { toast('Complete all password fields.', 'err'); updateProfilePasswordButtonState(); return; }
+  if (!profilePasswordMeetsPolicy(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); updateProfilePasswordButtonState(); return; }
   if (pass !== pass2) { toast('Passwords do not match.', 'err'); return; }
   const db = loadDB(), u2 = db.users.find(x => x.id === currentUser.id);
+  profilePasswordSaving = true;
+  updateProfilePasswordButtonState();
   try {
     const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/password', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ username: currentUser.username, password: document.getElementById('pfCurrentPass').value, new_password: pass })
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': 'Bearer ' + (loadSession().token || '') },
+      body: JSON.stringify({ current_password: currentPassword, new_password: pass, new_password_confirmation: pass2 })
     });
     const result = await response.json();
     if (!response.ok) { toast(escapeHtml(Object.values(result.errors||{}).flat().join(' ')||result.message||'Password update failed.'), 'err'); return; }
     Object.assign(u2,result.user);saveSession({...loadSession(),token:result.token,currentUser:result.user});
-  } catch (_) { toast('Cannot reach the login service.', 'err'); return; }
+  } catch (_) { toast('Unable to reach UniServe. Check your connection and try again.', 'err'); return; }
+  finally { profilePasswordSaving = false; updateProfilePasswordButtonState(); }
   delete u2.password;
   logActivity(db, currentUser, 'Changed own password');
   saveDB(db); currentUser = u2; saveSession({...loadSession(), currentUser: u2 });
   document.getElementById('pfPass').value = ''; document.getElementById('pfPass2').value = '';
   document.getElementById('pfCurrentPass').value = '';
+  updateProfilePasswordButtonState();
   toast('Password updated.', 'ok');
 }
 

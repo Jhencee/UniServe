@@ -1,7 +1,7 @@
 <?php
 namespace App\Support;
 
-use Illuminate\Support\Facades\{Cache,DB};
+use Illuminate\Support\Facades\DB;
 
 class CaseAccess
 {
@@ -24,20 +24,16 @@ class CaseAccess
         }
         $id = 'appointment:'.$appointment->id;
         if ($appointment->status === 'Completed' || !self::canView($user, $id)) return false;
-        return self::canEdit($user, $id) || DB::table('confidential_requests')
-            ->where('case_id', $id)->where('requester_id', $user->id)
-            ->where('scope', 'edit')->where('status', 'Approved')->where('expires_at', '>', now())->exists();
+        return self::canEdit($user, $id);
     }
 
     public static function canView(object $user, string $id): bool
     {
         $case = DB::table('confidential_cases')->where('id', $id)->first();
-        if (!$case) return false;
-        $permitted = (($user->confidential_access ?? false) && $case->assigned_admin_id === $user->id)
-            || DB::table('confidential_requests')->where('case_id', $id)
-                ->where('requester_id', $user->id)->where('status', 'Approved')
-                ->where('expires_at', '>', now())->exists();
-        return $permitted && (bool) Cache::get('conf-unlock:'.$user->id.':'.$id.':view');
+        // Record access remains limited to the existing permanent case assignment.
+        // Temporary file grants are checked only by ConfidentialFileAccess and never
+        // expand access to transaction details or other files.
+        return $case && ($user->confidential_access ?? false) && $case->assigned_admin_id === $user->id;
     }
 
     public static function canViewAppointment(object $user, object $appointment): bool

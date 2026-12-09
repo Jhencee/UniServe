@@ -1,34 +1,37 @@
+let restoreSelectedFile=null,restoreSelectedBackup=null,restoreSelectError='';
+function openRestoreBackupModal(){
+  restoreSelectedFile=null;restoreSelectedBackup=null;restoreSelectError='';
+  const warning=`<div class="restore-backup-dialog"><p class="backup-warning">${icon('alert',15)} Restoring a backup replaces current database records.</p><ul class="restore-prerequisites"><li>Stop new requests and background workers during recovery.</li><li>Create a current backup before restoring.</li><li>Use a compatible application version and database schema.</li><li>Verify the selected encrypted backup before proceeding.</li><li>Test recovery in a separate environment before returning the system to service.</li><li>Review records, documents, sign-in, permissions, and integrations before reopening.</li></ul><p class="field-hint">Keep an encrypted copy outside the server. Store the application encryption key and server credentials separately. A database backup does not include application source or a full server image.</p><div class="restore-file-picker"><input id="restoreBackupFile" type="file" accept=".json,application/json" hidden onchange="previewBackupFile(this)"><div class="restore-file-picker-actions"><button type="button" id="restoreBackupChoose" class="btn btn-ghost btn-sm" onclick="document.getElementById('restoreBackupFile').click()">${icon('upload',15)} Choose backup file</button><span>Encrypted JSON · Up to 30 MB</span></div><div id="restoreBackupSelected" class="restore-selected-file" hidden></div><p id="restoreBackupStatus" class="field-hint" role="status">Select the original UniServe encrypted backup file.</p></div><p id="restoreBackupInlineError" class="staff-filter-error" role="alert"></p></div>`;
+  openModal('Restore Backup',warning,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Verify Backup',cls:'btn-primary',action:verifySelectedBackup}]);
+  const verify=document.getElementById('modalBtn1');if(verify)verify.disabled=true;
+}
+function removeSelectedRestoreBackup(){restoreSelectedFile=null;restoreSelectedBackup=null;restoreSelectError='';const box=document.getElementById('restoreBackupSelected'),status=document.getElementById('restoreBackupStatus'),verify=document.getElementById('modalBtn1'),input=document.getElementById('restoreBackupFile');if(box){box.hidden=true;box.innerHTML='';}if(status)status.textContent='Select the original UniServe encrypted backup file.';if(verify)verify.disabled=true;if(input)input.value='';}
 async function previewBackupFile(input){
-  const file=input.files?.[0],status=document.getElementById('restoreBackupStatus');
-  if(!file)return;
-  const choose=document.getElementById('restoreBackupChoose');
-  document.getElementById('restoreBackupName').textContent=file.name;
-  choose.disabled=true;
-  input.disabled=true;status.textContent='Checking backup…';
-  try{
-    if(file.size>30*1024*1024)throw Error('Choose a backup smaller than 30 MB.');
-    let backup;try{backup=JSON.parse(await file.text());}catch(_){throw Error('This file is not valid JSON. Select the original downloaded backup.');}
-    const preview=await UniServeUX.request('/backup/preview','POST',{backup},{signal:AbortSignal.timeout(120000)});
-    status.textContent='Backup checked. Review the preview before restoring.';
-    const date=new Date(preview.createdAt).toLocaleString('en-PH',{timeZone:'Asia/Manila'});
-    openModal('Restore this backup?',`<p class="field-hint">Backup created ${escapeHtml(date)}.</p><p style="margin:12px 0">${escapeHtml(preview.message)}</p><div class="table-wrap"><table><thead><tr><th>Records</th><th>Current</th><th>Backup</th></tr></thead><tbody>${preview.tables.map(row=>`<tr><td>${escapeHtml(row.table.replace(/_/g,' '))}</td><td>${row.currentRows}</td><td>${row.backupRows}</td></tr>`).join('')}</tbody></table></div><div class="field" style="margin-top:16px"><label for="restoreConfirmation">Type RESTORE to confirm replacement</label><input id="restoreConfirmation" autocomplete="off" placeholder="RESTORE"></div><div class="field"><label for="restorePassword">Super Admin password</label><input id="restorePassword" type="password" autocomplete="current-password"></div><p id="restoreInlineError" role="alert" class="field-hint"></p>`,[
-      {label:'Keep current data',cls:'btn-ghost',action:closeModal},
-      {label:'Restore backup',cls:'btn-danger-o',action:async()=>{
-        const error=document.getElementById('restoreInlineError');
-        if(document.getElementById('restoreConfirmation').value!=='RESTORE'){error.textContent='Type RESTORE to confirm.';return;}
-        const button=document.getElementById('modalBtn1');button.disabled=true;button.textContent='Restoring…';
-        error.textContent='Keep this window open until restoration finishes.';
-        try{
-          await UniServeUX.request('/password/confirm','POST',{password:document.getElementById('restorePassword').value});
-          await UniServeUX.request('/backup/restore','POST',{token:preview.token,confirmation:'RESTORE'},{signal:AbortSignal.timeout(120000)});
-          localStorage.removeItem(DB_KEY);sessionStorage.removeItem('ossuniserve_session');
-          openModal('Backup restored','<p>Your records were restored and a recovery backup was saved on the server. Sign in again using an account from the restored backup.</p>',[{label:'Sign in again',cls:'btn-primary',action:()=>{location.href='../Landing/landing.html';}}]);
-        }catch(e){error.textContent=e.message;button.disabled=false;button.textContent='Restore backup';}
-      }}
-    ]);
-  }catch(e){
-    status.textContent='Backup could not be verified. Current records have not been changed.';
-    openModal('Backup cannot be restored',`<p>${escapeHtml(e.message)}</p><p class="field-hint">Choose a complete backup that matches this database. Keep the original file if you need to recover it using its original system version.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);
-  }
-  finally{input.disabled=false;input.value='';choose.disabled=false;}
+  const file=input.files?.[0],status=document.getElementById('restoreBackupStatus'),verify=document.getElementById('modalBtn1'),box=document.getElementById('restoreBackupSelected'),error=document.getElementById('restoreBackupInlineError');if(!file)return;
+  restoreSelectedFile=file;restoreSelectedBackup=null;restoreSelectError='';if(error)error.textContent='';if(verify)verify.disabled=true;
+  if(file.size>30_000_000){restoreSelectError='The selected file exceeds the 30 MB upload limit.';if(status)status.textContent='File is too large.';if(error)error.textContent=restoreSelectError;return;}
+  let backup;try{backup=JSON.parse(await file.text());}catch(_){restoreSelectError='This file is not valid JSON. Select the original downloaded backup.';if(status)status.textContent='File format could not be read.';if(error)error.textContent=restoreSelectError;return;}
+  if(backup?.format!=='uniserve-encrypted-v1'||typeof backup.encrypted!=='string'||!backup.encrypted||!backup.createdAt){restoreSelectError='This is not a complete UniServe encrypted backup file.';if(status)status.textContent='Backup file structure is not valid.';if(error)error.textContent=restoreSelectError;return;}
+  restoreSelectedBackup=backup;
+  if(box){box.hidden=false;box.innerHTML=`<div><strong>${escapeHtml(file.name)}</strong><small>${escapeHtml((file.size/1048576).toFixed(2))} MB</small></div><button type="button" class="restore-file-remove" aria-label="Remove selected backup" title="Remove selected backup" onclick="removeSelectedRestoreBackup()">${icon('trash',15)}</button>`;}
+  if(status)status.textContent='Encrypted backup file selected. Select Verify Backup to check decryption and schema compatibility.';if(verify)verify.disabled=false;
+}
+async function verifySelectedBackup(){
+  const error=document.getElementById('restoreBackupInlineError');if(!restoreSelectedBackup||restoreSelectError){if(error)error.textContent=restoreSelectError||'Choose a valid encrypted backup file first.';return;}
+  const button=document.getElementById('modalBtn1');if(button){button.disabled=true;button.textContent='Verifying…';}
+  const status=document.getElementById('restoreBackupStatus');if(status)status.textContent='Verifying encryption and database schema…';
+  try{const preview=await UniServeUX.request('/backup/preview','POST',{backup:restoreSelectedBackup},{signal:AbortSignal.timeout(120000)});openVerifiedRestoreModal(preview,restoreSelectedBackup,restoreSelectedFile?.name||'Backup file');}
+  catch(e){if(status)status.textContent='Backup could not be verified. Current records have not been changed.';if(error)error.textContent=e.message||'Backup verification failed.';if(button){button.disabled=false;button.textContent='Verify Backup';}}
+}
+function openVerifiedRestoreModal(preview,backup,filename){
+  const date=new Date(preview.createdAt||backup.createdAt).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}),tables=Array.isArray(preview.tables)?preview.tables:[];
+  const body=`<div class="restore-backup-dialog"><p class="backup-verification-success">${icon('check',15)} Backup file decrypted and database schema verified.</p><dl class="backup-details-list"><div><dt>File</dt><dd>${escapeHtml(filename)}</dd></div><div><dt>Created</dt><dd>${escapeHtml(date)}</dd></div><div><dt>Backup scope</dt><dd>${escapeHtml(backup.scope==='application-database'?'Application database. Does not include application source, server image, or deployment secrets.':'Application database')}</dd></div><div><dt>Compatibility</dt><dd>Required database tables and columns verified.</dd></div></dl><div class="restore-preview-table"><div class="table-wrap"><table><thead><tr><th>Table</th><th>Current records</th><th>Backup records</th></tr></thead><tbody>${tables.map(row=>`<tr><td>${escapeHtml(String(row.table||'').replace(/_/g,' '))}</td><td>${Number(row.currentRows)||0}</td><td>${Number(row.backupRows)||0}</td></tr>`).join('')}</tbody></table></div></div><p class="backup-warning">Restoring replaces current database records. Stop new requests and background workers; create a current backup first.</p><div class="field"><label for="restoreConfirmation">Type RESTORE to confirm</label><input id="restoreConfirmation" autocomplete="off" placeholder="RESTORE"></div><div class="field"><label for="restorePassword">Super Admin password</label><input id="restorePassword" type="password" autocomplete="current-password"></div><p id="restoreInlineError" role="alert" class="staff-filter-error"></p></div>`;
+  openModal('Backup verified',body,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Restore Backup',cls:'btn-danger-o',action:async()=>{
+    const inline=document.getElementById('restoreInlineError'),typed=document.getElementById('restoreConfirmation')?.value,password=document.getElementById('restorePassword')?.value,button=document.getElementById('modalBtn1');
+    if(typed!=='RESTORE'){if(inline)inline.textContent='Type RESTORE exactly to confirm replacement.';return;}
+    if(!password){if(inline)inline.textContent='Enter the Super Admin password to continue.';return;}
+    if(button){button.disabled=true;button.textContent='Restoring…';}if(inline)inline.textContent='Keep this window open until restoration finishes.';
+    try{await UniServeUX.request('/password/confirm','POST',{password});await UniServeUX.request('/backup/restore','POST',{token:preview.token,confirmation:'RESTORE'},{signal:AbortSignal.timeout(120000)});localStorage.removeItem(DB_KEY);sessionStorage.removeItem('ossuniserve_session');openModal('Backup restored','<p>Your records were restored and a recovery backup was saved on the server. Sign in again using an account from the restored backup.</p>',[{label:'Sign in again',cls:'btn-primary',action:()=>{location.href='../Landing/landing.html';}}]);}
+    catch(e){if(inline)inline.textContent=e.message||'Restore failed. Current records were not confirmed as restored.';if(button){button.disabled=false;button.textContent='Restore Backup';}}
+  }}]);
 }

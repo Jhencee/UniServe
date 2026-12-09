@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../User/user.js'),'utf8');
 test('corrected document uses an accessible native file picker and keeps the chosen file for submission',()=>{
- const c={window:{},document:{getElementById:()=>null},findService:()=>({requirements:[]}),attachChip:()=>'',escapeHtml:String,icon:()=>'',fmtDateTime:String,readinessPillHtml:()=>'',computeReadiness:()=>({}),additionalRequirementHtml:()=>''};
+ const c={UniServeUX:{statusLabel:String},window:{},document:{getElementById:()=>null},findService:()=>({requirements:[]}),attachChip:()=>'',escapeHtml:String,icon:()=>'',fmtDateTime:String,readinessPillHtml:()=>'',computeReadiness:()=>({}),additionalRequirementHtml:()=>''};
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('window.replacementFiles = new Map()'),source.indexOf('function timelineStepsHtml(')),c);
  const html=c.requirementsBlockHtml({}, {id:'a',status:'Requested',attachments:[{review:{status:'Needs correction'}}]});
  assert.match(html,/<label class="appointment-upload-button" for="replacement0"/);

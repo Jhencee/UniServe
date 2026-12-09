@@ -19,8 +19,11 @@
     let actionView=state_view;
     try{
       if(item.kind==='appointment'){
-        navigate('appointments');actionView='appointments';const r=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(item.target));if(state_view!=='appointments')return;SharedAppointments.cache(r);openApptDetail(item.target,true);
-      }else if(item.kind==='case')openTxnDetail(item.target);
+        if(typeof openTransactionTabFromNotification==='function'){await openTransactionTabFromNotification('assignments');actionView='transactions';}else{navigate('appointments');actionView='appointments';}
+        const r=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(item.target));if(state_view!==actionView)return;SharedAppointments.cache(r);openApptDetail(item.target,true);
+      }else if(item.kind==='case'){
+        if(typeof openTransactionFromNotification==='function')await openTransactionFromNotification(item.target);else openTxnDetail(item.target);
+      }
       else if(item.kind==='access'){await openConfidentialAccess();viewAccessRequest(item.target);}
       else if(item.kind==='chat'){
         navigate('messages');await openStaffChat(item.target);

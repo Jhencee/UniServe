@@ -18,17 +18,18 @@ test('requested and booked appointments have a separate editable requirements re
  for(const status of ['Requested','Booked']){const s=setup({status});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);assert.match(s.read().modal.body,/Uploaded requirements/);assert.doesNotMatch(s.read().modal.body,/mApptDate|mApptTime/);}
 });
 test('restricted appointments cannot expose uploaded files',async()=>{const s=setup({restricted:true});assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().modal,undefined);assert.match(s.read().notice,/Confidential/);});
-test('missing uploads and closed appointments do not offer document review',async()=>{
- for(const extra of [{attachments:[]},{status:'Cancelled'},{status:'Completed',attachments:[{name:'ID.pdf',review:{status:'Accepted'}}]}]){const s=setup(extra);assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);}
+test('staff can view missing requirements, while closed appointments do not offer document review',async()=>{
+ const empty=setup({attachments:[]});assert.match(empty.c.appointmentActionsHtml(empty.appointment),/View requirements/);
+ for(const extra of [{status:'Cancelled'},{status:'Completed',attachments:[{name:'ID.pdf',review:{status:'Accepted'}}]}]){const s=setup(extra);assert.doesNotMatch(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);}
  const s=setup({status:'Completed'});assert.match(s.c.appointmentActionsHtml(s.appointment),/reviewAppointmentRequirements/);await s.c.reviewAppointmentRequirements('a');assert.equal(s.read().editable,true);
 });
 
 test('document review uses one decision dropdown and save action with conditional correction fields',()=>{
  const api=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');
- const c={state_view:'appointments',loadDB:()=>({services:[{key:'id',label:'Student ID',requirements:['Valid ID']}]}),escapeHtml:String,attachChip:file=>'<a>'+file.name+'</a>',fmtDateTime:String};c.window=c;
+ const c={state_view:'appointments',loadDB:()=>({services:[{key:'id',label:'Student ID',requirements:['Valid ID']}]}),escapeHtml:String,attachChip:file=>'<a>'+file.name+'</a>',fmtDateTime:String,icon:()=>'',UniServeUX:{statusLabel:s=>s}};c.window=c;
  vm.createContext(c);vm.runInContext(api.slice(api.indexOf('  const correctionOptions='),api.indexOf('  window.replaceVisitDocument=')),c);
  const appointment={id:'a',serviceKey:'id',shared:true,status:'Booked',attachments:[{name:'ID.pdf',review:{status:'Accepted',requirement:'Valid ID',serviceKey:'id'}}]};
- const html=c.documentReviewHtml(appointment,true);assert.match(html,/1 of 1 files accepted/);assert.match(html,/Not saved yet/);assert.match(html,/<select id="documentStatus0"/);assert.ok(html.includes('>Save readiness</button>'));assert.match(html,/id="documentCorrection0" hidden/);assert.match(html,/value="Valid ID" selected/);assert.doesNotMatch(html,/document-decision-accept|document-decision-correct|class="pill /);
+ const html=c.documentReviewHtml(appointment,true);assert.match(html,/1 of 1 verified/);assert.match(html,/Not saved yet/);assert.match(html,/<select id="documentStatus0"/);assert.ok(html.includes('>Save readiness</button>'));assert.match(html,/id="documentCorrection0" hidden/);assert.match(html,/value="Valid ID" selected/);assert.doesNotMatch(html,/document-decision-accept|document-decision-correct|class="pill /);
  appointment.attachments[0].review={status:'Needs correction',reason:'Please include a signature'};
  const correction=c.documentReviewHtml(appointment,true);assert.match(correction,/id="documentCorrection0">/);assert.match(correction,/<option selected>Other/);assert.match(correction,/Please include a signature/);
 });
@@ -40,15 +41,15 @@ test('readiness changes explicitly mark a file unsaved and enable its save butto
  c.markDocumentReadinessUnsaved({querySelector:selector=>selector==='.document-save-state'?note:button});assert.equal(note.textContent,'Unsaved changes');assert.equal(note.dataset.state,'unsaved');assert.equal(button.disabled,false);
 });
 
-test('staff review opens PDF data in a viewer instead of creating a download link',()=>{
+test('staff can preview or download each requirement file',async()=>{
  const api=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');let opened,blob,revoked;
  const file={name:'ID.pdf',type:'application/pdf',size:3,dataUrl:'data:application/pdf;base64,QUJD'};
  const appointment={id:'a',shared:true,status:'Booked',attachments:[file]};
- const c={state_view:'appointments',loadDB:()=>({appointments:[appointment],services:[]}),escapeHtml:String,attachChip:()=>'<a download>download</a>',fmtDateTime:String,fmtFileSize:()=> '3 B',icon:()=>'',atob:()=> 'ABC',Blob,Uint8Array,URL:{createObjectURL:b=>{blob=b;return 'blob:pdf';},revokeObjectURL:url=>revoked=url},setTimeout:fn=>fn(),toast:()=>{throw Error('Unexpected error');},open:()=>({opener:{},location:{replace:url=>opened=url}})};c.window=c;
+ const c={state_view:'appointments',loadDB:()=>({appointments:[appointment],services:[]}),request:async()=>({appointment}),UniServeUX:{statusLabel:s=>s},escapeHtml:String,attachChip:()=>'<a>file</a>',fmtDateTime:String,fmtFileSize:()=> '3 B',icon:()=>'',atob:()=> 'ABC',Blob,Uint8Array,URL:{createObjectURL:b=>{blob=b;return 'blob:pdf';},revokeObjectURL:url=>revoked=url},setTimeout:fn=>fn(),toast:()=>{throw Error('Unexpected error');},open:()=>({opener:{},location:{replace:url=>opened=url}})};c.window=c;
  vm.createContext(c);vm.runInContext(api.slice(api.indexOf('  const correctionOptions='),api.indexOf('  window.replaceVisitDocument=')),c);
- const html=c.documentReviewHtml(appointment,true);assert.match(html,/previewRequirementPdf/);assert.doesNotMatch(html,/download/);
- c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(opened,'blob:pdf');assert.equal(blob.type,'application/pdf');assert.equal(revoked,'blob:pdf');
- for(const type of ['image/jpeg','image/png']){file.type=type;file.dataUrl='data:'+type+';base64,QUJD';assert.match(c.documentReviewHtml(appointment,true),/previewRequirementPdf/);assert.doesNotMatch(c.documentReviewHtml(appointment,true),/download/);c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(blob.type,type);}
+ const html=c.documentReviewHtml(appointment,true);assert.match(html,/previewRequirementPdf/);assert.match(html,/downloadRequirementFile/);
+ await c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(opened,'blob:pdf');assert.equal(blob.type,'application/pdf');assert.equal(revoked,'blob:pdf');
+ for(const type of ['image/jpeg','image/png']){file.type=type;file.dataUrl='data:'+type+';base64,QUJD';assert.match(c.documentReviewHtml(appointment,true),/previewRequirementPdf/);assert.match(c.documentReviewHtml(appointment,true),/downloadRequirementFile/);await c.previewRequirementPdf({dataset:{visitId:'a',index:'0'}});assert.equal(blob.type,type);}
 });
 
 test('appointment readiness uses verified counter checks without changing uploaded file decisions',()=>{

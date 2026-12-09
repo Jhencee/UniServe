@@ -9,33 +9,35 @@ test('report durations preserve seconds and distinguish missing samples from zer
  const c={};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function reportDuration('),source.indexOf('function renderReportOverview(')),c);
  assert.equal(c.reportDuration(1.1),'1 min 06 sec');assert.equal(c.reportDuration(0),'0 min 00 sec');assert.equal(c.reportDuration(null),'No timed records');
 });
-test('full report document is hidden while overview and export actions remain available',()=>{
+test('Reports page provides one inline content area for all three report types',()=>{
  const render=source.slice(source.indexOf('async function renderReports('),source.indexOf('function reportDuration('));
- assert.match(render,/id="reportSheet" hidden aria-hidden="true"/);assert.match(render,/id="reportOverview"/);assert.match(render,/renderReportOverview\(\)/);assert.ok(!render.includes('UniServeUX.reportHtml'));
+ assert.match(render,/data-report-type="summary"/);assert.match(render,/data-report-type="arta"/);assert.match(render,/data-report-type="service"/);assert.match(render,/id="reportTypeContent"/);assert.match(render,/id="reportOverview" class="reports-overview"/);assert.match(render,/renderReportOverview\(\)/);assert.match(render,/openArtaReport\(\)/);assert.match(render,/openServiceReport\(\)/);assert.ok(!render.includes('UniServeUX.reportHtml'));
 });
 test('appointment summary uses scheduled dates and separates unscheduled requests',()=>{
- const c={};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function reportAppointmentSummary('),source.indexOf('function renderReportOverview(')),c);
+ const c={escapeHtml:String,UniServeUX:{appointmentStatus:a=>({Requested:'Pending',Booked:'Approved'}[a.status]||a.status)}};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function reportAppointmentStatusRows('),source.indexOf('function renderReportOverview(')),c);
  const html=c.reportAppointmentSummary({appointments:[{date:'2026-11-19',status:'Completed'},{date:'2026-11-18',status:'Completed'},{date:'2026-11-20',status:'Booked'},{status:'Requested'},{date:'2026-11-19',status:'Requested'}]},'2026-11-19','2026-11-19');
- assert.match(html,/<dt>Completed<\/dt><dd>1<\/dd>/);assert.match(html,/<dt>Confirmed<\/dt><dd>0<\/dd>/);assert.match(html,/<dt>Awaiting approval<\/dt><dd>1<\/dd>/);assert.match(html,/Unscheduled requests: <strong>1<\/strong>/);
+ assert.match(html,/<dt>Completed<\/dt><dd>1<\/dd>/);assert.match(html,/<dt>Approved<\/dt><dd>0<\/dd>/);assert.match(html,/<dt>Pending<\/dt><dd>1<\/dd>/);assert.match(html,/Unscheduled requests: <strong>1<\/strong>/);
 });
 test('print report uses compact tables, protects confidential identities, and excludes future records',()=>{
  const elements={repTitle:{},repPeriodLbl:{},repGenLbl:{},repBody:{}};
  const db={services:[{key:'general',label:'General'}],appointments:[],transactions:[{code:'PUBLIC',name:'Visitor',service:'general',status:'Completed',createdAt:new Date('2020-01-02'),servedBy:'Staff'},{code:'PRIVATE',name:'Secret visitor',service:'private',status:'Completed',createdAt:new Date('2020-01-02')},{code:'FUTURE',name:'Future visitor',service:'general',status:'Pending',createdAt:new Date('2099-01-01')}]};
- const c={loadDB:()=>db,periodStart:()=>new Date('2020-01-01'),reportIncludeConf:false,reportPeriod:'Weekly',currentUser:{fullName:'Admin'},document:{getElementById:id=>elements[id]},escapeHtml:String,serviceLabel:()=> 'General',isConfidentialTxn:t=>t.service==='private',fmtDate:()=> '2020-01-01',today:()=> '2020-01-03',fmtDateTime:()=> 'Recorded date',reportDuration:()=> '1 min',averageReportMetric:()=>1,reportSignatureBlock:()=>'<div>Signatures</div>'};
+ const c={loadDB:()=>db,reportBounds:()=>({from:'2020-01-01',to:'2020-01-03'}),rangeLabel:()=> 'Selected dates',reportRecords:db=>db.transactions.filter(t=>new Date(t.createdAt)<new Date('2020-01-04')),reportIncludeConf:false,reportPeriod:'Weekly',reportPeriodLabel:()=> 'Weekly',currentUser:{fullName:'Admin'},document:{getElementById:id=>elements[id]},escapeHtml:String,serviceLabel:()=> 'General',isConfidentialTxn:t=>t.service==='private',fmtDateTime:()=> 'Recorded date',reportDuration:()=> '1 min',averageReportMetric:()=>1,reportSignatureBlock:()=>'<div>Signatures</div>',UniServeUX:{statusLabel:s=>s,appointmentStatus:a=>a.status}};
  db.transactions[0].pickupStatus='Ready';db.transactions[1].pickupStatus='Preparing';
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function documentPickupLabel('),source.indexOf('function renderTransactions()'))+source.slice(source.indexOf('function buildReport()'),source.indexOf('function downloadReportExcel()')),c);c.buildReport();
- const html=elements.repBody.innerHTML;assert.ok(html.includes('PUBLIC'));assert.ok(html.includes('Staff'));assert.ok(html.includes('1 confidential record'));assert.ok(!html.includes('Secret visitor'));assert.ok(!html.includes('FUTURE'));assert.ok(!html.includes('<svg'));assert.ok(!html.includes('rpt-stat-grid'));assert.ok(html.includes('Signatures'));assert.match(html,/<td>Ready for pickup<\/td><td>1<\/td>/);assert.match(html,/<td>For preparation<\/td><td>1<\/td>/);
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function documentPickupLabel('),source.indexOf('function renderTransactions()'))+source.slice(source.indexOf('function reportAppointmentStatusRows('),source.indexOf('function reportAppointmentSummary('))+source.slice(source.indexOf('function buildReport()'),source.indexOf('async function downloadReportExcel()')),c);c.buildReport();
+ const html=elements.repBody.innerHTML;assert.ok(html.includes('PUBLIC'));assert.ok(html.includes('Staff'));assert.ok(html.includes('1 confidential record'));assert.ok(!html.includes('Secret visitor'));assert.ok(!html.includes('FUTURE'));assert.ok(!html.includes('<svg'));assert.ok(!html.includes('rpt-stat-grid'));assert.ok(html.includes('Signatures'));assert.match(html,/<td>For Release<\/td><td>1<\/td>/);assert.match(html,/<td>In Progress<\/td><td>1<\/td>/);
 });
-test('spreadsheet includes pickup status and excludes future records while preserving privacy',()=>{
+test('spreadsheet includes pickup status and excludes future records while preserving privacy',async()=>{
  let exported;
  const db={services:[{key:'general',label:'General'}],chats:[],transactions:[
   {code:'PUBLIC',name:'Visitor',service:'general',status:'Completed',pickupStatus:'Ready',createdAt:'2020-01-02T00:00:00Z'},
   {code:'PRIVATE',name:'Secret',service:'private',status:'Completed',pickupStatus:'Claimed',createdAt:'2020-01-02T00:00:00Z'},
   {code:'FUTURE',name:'Future',service:'general',status:'Completed',pickupStatus:'Ready',createdAt:'2099-01-01T00:00:00Z'}]};
- const c={Date,loadDB:()=>db,reportOutputActive:true,periodStart:()=>new Date('2020-01-01'),reportPeriod:'Weekly',currentUser:{fullName:'Admin'},fmtDate:()=> '2020-01-01',today:()=> '2020-01-03',fmtDateTime:()=> 'Recorded',isConfidentialTxn:t=>t.service==='private',serviceLabel:()=> 'General',SpreadsheetExport:{download:(_,rows)=>exported=rows},logActivity:()=>{},saveDB:()=>{},toast:()=>{}};
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function documentPickupLabel('),source.indexOf('function renderTransactions()'))+source.slice(source.indexOf('function downloadReportExcel()'),source.indexOf('function renderProfile()')),c);c.downloadReportExcel();
- assert.ok(exported.some(row=>row[0]==='Ready for pickup'&&row[1]===1));
- assert.ok(exported.some(row=>row[0]==='Claimed'&&row[1]===1));
- assert.ok(exported.some(row=>row[0]==='PUBLIC'&&row.includes('Ready for pickup')));
+ const elements={repTitle:{},repPeriodLbl:{},repGenLbl:{},repBody:{}};
+ elements.reportSheet={querySelectorAll:()=>Array.from(elements.repBody.innerHTML.matchAll(/<table class="rpt-table compact-report-table"><caption>(.*?)<\/caption>[\s\S]*?<\/table>/g),match=>({caption:{textContent:match[1]},rows:Array.from(match[0].matchAll(/<tr>([\s\S]*?)<\/tr>/g),row=>({cells:Array.from(row[1].matchAll(/<t[hd]>(.*?)<\/t[hd]>/g),cell=>({textContent:cell[1]}))}))}))};
+ const c={Date,loadDB:()=>db,reportOutputActive:true,reportBounds:()=>({from:'2020-01-01',to:'2020-01-03'}),rangeLabel:()=> 'Selected dates',reportRecords:db=>db.transactions.filter(t=>new Date(t.createdAt)<new Date('2020-01-04')),reportPeriod:'Weekly',reportPeriodLabel:()=> 'Weekly',currentUser:{fullName:'Admin'},today:()=> '2020-01-03',fmtDateTime:()=> 'Recorded',isConfidentialTxn:t=>t.service==='private',serviceLabel:()=> 'General',escapeHtml:String,document:{getElementById:id=>elements[id]},reportDuration:()=> '1 min',averageReportMetric:()=>1,reportSignatureBlock:()=>'',UniServeUX:{statusLabel:s=>s,appointmentStatus:a=>a.status},SpreadsheetExport:{download:async(_,rows)=>exported=rows},logActivity:()=>{},saveDB:()=>{},toast:()=>{}};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function documentPickupLabel('),source.indexOf('function renderTransactions()'))+source.slice(source.indexOf('function reportAppointmentStatusRows('),source.indexOf('function reportAppointmentSummary('))+source.slice(source.indexOf('function buildReport()'),source.indexOf('function renderProfile()')),c);await c.downloadReportExcel();
+ assert.ok(exported.some(row=>row[0]==='For Release'&&String(row[1])==='1'));
+ assert.ok(exported.some(row=>row[0]==='Released'&&String(row[1])==='1'));
+ assert.ok(exported.some(row=>row[0]==='PUBLIC'&&row.includes('For Release')));
  assert.ok(!JSON.stringify(exported).includes('Secret'));assert.ok(!JSON.stringify(exported).includes('FUTURE'));
 });

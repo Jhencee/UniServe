@@ -21,7 +21,7 @@ class VisitEnhancementController extends Controller {
   $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['text'=>'required|string|max:500','dueDate'=>'required|date_format:Y-m-d','completed'=>'required|boolean','revision'=>'required|integer|min:0','taskId'=>'nullable|string|max:80','ownerId'=>'nullable|string|max:80','completionNotes'=>'nullable|string|max:1000']);
   $a=DB::transaction(function()use($r,$id,$d,$u){
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);(new AppointmentController)->access($r,$row);
-   abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Assigned Admin edit access and an active unlock are required.');
+   abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Assigned Admin edit access is required.');
    abort_unless($row->revision===$d['revision'],409,'Another Admin changed this visit. Refresh it.');
    abort_if($row->status==='Cancelled',409,'This visit is cancelled.');
    $a=AppointmentController::present($row);$text=trim($d['text']);abort_if($text==='',422,'Enter a follow-up action.');

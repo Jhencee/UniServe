@@ -1,5 +1,10 @@
 /* Group the active theme and notification controls in the staff header. */
 (() => {
+  window.staffNotificationTimestamp = value => {
+    if (!value) return '';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date);
+  };
   const themes = document.querySelector('.topbar-right .theme-toggle');
   if (!themes) return;
   const panel = document.createElement('div');
@@ -24,7 +29,7 @@
       popup.innerHTML='<div class="staff-popover-head"><strong>Notifications</strong><button type="button" data-mark-all>Mark all as read</button></div><div class="staff-popover-list"></div><button type="button" class="staff-popover-all">See all notifications</button>';
       const list=popup.querySelector('.staff-popover-list');
       if(!items.length)list.innerHTML='<p class="staff-popover-empty">No notifications.</p>';
-      items.slice(0,8).forEach(n=>{const row=document.createElement('button'),pref=notificationPreference(n,prefs);row.type='button';row.className='staff-popover-item';row.dataset.unread=String(!pref.read);const title=document.createElement('strong'),detail=document.createElement('span');title.textContent=n.title;detail.textContent=n.detail||'';row.append(title,detail);row.onclick=()=>{const key=notificationPreferenceKey(n);prefs[key]={...prefs[key],read:true};localStorage.setItem('uniserve-notifications:'+currentUser.id,JSON.stringify(prefs));refreshSidebarNotificationCount();close();if(n.kind==='important')openImportantNotification(n.id);else if(n.kind==='approval')openApprovedAccessRequest(n.id);else if(n.kind==='document')openPendingDocuments();else if(n.kind==='case')openTxnDetail(n.id);else if(n.kind==='delivery')openTxnDetail(n.targetId||n.id);else if(n.category==='followups')openAppointmentFollowUps(n.id);else openApptDetail(n.id,true);};list.append(row);});
+      items.slice(0,8).forEach(n=>{const row=document.createElement('button'),pref=notificationPreference(n,prefs);row.type='button';row.className='staff-popover-item';row.dataset.unread=String(!pref.read);const dot=document.createElement('span'),copy=document.createElement('span'),title=document.createElement('strong'),detail=document.createElement('span'),meta=document.createElement('small');dot.className='staff-popover-dot';dot.setAttribute('aria-hidden','true');copy.className='staff-popover-copy';title.textContent=n.title;detail.textContent=n.detail||'';meta.className='staff-popover-meta';meta.textContent=[pref.read?'Read':'Unread',window.staffNotificationTimestamp(n.occurredAt)].filter(Boolean).join(' · ');copy.append(title,detail,meta);row.append(dot,copy);row.onclick=()=>{const key=notificationPreferenceKey(n);prefs[key]={...prefs[key],read:true};localStorage.setItem('uniserve-notifications:'+currentUser.id,JSON.stringify(prefs));refreshSidebarNotificationCount();close();if(n.kind==='arta')openArtaNotice(n.id);else if(n.kind==='important')openImportantNotification(n.id);else if(n.kind==='approval'||n.kind==='file-approval')openApprovedAccessRequest(n.requestId||n.id);else if(['document','case','delivery'].includes(n.kind)){if(typeof openTransactionFromNotification==='function')openTransactionFromNotification(n.targetId||n.id);else openTxnDetail(n.targetId||n.id);}else if(n.category==='followups')openAppointmentFollowUps(n.id);else if(n.kind==='appointment'&&typeof openAssignmentFromNotification==='function')openAssignmentFromNotification('appointment',n.id);else openApptDetail(n.id,true);};list.append(row);});
       popup.querySelector('[data-mark-all]').onclick=()=>{items.forEach(n=>{const key=notificationPreferenceKey(n);prefs[key]={...prefs[key],read:true};});localStorage.setItem('uniserve-notifications:'+currentUser.id,JSON.stringify(prefs));refreshSidebarNotificationCount();draw();};
       popup.querySelector('.staff-popover-all').onclick=()=>{close();navigate('notifications');};
     }
@@ -34,6 +39,7 @@
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!popup.hidden){close();inbox.focus();}});
     window.addEventListener('uniserve:changed',()=>{if(!popup.hidden)draw();});
     if (typeof window.refreshSidebarNotificationCount === 'function') window.refreshSidebarNotificationCount();
+    if (typeof window.refreshArtaMonitor === 'function') { window.refreshArtaMonitor(); const timer=setInterval(()=>{if(document.visibilityState!=='hidden')window.refreshArtaMonitor();},60000); window.addEventListener('uniserve:session-ended',()=>{clearInterval(timer);window.clearArtaMonitor?.();},{once:true}); }
   }
   controls.append(panel);
 })();

@@ -21,7 +21,7 @@ const DEFAULT_SERVICES = [
 const QUEUE_AVG_MINUTES = 4;
 const DEFAULT_GRACE_MINUTES = 15;
 const DEFAULT_NOSHOW_MINUTES = 60;
-const AUDIT_CATEGORIES = ['Confidential', 'Authentication', 'Accounts', 'Settings', 'Data', 'Transactions', 'Queue', 'Appointments', 'Messages', 'Feedback', 'System'];
+const AUDIT_CATEGORIES = ['Confidential', 'Authentication', 'Accounts', 'Settings', 'Data', 'Transactions', 'Queue', 'Appointments', 'Messages', 'Feedback', 'Announcements', 'System'];
 const AUDIT_MAX_ENTRIES = 2000;
 const CONFIDENTIAL_SERVICES = ['incident_report', 'concern', 'scholarship_txn', 'excuse_letter'];
 
@@ -51,7 +51,7 @@ function sweepNoShows(db) {
     const arr = evaluateArrival(db, a);
     if (arr.status !== 'PastWindow') return;
     Object.assign(a, { status: 'No-show', arrivalStatus: 'NoShow', lateMinutes: arr.lateMinutes, autoNoShow: true });
-    logActivity(db, SYSTEM_ACTOR, `Auto-marked ${a.visitId} (${a.code}) as No-show &mdash; ${fmtMinutes(arr.lateMinutes)} past the scheduled time`, { category: 'Appointments', target: a.visitId });
+    logActivity(db, SYSTEM_ACTOR, `Auto-marked ${a.visitId} (${a.code}) as No-Show &mdash; ${fmtMinutes(arr.lateMinutes)} past the scheduled time`, { category: 'Appointments', target: a.visitId });
     changed = true;
   });
   return changed;
@@ -226,7 +226,7 @@ function feedbackStats(db) {
 }
 function feedbackDashboardHtml(db) {
   const fs = feedbackStats(db);
-  return `<div class="stat-grid">
+  return `<div class="card"><div class="card-head"><div><h3>Service evaluations</h3><div class="desc">View criterion ratings and voluntary comments.</div></div><button class="btn btn-ghost btn-sm" onclick="openServiceEvaluations()">View evaluations</button></div></div><div class="stat-grid">
     <div class="stat-card"><div class="lbl">Responses</div><div class="val">${fs.n}</div></div>
     <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${fs.avg == null ? '&mdash;' : fs.avg.toFixed(1)}</div></div>
     <div class="stat-card"><div class="lbl">Satisfied (4&ndash;5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
@@ -290,11 +290,6 @@ function auditIntegrity(db) {
   }
   return { total: log.length, unsealed, bad };
 }
-function auditIntegrityControlHtml() {
-  const available=(loadDB().activityLog||[]).some(entry=>!!entry.hash);
-  return `<div class="audit-integrity-control"><div><strong>Browser audit check</strong><span>${available?'Check saved browser audit entries for checksum mismatches.':'No browser audit entries with checksums are available.'}</span></div><button class="btn btn-ghost btn-sm" onclick="verifyAuditIntegrity()" ${available?'':'disabled'}>${icon('check',14)} Verify integrity</button></div>`;
-}
-
 function reportLetterhead() {
   return `<div class="report-header">
       <span class="report-logo-left"><img src="../shared/pup.jpg" alt="PUP Seal"></span>
@@ -354,15 +349,24 @@ function icon(name, size = 17) {
     eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 100-6 3 3 0 000 6z',
     'eye-off': 'M3 9c2 4 5 6 9 6s7-2 9-6M5 12l-2 3M9 14.5l-1 3.5M15 14.5l1 3.5M19 12l2 3',
     dashboard: 'M4 13h6V4H4v9zm0 7h6v-5H4v5zm10 0h6V11h-6v9zm0-16v5h6V4h-6z',
+    checkin: 'M9 12l2 2 4-4M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z',
     calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z',
+    folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
     alert: 'M12 3l9 16H3l9-16zM12 10v4M12 17.5v.01',
+    cap: 'M12 3l10 5-10 5L2 8l10-5zM6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5',
+    idcard: 'M3 5h18v14H3V5zm4 4h.01M7 15h6M14 9h6M14 12h6',
     chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     users: 'M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M13 7a4 4 0 11-8 0 4 4 0 018 0M23 21v-2a4 4 0 00-3-3.87M17 3.13a4 4 0 010 7.75',
     lock: 'M5 11h14v9H5v-9zM8 11V7a4 4 0 118 0v4',
     shield: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM8.5 12l2.5 2.5 4.5-5',
     heartbeat: 'M3 12h4l3-8 4 16 3-8h4',
     search: 'M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35',
+    sliders: 'M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4',
     plus: 'M12 5v14M5 12h14',
+    'chevron-right': 'M9 18l6-6-6-6',
+    'chevron-left': 'M15 18l-6-6 6-6',
+    'check-circle': 'M22 11.08V12a10 10 0 11-5.93-9.14M9 11l3 3L22 4',
+    'circle-alert': 'M12 8v4M12 16h.01M22 12a10 10 0 11-20 0 10 10 0 0120 0z',
     print: 'M6 9V2h12v7M6 18H4a1 1 0 01-1-1v-6a1 1 0 011-1h16a1 1 0 011 1v6a1 1 0 01-1 1h-2M6 14h12v8H6v-8z',
     edit: 'M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z',
     trash: 'M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m2 0v14a1 1 0 01-1 1H7a1 1 0 01-1-1V6h12z',
@@ -370,10 +374,14 @@ function icon(name, size = 17) {
     check: 'M20 6L9 17l-5-5',
     home: 'M3 12l9-9 9 9M5 10v10h14V10',
     bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
+    chat: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z',
     userc: 'M12 12a5 5 0 100-10 5 5 0 000 10zM3 21a9 9 0 0118 0',
     ticket: 'M4 8a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 000 4v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2a2 2 0 000-4V8zM10 6v2M10 11v2M10 16v2',
+    'clipboard-list': 'M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2M9 2h6v4H9zM8 11h.01M12 11h4M8 16h.01M12 16h4',
+    megaphone: 'M3 11v2a2 2 0 002 2h1l3 5 1-1-1-4h5l6 4V6l-6 4H6a2 2 0 00-2 2z',
     log: 'M4 4h16v16H4V4zM8 8h8M8 12h8M8 16h5',
     download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+    upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
     gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z',
     dots: 'M12 5v.01M12 12v.01M12 19v.01',
   }[name] || 'M12 2v20';
@@ -436,26 +444,29 @@ function maskName(name) {
 }
 const NAV = [
   { key: 'dashboard', label: 'Dashboard', ic: 'dashboard' },
+  { key: 'services', label: 'Service Management', ic: 'ticket' },
+  { key: 'transactions', label: 'Transaction Management', ic: 'clipboard-list' },
+  { key: 'users', label: 'Admin Management', ic: 'users' },
+  { key: 'announcements', label: 'Announcements', ic: 'megaphone' },
   { key: 'reports', label: 'Reports', ic: 'chart' },
   { key: 'activitylog', label: 'Audit Trail', ic: 'log' },
-  { key: 'systemhealth', label: 'System Health', ic: 'heartbeat' },
-  { key: 'users', label: 'Admin Management', ic: 'users' },
   { key: 'settings', label: 'System Settings', ic: 'gear' },
   { key: 'backup', label: 'Backup & Data', ic: 'download' },
   { key: 'profile', label: 'My Profile', ic: 'userc' },
-  { key: 'notifications', label: 'Notifications', ic: 'bell' },
 ];
 const TITLES = {
   dashboard: ['Dashboard', "Current accounts and activity over the last 14 days"],
-  systemhealth: ['System Health', 'API, background services, configuration and recovery readiness'],
   accessreview: ['Access Review', 'Privileged accounts and account lifecycle review'],
-  reports: ['Reports', 'System oversight, accounts, security and configuration summaries'],
+  reports: ['Reports', 'System, security and ARTA monitoring reports'],
+  transactions: ['Transaction Management', 'Review and manage assigned service transactions'],
   activitylog: ['Audit Trail', 'Tracks user actions and changes'],
+  services: ['Service Management', 'Configure official ARTA service information'],
   users: ['Admin Management', 'Create and manage OSS Admin accounts &mdash; Super Admin only'],
   settings: ['System Settings', 'Office details, defaults & maintenance mode &mdash; Super Admin only'],
   backup: ['Backup & Data', 'Verified server data exports and recovery history &mdash; Super Admin only'],
   profile: ['My Profile', 'Manage your account details'],
   notifications: ['Notifications', 'System updates and items that need your review'],
+  announcements: ['Announcements', 'Create and manage OSS announcements'],
 };
 document.getElementById('avatarInit').textContent = currentUser.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
 document.getElementById('userNameLbl').textContent = currentUser.fullName;
@@ -475,15 +486,16 @@ document.getElementById('app').classList.toggle('collapsed', localStorage.getIte
 let state_view = 'dashboard';
 function renderSidebar() {
   const groups = [
-    { label: 'Overview', keys: ['dashboard'] },
-    { label: 'Monitoring', keys: ['reports', 'activitylog', 'systemhealth'] },
-    { label: 'Administration', keys: ['users', 'settings', 'backup'] },
-    { label: 'Account', keys: ['profile', 'notifications'] }
+    { label: 'OVERVIEW', keys: ['dashboard'] },
+    { label: 'MANAGEMENT', keys: ['services', 'transactions', 'users', 'announcements'] },
+    { label: 'MONITORING', keys: ['reports', 'activitylog'] },
+    { label: 'SYSTEM', keys: ['settings', 'backup'] },
+    { label: 'ACCOUNT', keys: ['profile'] }
   ];
   document.getElementById('navList').innerHTML = groups.map(group =>
     `<li class="nav-category" role="presentation">${group.label}</li>` + group.keys.map(key => {
       const n = NAV.find(item => item.key === key);
-      return `<li ${key==='notifications'?'id="sidebarNotifications"':''}><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}')">${icon(n.ic)}<span>${n.label}</span>${key==='notifications'?'<span class="notification-bell-count" hidden>0</span>':''}</button></li>`;
+      return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}')">${icon(n.ic)}<span>${n.label}</span></button></li>`;
     }).join('')
   ).join('');
   if(typeof window.refreshSuperNotificationBadge==='function')window.refreshSuperNotificationBadge();
@@ -497,7 +509,7 @@ function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  const renderers={notifications:()=>window.renderSuperNotifications(),dashboard:()=>renderDashboard(),reports:()=>renderReports(),activitylog:()=>renderActivityLog(),users:()=>renderUsers(),settings:()=>renderSettings(),backup:()=>renderBackup(),systemhealth:()=>renderSystemHealth(),accessreview:()=>renderAccessReview(),profile:()=>renderProfile()};
+  const renderers={services:()=>renderArtaServices(),transactions:()=>renderPersonnelTransactions(),announcements:()=>window.renderAnnouncementsPage(),notifications:()=>window.renderSuperNotifications(),dashboard:()=>renderDashboard(),reports:()=>renderReports(),activitylog:()=>renderActivityLog(),users:()=>renderUsers(),settings:()=>renderSettings(),backup:()=>renderBackup(),accessreview:()=>renderAccessReview(),profile:()=>renderProfile()};
   renderers[key]?.();
 }
 function escalationPill(status) {
@@ -526,35 +538,30 @@ function renderDashboard() {
   const roleNames=['Super Admin','Admin'];
   const roleOf=user=>user.role==='SUPER_ADMIN'?'Super Admin':'Admin';
   const roleSeries=[{label:'Active',color:'var(--super-chart-5)',values:roleNames.map(role=>users.filter(u=>roleOf(u)===role&&u.active).length)},{label:'Disabled',color:'var(--super-chart-neutral)',values:roleNames.map(role=>users.filter(u=>roleOf(u)===role&&!u.active).length)}];
-  const card=(title,desc,body,footer='')=>'<div class="card"><div class="card-head"><div><h3>'+title+'</h3><div class="desc">'+desc+'</div></div></div><div class="card-pad">'+body+'</div>'+(footer?'<div class="analytics-footer">'+footer+'</div>':'')+'</div>';
+  const card=(title,desc,body,footer='',extraClass='')=>'<div class="card'+(extraClass?' '+extraClass:'')+'"><div class="card-head"><div><h3>'+title+'</h3><div class="desc">'+desc+'</div></div></div><div class="card-pad">'+body+'</div>'+(footer?'<div class="analytics-footer">'+footer+'</div>':'')+'</div>';
+  const emptyChart=(message='No matching activity recorded.')=>'<p class="super-dashboard-empty field-hint" role="status">'+message+'</p>';
+  const activityChart=width=>{const chart=svgLineChart(trend,'System audit activity','events',width?{width}:{});return entries.length?chart:chart.replace('<div class="trend-chart-scroll">','<p class="super-activity-empty field-hint" role="status">No activity recorded.</p><div class="trend-chart-scroll">');};
   const categorySummary=auditCategories.slice(0,5);
   if(auditCategories.length>5)categorySummary.push({label:'Other activity',count:auditCategories.slice(5).reduce((sum,row)=>sum+row.count,0)});
   const settingsByWeek=[{label:'Previous 7 days',count:settings.filter(e=>new Date(e.ts)<new Date(start.getTime()+7*86400000)).length},{label:'Latest 7 days',count:settings.filter(e=>new Date(e.ts)>=new Date(start.getTime()+7*86400000)).length}];
-  document.getElementById('content').innerHTML='<div class="analytics-dashboard system-overview">'+
-    '<section class="dash-section" aria-label="System metrics"><h3 class="overview-section-title">Current overview</h3><div class="stat-grid analytics-metrics">'+metric('Active staff accounts',users.filter(u=>u.active).length,'Current accounts')+metric('Disabled accounts',users.filter(u=>!u.active).length,'Current accounts')+metric('Failed or denied events',failed.length,'Last 14 days')+metric('Configuration updates',settings.length,'Last 14 days')+'</div></section>'+
-    '<section class="dash-section" aria-labelledby="securityChartHeading"><div class="super-dashboard-section-head"><h3 class="overview-section-title" id="securityChartHeading">Security</h3><button type="button" class="analytics-link" onclick="navigate(\'activitylog\')">Review activity</button></div><div class="dashboard-today-grid">'+card('Failed or blocked actions','Daily events &middot; Last 14 days',failed.length?superComparisonChart(trend.labels,[{label:'Failed sign-ins',values:daily(entries.filter(signInFailed)).values},{label:'Other blocked actions',values:daily(failed.filter(e=>!signInFailed(e))).values}],'line','Failed and denied events per day'):emptyChart('No failed or blocked actions recorded.'),'A failed action does not always mean an attack.')+card('Sign-ins and blocked access','Last 14 days',outcomes.some(r=>r.count)?dashboardBarChart(outcomes,'Successful sign-ins, failed sign-ins and denied access'):emptyChart('No sign-in activity recorded.'))+'</div></section>'+
-    '<section class="dash-section" aria-labelledby="activityChartHeading"><h3 class="overview-section-title" id="activityChartHeading">System activity</h3><div class="dashboard-today-grid super-activity-pair">'+card('Activity over time','Daily actions &middot; Last 14 days',entries.length?svgLineChart(trend,'System audit activity','events'):emptyChart('No activity recorded.'))+card('Changes to settings','Previous 7 days and latest 7 days',(settings.length||entries.some(e=>(e.category||inferCategory(e.action))==='Accounts'))?superComparisonChart(['Previous 7 days','Latest 7 days'],[{label:'Settings',values:settingsByWeek.map(row=>row.count)},{label:'Accounts',values:[dates.slice(0,7),dates.slice(7)].map(days=>entries.filter(e=>days.includes(reportDateKey(e.ts))&&(e.category||inferCategory(e.action))==='Accounts').length)}],'grouped','Settings and account changes by week'):emptyChart('No settings changes recorded.'))+'</div></section>'+
-    '<section class="dash-section" aria-labelledby="accountOverviewHeading"><div class="super-dashboard-section-head"><h3 class="overview-section-title" id="accountOverviewHeading">Staff access</h3><button type="button" class="analytics-link" onclick="navigate(\'users\')">Manage accounts</button></div><div class="super-account-summary-grid">'+card('Staff roles','Current accounts',superComparisonChart(roleNames,roleSeries,'stacked','Staff accounts by role'))+card('Confidential access','Permissions for active service staff',admins.length?dashboardChart(chartRows(access),'donut','Active service administrators by confidential access',['var(--super-chart-1)','var(--super-chart-2)','var(--super-chart-3)']):emptyChart('No active service staff.'),admins.length+' active service staff')+'</div></section>'+
-    '<section class="dash-section" aria-labelledby="auditChartHeading"><div class="super-dashboard-section-head"><h3 class="overview-section-title" id="auditChartHeading">Activity breakdown</h3><button type="button" class="analytics-link" onclick="navigate(\'reports\')">View reports</button></div>'+'<div class="dashboard-today-grid">'+card('Actions by category','Recorded actions &middot; Last 14 days',categorySummary.length?dashboardBarChart(categorySummary,'Audit events by category'):emptyChart('No activity recorded.'))+card('When activity happens','Weekday and hour &middot; Philippine time &middot; Last 14 days',entries.length?superActivityHeatmap(entries):emptyChart('No activity recorded.'))+'</div></section></div>';
-    const overview=document.querySelector('.system-overview');
-  const comparisons=document.createElement('section');
-  comparisons.className='dash-section';
-  const changeDays=dates.slice(-7).map(day=>({label:day.slice(5),accounts:entries.filter(e=>reportDateKey(e.ts)===day&&(e.category||inferCategory(e.action))==='Accounts').length,access:entries.filter(e=>reportDateKey(e.ts)===day&&(e.category||inferCategory(e.action))==='Confidential').length}));
-  comparisons.innerHTML=card('Account and access changes','Total events · Last 7 days',changeDays.some(r=>r.accounts||r.access)?dashboardBarChart([{label:'Account changes',count:changeDays.reduce((sum,row)=>sum+row.accounts,0)},{label:'Access events',count:changeDays.reduce((sum,row)=>sum+row.access,0)}],'Account changes and confidential access events'):emptyChart('No account or access changes in the last 7 days.'));
-  overview.append(comparisons);
-  const chartGrid=document.createElement('div');
-  chartGrid.className='super-dashboard-grid';
-  chartGrid.setAttribute('aria-label','System overview charts');
-  overview.querySelectorAll(':scope > .dash-section:not([aria-label="System metrics"])').forEach(section=>chartGrid.append(section));
-  const chartsHeading=document.createElement('h3');
-  chartsHeading.className='overview-section-title';
-  chartsHeading.textContent='Activity and system insights';
-  overview.append(chartsHeading,chartGrid);
-  arrangeSuperDashboardCharts();
+  document.getElementById('content').innerHTML='<div class="analytics-dashboard system-overview super-dashboard">'+
+    '<section class="dash-section super-overview-metrics" aria-label="Current overview"><h3 class="overview-section-title">Current overview</h3><div class="stat-grid analytics-metrics">'+metric('Active staff accounts',users.filter(u=>u.active).length,'Current accounts')+metric('Disabled accounts',users.filter(u=>!u.active).length,'Current accounts')+metric('Failed or denied events',failed.length,'Last 14 days')+metric('Configuration updates',settings.length,'Last 14 days')+'</div></section>'+
+    '<section class="dash-section super-security-section" aria-labelledby="securityChartHeading"><div class="super-dashboard-section-head"><h3 class="overview-section-title" id="securityChartHeading">Security and Access</h3><button type="button" class="analytics-link" onclick="navigate(\'activitylog\')">Review activity</button></div><div class="super-security-grid">'+
+      card('Activity over time','Daily actions &middot; Last 14 days',activityChart(),'','super-activity-chart-card')+
+      '<section id="artaCurrentDeadlines" class="card arta-current-deadlines" aria-label="Current deadlines" aria-live="polite"><div class="card-head"><div><h3>Current deadlines</h3></div></div><div class="card-pad"><p class="field-hint" role="status">Loading current deadlines</p></div></section>'+
+      card('Sign-ins and blocked access','Last 14 days',outcomes.some(r=>r.count)?dashboardBarChart(outcomes,'Successful sign-ins, failed sign-ins and denied access'):emptyChart('No sign-in or access events recorded.'))+
+      card('Staff roles','Current accounts',users.length?superComparisonChart(roleNames,roleSeries,'stacked','Staff accounts by role'):emptyChart('No staff accounts available.'))+
+      card('Confidential access','Active service administrators',admins.length?dashboardChart(chartRows(access),'donut','Active service administrators by confidential access',['var(--super-chart-1)','var(--super-chart-2)','var(--super-chart-3)']):emptyChart('No active service administrators.'))+
+      card('Configuration and account changes','Previous 7 days and latest 7 days',(settings.length||entries.some(e=>(e.category||inferCategory(e.action))==='Accounts'))?superComparisonChart(['Previous 7 days','Latest 7 days'],[{label:'Settings',values:settingsByWeek.map(row=>row.count)},{label:'Accounts',values:[dates.slice(0,7),dates.slice(7)].map(days=>entries.filter(e=>days.includes(reportDateKey(e.ts))&&(e.category||inferCategory(e.action))==='Accounts').length)}],'grouped','Settings and account changes by week'):emptyChart('No configuration or account changes recorded.'))+
+      card('Actions by category','Recorded actions &middot; Last 14 days',categorySummary.length?dashboardBarChart(categorySummary,'Audit events by category'):emptyChart())+
+      card('When activity happens','Weekday and hour &middot; Philippine time &middot; Last 14 days',entries.length?superActivityHeatmap(entries):emptyChart())+
+    '</div></section>'+
+    '<section class="dash-section super-service-insights" id="superServiceInsights" aria-label="Transaction, ARTA compliance, and service evaluation insights"><div id="artaPerformanceSlot"></div></section></div>';
+  const overview=document.querySelector('.system-overview');
   if(typeof ResizeObserver!=='undefined'){
     window.superDashboardTrendObserver?.disconnect();
-    const plot=overview.querySelector('[data-chart="overview"] .card-pad');
-    if(plot&&entries.length){
+    const plot=overview.querySelector('.super-activity-chart-card .card-pad');
+    if(plot){
       let lastWidth=0;
       window.superDashboardTrendObserver=new ResizeObserver(()=>{
         if(!plot.isConnected){window.superDashboardTrendObserver?.disconnect();return;}
@@ -562,20 +569,12 @@ function renderDashboard() {
         const width=Math.round(plot.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight));
         if(width<100||width===lastWidth)return;
         lastWidth=width;
-        plot.innerHTML=svgLineChart(trend,'System audit activity','events',{width});
+        plot.innerHTML=activityChart(width);
       });
       window.superDashboardTrendObserver.observe(plot);
     }
   }
-  if(typeof mountSystemOversight==='function')mountSystemOversight();
-}
-
-function arrangeSuperDashboardCharts(){
-  const names={'Activity over time':'overview','Service status':'services','Staff roles':'roles','Changes to settings':'settings','Sign-ins and blocked access':'signins','Failed or blocked actions':'security','Actions by category':'categories','Confidential access':'access','When activity happens':'heatmap','Backups saved':'backups','Account and access changes':'changes'};
-  document.querySelectorAll('.super-dashboard-grid .card').forEach(card=>{
-    const name=names[card.querySelector('h3')?.textContent];
-    if(name)card.dataset.chart=name;
-  });
+  if(typeof window!=='undefined'&&typeof window.mountArtaDashboard==='function')window.mountArtaDashboard('super');
 }
 
 let reportPeriod = 'Daily';
@@ -588,8 +587,8 @@ function reportChangesHtml(entry) {
   return '<table class="report-diff-table"><colgroup><col style="width:34%"><col style="width:33%"><col style="width:33%"></colgroup><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>'+changes.map(change=>`<tr><th scope="row">${escapeHtml(change.field)}</th><td>${value(change.from)}</td><td>${value(change.to)}</td></tr>`).join('')+'</tbody></table>';
 }
 const changesText = e => (e.changes || []).map(c => `${c.field}: ${c.from === '' || c.from == null ? '(empty)' : c.from} → ${c.to === '' || c.to == null ? '(empty)' : c.to}`).join('; ');
-const SYSTEM_REPORT_TYPES = {overview:'System overview',accounts:'Accounts and access',security:'Security and audit',configuration:'Configuration changes',recovery:'Backup and recovery'};
-let systemReportType='overview', systemReportRange={from:'',to:''};
+const SYSTEM_REPORT_TYPES = {overview:'System overview',accounts:'Accounts and access',security:'Security and audit',configuration:'Configuration changes',recovery:'Backup and recovery',arta:'ARTA Monitoring Report'};
+ let systemReportType='overview', systemReportRange={from:'',to:''}, systemReportDraftRange={from:'',to:''},systemReportRenderRevision=0;
 let systemReportRecovery=null;
 async function refreshSystemReportRecovery() {
  systemReportRecovery=null;
@@ -618,7 +617,15 @@ function setSystemReportDate(key,value){
  else {systemReportRange[key]=value;if(systemReportRange.from&&systemReportRange.to&&systemReportRange.from>systemReportRange.to)systemReportRange[key==='from'?'to':'from']=value;}
  renderReports();
 }
+function syncSystemReportFilterDraft(){systemReportDraftRange={...systemReportRange};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value=systemReportDraftRange.from;if(to)to.value=systemReportDraftRange.to;}
+function resetSystemReportFilterDraft(){systemReportDraftRange={from:'',to:''};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value='';if(to)to.value='';}
+function applySystemReportFilters(){const from=document.getElementById('systemReportDraftFrom')?.value||'',to=document.getElementById('systemReportDraftTo')?.value||'';if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}systemReportRange={from,to};const popover=document.querySelector('.system-report-filter-popover');if(popover)popover.open=false;renderReports();}
 function selectSystemReport(value){if(!SYSTEM_REPORT_TYPES[value])return;systemReportType=value;renderReports();}
+function systemReportFilterPopoverHtml(){const active=Boolean(systemReportRange.from||systemReportRange.to);return `<details class="staff-filter-popover report-filter-popover system-report-filter-popover" ontoggle="if(this.open)syncSystemReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count"${active?'':' hidden'}>${active?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="systemReportDraftFrom" type="date" aria-label="Report start date"></label><label class="staff-filter-field"><span>To</span><input id="systemReportDraftTo" type="date" aria-label="Report end date"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetSystemReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applySystemReportFilters()">Apply</button></div></div></details>`;}
+function systemArtaReportFilters(){return {from:systemReportRange.from||null,to:systemReportRange.to||null};}
+window.isSystemArtaReportSelected=()=>systemReportType==='arta';
+window.systemArtaReportFilters=systemArtaReportFilters;
+function readableSystemReportRange(){let value=!systemReportRange.from&&!systemReportRange.to?'All dates':`${systemReportRange.from||'Start'} to ${systemReportRange.to||'Today'}`;try{value=decodeURIComponent(value);}catch(_){}return value.replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>');}
 function systemReportModel(db){
  const entries=(db.activityLog||[]).filter(e=>{const day=reportDateKey(e.ts);return day&&(!systemReportRange.from||day>=systemReportRange.from)&&(!systemReportRange.to||day<=systemReportRange.to);});
  const count=category=>entries.filter(e=>categoryOf(e)===category).length;
@@ -633,7 +640,7 @@ function systemReportModel(db){
  }else if(systemReportType==='accounts'){
   add('Account snapshot',['Measure','Total'],[['Accounts',users.length],['Active',users.filter(u=>u.active).length],['Disabled',users.filter(u=>!u.active).length]],'Current accounts at generation time; date filters apply to activity summaries below.');
   add('Staff accounts',['Name','Role','Status','Access'],users.map(u=>[u.fullName,ROLES[u.role]?.label||u.role,u.active?'Active':'Disabled',u.role==='ADMIN'?(u.confidentialAccess?'Intake access':'No confidential access'):'System administration']));
-  add('Account and access activity',['Action','Events'],groups(entries.filter(e=>['Accounts','Confidential'].includes(categoryOf(e)))),'Includes recorded access grants, requests and unlocks; case contents are excluded.');
+  add('Account and access activity',['Action','Events'],groups(entries.filter(e=>['Accounts','Confidential'].includes(categoryOf(e)))),'Includes recorded case assignments and file access requests, approvals, views, downloads and revocations.');
  }else if(systemReportType==='security'){
   const failed=entries.filter(e=>/failed|blocked|denied|wrong password|incorrect|too many attempts/i.test(auditActionLabel(e.action)));
   add('Security summary',['Measure','Total'],[['Failed or denied events',failed.length],['Authentication events',count('Authentication')],['Confidential access events',count('Confidential')],['Export and data events',count('Data')]]);
@@ -657,38 +664,60 @@ function systemReportModel(db){
   add('Latest change by field',['Field','Before','After','Changed by','Date'],[...changes.values()].map(c=>[c.field,systemReportValue(c.from),systemReportValue(c.to),c.user,reportDateKey(c.ts)]),'Latest recorded change per field within the selected dates. Full history is available in Audit Trail.');
   add('Current configuration',['Setting','Value'],[['Organization',settings.orgName||'Not set'],['Session timeout',`${settings.sessionTimeout||30} mins`],['Maintenance mode',settings.maintenanceMode?'On':'Off'],['Visitors per Admin','Up to 2'],['Student queue prefix',settings.queuePrefixStudent||'A'],['Guest queue prefix',settings.queuePrefixGuest||'G']],'Current settings at generation time; these are not historical snapshots.');
  }
- return {title:SYSTEM_REPORT_TYPES[systemReportType],period:!systemReportRange.from&&!systemReportRange.to?'All recorded dates':`${systemReportRange.from||'Start'} to ${systemReportRange.to||'Today'}`,sections};
+ return {title:SYSTEM_REPORT_TYPES[systemReportType],period:readableSystemReportRange(),sections};
 }
 function renderReports(){
- document.getElementById('content').innerHTML=`<div class="card system-report-page"><section class="system-report-controls no-print"><div class="card-head"><div class="toolbar"><button class="btn btn-primary btn-sm" onclick="printReport()">${icon('print',14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="downloadReportExcel()">${icon('download',14)} Download Excel</button></div></div><div class="filter-bar"><select class="filter-select" aria-label="Report type" onchange="selectSystemReport(this.value)">${Object.entries(SYSTEM_REPORT_TYPES).map(([key,label])=>`<option value="${key}" ${key===systemReportType?'selected':''}>${label}</option>`).join('')}</select><div class="date-range" role="group" aria-label="Report dates"><span class="dr-ic">${icon('calendar',15)}</span><label class="dr-field">From<input class="date-in" type="date" aria-label="Report start date" value="${systemReportRange.from}" onchange="setSystemReportDate('from',this.value)"></label><span class="dr-sep">–</span><label class="dr-field">To<input class="date-in" type="date" aria-label="Report end date" value="${systemReportRange.to}" onchange="setSystemReportDate('to',this.value)"></label><span class="dr-actions"><button class="dr-btn" onclick="setSystemReportDate('today')">Today</button><button class="dr-btn" onclick="setSystemReportDate('all')">All dates</button></span></div></div></section><div id="systemReportOverview" class="system-report-overview"></div></div><div id="reportSheet" hidden aria-hidden="true"></div>`;
+ document.getElementById('content').innerHTML=`<div class="card system-report-page"><section class="system-report-controls no-print"><div class="system-report-toolbar-row"><div class="system-report-type-select-container"><select class="filter-select system-report-type-select" aria-label="Report type" onchange="selectSystemReport(this.value)">${Object.entries(SYSTEM_REPORT_TYPES).map(([key,label])=>`<option value="${key}" ${key===systemReportType?'selected':''}>${label}</option>`).join('')}</select></div><div class="system-report-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',printReport)">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',downloadReportExcel)">${icon('download',14)} Download Excel</button></div></div></section><div id="systemReportOverview" class="system-report-overview"></div></div><div id="reportSheet" hidden aria-hidden="true"></div>`;
  renderSystemReportOverview();
 }
 function renderSystemReportOverview(){
+ const revision=++systemReportRenderRevision;
+ if(systemReportType==='arta'){
+  const range=readableSystemReportRange(),overview=document.getElementById('systemReportOverview');
+  overview.innerHTML='<div class="system-report-section-context no-print"><div><h3>Performance Summary</h3><span>'+escapeHtml(range)+'</span></div>'+systemReportFilterPopoverHtml()+'</div><div id="systemArtaReportPreview" class="system-report-arta-preview" aria-live="polite"><p class="field-hint" role="status">Loading report data…</p></div>';
+  if(!window.ArtaComplianceReport){document.getElementById('systemArtaReportPreview').innerHTML='<p class="err-box" role="alert">The ARTA Monitoring Report is unavailable.</p>';return;}
+  window.ArtaComplianceReport.request(systemArtaReportFilters(),'preview').then(data=>{
+   if(revision!==systemReportRenderRevision||systemReportType!=='arta')return;
+   const target=document.getElementById('systemArtaReportPreview');if(target)target.innerHTML=window.ArtaComplianceReport.preview(data);
+  }).catch(error=>{
+   if(revision!==systemReportRenderRevision||systemReportType!=='arta')return;
+   const target=document.getElementById('systemArtaReportPreview');if(!target)return;
+   const message=error.status===401?'Your session has expired. Sign in again.':error.status===403?'You do not have permission to view this report.':error.status===422?'The selected date range is invalid. Review it and try again.':'The ARTA Monitoring Report could not be loaded. Please try again later.';
+   target.innerHTML='<p class="err-box" role="alert">'+escapeHtml(message)+'</p>';
+  });
+  return;
+ }
  const model=systemReportModel(loadDB());
  const card=section=>'<section class="card'+(section.headers.length>3?' system-report-wide':'')+'"><div class="card-head"><div><h3>'+escapeHtml(section.title)+'</h3>'+(section.note?'<p class="desc">'+escapeHtml(section.note)+'</p>':'')+'</div></div><div class="table-wrap"><table><thead><tr>'+section.headers.map(h=>'<th>'+escapeHtml(h)+'</th>').join('')+'</tr></thead><tbody>'+(section.rows.length?section.rows.map(row=>'<tr>'+row.map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+section.headers.length+'">No records to show.</td></tr>')+'</tbody></table></div></section>';
  const summary=systemReportType==='overview'?model.sections[0]:null;
+ const firstSection=summary||model.sections[0];
+ const range=readableSystemReportRange();
+ const context=firstSection?'<div class="system-report-section-context no-print"><div><h3>'+escapeHtml(firstSection.title)+'</h3><span>'+escapeHtml(range)+'</span></div>'+systemReportFilterPopoverHtml()+'</div>':'';
  const metrics=summary?'<section class="card system-report-metrics" aria-label="Period summary">'+summary.rows.map(([label,value])=>'<div><span>'+escapeHtml(label)+'</span><strong>'+escapeHtml(value)+'</strong></div>').join('')+'</section>':'';
- document.getElementById('systemReportOverview').innerHTML='<p class="system-report-period">'+escapeHtml(model.period)+'</p>'+metrics+'<div class="system-report-grid">'+model.sections.filter(section=>section!==summary).map(card).join('')+'</div>';
+ document.getElementById('systemReportOverview').innerHTML=context+metrics+'<div class="system-report-grid">'+model.sections.filter(section=>section!==summary).map(card).join('')+'</div>';
 }
 function buildReport(){
  const model=systemReportModel(loadDB());
  document.getElementById('reportSheet').innerHTML=reportLetterhead()+`<div class="report-title-block"><h2>${escapeHtml(model.title)}</h2><div class="report-meta"><span>Period: ${escapeHtml(model.period)}</span><span>Generated: ${escapeHtml(actionText(fmtDateTime(new Date())))} by ${escapeHtml(currentUser.fullName)}</span></div></div><div class="compact-office-report">`+model.sections.map(s=>`<table class="rpt-table compact-report-table"><caption>${escapeHtml(s.title)}</caption><thead><tr>${s.headers.map(h=>`<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${s.rows.length?s.rows.map(row=>`<tr>${row.map(value=>`<td>${escapeHtml(value)}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${s.headers.length}">No records to show.</td></tr>`}</tbody></table>${s.note?`<p class="doc-footnote">${escapeHtml(s.note)}</p>`:''}`).join('')+reportSignatureBlock()+'</div>';
 }
 function printReport(){
+ if(systemReportType==='arta'){if(!window.ArtaComplianceReport)return toast('The ARTA Monitoring Report is unavailable.','err');return window.ArtaComplianceReport.print(systemArtaReportFilters()).catch(error=>toast(escapeHtml(error.message||'The ARTA Monitoring Report could not be printed.'),'err'));}
  const sheet=document.getElementById('reportSheet');if(!sheet)return;
  buildReport();
  printInjected(sheet.innerHTML,true);const db=loadDB();logActivity(db,currentUser,`Printed ${SYSTEM_REPORT_TYPES[systemReportType]} report`,{category:'System'});saveDB(db);
 }
-function downloadReportExcel(){
- const db=loadDB(),model=systemReportModel(db),rows=[['Office of Student Services'],[model.title],['Period',model.period],['Generated',actionText(fmtDateTime(new Date()))],['Generated by',currentUser.fullName],[]],headingRows=[0,1];
- for(const section of model.sections){headingRows.push(rows.length);rows.push([section.title]);if(section.note)rows.push([section.note]);headingRows.push(rows.length);rows.push(section.headers,...(section.rows.length?section.rows:[['No recorded activity for these dates.']]),[]);}
- SpreadsheetExport.download(`OSS_${systemReportType}_Report_${today()}.xlsx`,rows,[38,32,32,28,24],{sheetName:'System Report',headingRows,filter:false});
+async function downloadReportExcel(){
+ if(systemReportType==='arta'){if(!window.ArtaComplianceReport)return toast('The ARTA Monitoring Report is unavailable.','err');return window.ArtaComplianceReport.download(systemArtaReportFilters()).catch(error=>toast(escapeHtml(error.message||'The ARTA Monitoring Report could not be exported.'),'err'));}
+ const db=loadDB(),model=systemReportModel(db),rows=[['Republic of the Philippines'],['Polytechnic University of the Philippines'],['Office of the Vice President for Campuses'],['Santa Maria Campus'],[model.title],['Period',model.period],['Generated',actionText(fmtDateTime(new Date()))],['Generated by',currentUser.fullName],[]],headingRows=[0,1,4],sectionRows=[],tableHeaderRows=[],noteRows=[];
+ for(const section of model.sections){sectionRows.push(rows.length);rows.push([section.title]);tableHeaderRows.push(rows.length);rows.push(section.headers,...(section.rows.length?section.rows:[['No records to show.'] ]));if(section.note){noteRows.push(rows.length);rows.push([section.note]);}rows.push([]);}
+ await SpreadsheetExport.download(`OSS_${systemReportType}_Report_${today()}.xlsx`,rows,[38,32,32,28,24],{sheetName:'System Report',headingRows,sectionRows,tableHeaderRows,noteRows,tableStart:9,reportLayout:true,filter:false,logoUrl:'../shared/pup.jpg',secondLogoUrl:'../shared/pilipinas.png'});
  logActivity(db,currentUser,`Downloaded ${model.title} report`,{category:'Data'});saveDB(db);toast('Report downloaded.','ok');
 }
 
 
 const RANGES = { audit: { from: '', to: '' } };
-function rangeLabel(r) { return !r.from && !r.to ? 'All recorded dates' : (r.from === r.to ? r.from : `${r.from || 'start'} to ${r.to || 'today'}`); }
+function rangeLabel(r) { return !r.from && !r.to ? 'All dates' : (r.from === r.to ? r.from : `${r.from || 'start'} to ${r.to || 'today'}`); }
+function auditDateBoundary(day, endOfDay) { return day ? new Date(`${day}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+08:00`) : null; }
 function dateRangeHtml(which) {
   const r = RANGES[which];
   const active = (r.from || r.to) ? ' is-set' : '';
@@ -697,7 +726,7 @@ function dateRangeHtml(which) {
     <label class="dr-field"><span>From</span><input type="date" class="date-in" value="${r.from}" max="${r.to || ''}" aria-label="From date" onchange="setRange('${which}','from',this.value)"></label>
     <span class="dr-sep" aria-hidden="true">&ndash;</span>
     <label class="dr-field"><span>To</span><input type="date" class="date-in" value="${r.to}" min="${r.from || ''}" aria-label="To date" onchange="setRange('${which}','to',this.value)"></label>
-    <span class="dr-actions"><button type="button" class="dr-btn" onclick="setRange('${which}','today')">Today</button><button type="button" class="dr-btn" onclick="setRange('${which}','all')">All dates</button></span></div>`;
+  </div>`;
 }
 function setRange(which, k, v) {
   const r = RANGES[which];
@@ -708,11 +737,19 @@ function setRange(which, k, v) {
 }
 
 let auditState = { q: '', cat: '', user: '', page: 1 };
+let auditFilterDraft = { from: '', to: '', cat: '', user: '' };
 const AUDIT_PAGE_SIZE = 25;
 let auditRowsCache = [];
+function auditAppliedFilterCount(){return Number(Boolean(RANGES.audit.from||RANGES.audit.to))+Number(Boolean(auditState.cat))+Number(Boolean(auditState.user));}
+function updateAuditFilterCount(){const badge=document.getElementById('auditFilterCount');if(!badge)return;const count=auditAppliedFilterCount();badge.textContent=String(count);badge.hidden=!count;}
+function syncAuditFilterDraft(){auditFilterDraft={from:RANGES.audit.from||'',to:RANGES.audit.to||'',cat:auditState.cat||'',user:auditState.user||''};const fields=[['auditDraftFrom',auditFilterDraft.from],['auditDraftTo',auditFilterDraft.to],['auditDraftCategory',auditFilterDraft.cat],['auditDraftUser',auditFilterDraft.user]];for(const[id,value]of fields){const field=document.getElementById(id);if(field)field.value=value;}syncAuditDraftDateBounds();}
+function syncAuditDraftDateBounds(changed){const from=document.getElementById('auditDraftFrom'),to=document.getElementById('auditDraftTo');if(!from||!to)return;if(from.value&&to.value&&from.value>to.value){if(changed==='from')to.value=from.value;else from.value=to.value;}from.max=to.value||'';to.min=from.value||'';}
+function resetAuditFilterDraft(){for(const id of ['auditDraftFrom','auditDraftTo']){const field=document.getElementById(id);if(field)field.value='';}const category=document.getElementById('auditDraftCategory'),user=document.getElementById('auditDraftUser');if(category)category.value='';if(user)user.value='';syncAuditDraftDateBounds();}
+function applyAuditFilters(){const from=document.getElementById('auditDraftFrom'),to=document.getElementById('auditDraftTo');if(!from||!to)return;syncAuditDraftDateBounds();RANGES.audit={from:from.value||'',to:to.value||''};auditState.cat=document.getElementById('auditDraftCategory')?.value||'';auditState.user=document.getElementById('auditDraftUser')?.value||'';auditState.page=1;const popover=document.querySelector('.audit-filter-popover');if(popover)popover.open=false;updateAuditFilterCount();renderLogTable();}
+function auditFilterPopoverHtml(users){const count=auditAppliedFilterCount();return `<details class="staff-filter-popover txn-filter-popover super-transaction-filter-popover audit-filter-popover" ontoggle="if(this.open)syncAuditFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="auditFilterCount" class="staff-filter-count"${count?'':' hidden'}>${count}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="auditDraftFrom" type="date" aria-label="From date" onchange="syncAuditDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="auditDraftTo" type="date" aria-label="To date" onchange="syncAuditDraftDateBounds('to')"></label><label class="staff-filter-field staff-filter-field-full"><span>Category</span><select id="auditDraftCategory" aria-label="Category"><option value="">All categories</option>${AUDIT_CATEGORIES.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select></label><label class="staff-filter-field staff-filter-field-full"><span>User</span><select id="auditDraftUser" aria-label="User"><option value="">All users</option>${users.map(u=>`<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetAuditFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyAuditFilters()">Apply</button></div></div></details>`;}
 function auditFiltered(db) {
   const q = auditState.q.toLowerCase(), r = RANGES.audit;
-  const from = r.from ? new Date(r.from + 'T00:00:00') : null, to = r.to ? new Date(r.to + 'T23:59:59') : null;
+  const from = auditDateBoundary(r.from, false), to = auditDateBoundary(r.to, true);
   return db.activityLog.filter(e => {
     if (auditState.cat && categoryOf(e) !== auditState.cat) return false;
     if (auditState.user && e.user !== auditState.user) return false;
@@ -723,19 +760,15 @@ function auditFiltered(db) {
       if (!hay.includes(q)) return false;
     }
     return true;
-  });
+  }).sort((a,b)=>(Date.parse(b.ts)||0)-(Date.parse(a.ts)||0));
 }
 function renderActivityLog() {
   const db = loadDB(), users = [...new Set(db.activityLog.map(r => r.user))].sort();
   document.getElementById('content').innerHTML = `
     <div class="card audit-legacy-card">
-      <div class="card-head"><div><h3>Audit Trail <span class="badge-role">Super Admin</span></h3><div class="desc" id="auditCount"></div></div>
-        <div class="toolbar audit-export-actions"><button class="btn btn-primary btn-sm" onclick="printAuditReport()">${icon('print', 14)} Print report</button><button class="btn btn-ghost btn-sm" onclick="exportAuditExcel()">${icon('download', 14)} Download Excel</button></div></div>
-      ${auditIntegrityControlHtml()}
-      <div class="filter-bar audit-filter-layout">${dateRangeHtml('audit')}
-        <select class="filter-select" aria-label="Category" onchange="auditState.cat=this.value;auditState.page=1;renderLogTable()"><option value="">All categories</option>${AUDIT_CATEGORIES.map(c => `<option ${auditState.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
-        <select class="filter-select" aria-label="User" onchange="auditState.user=this.value;auditState.page=1;renderLogTable()"><option value="">All users</option>${users.map(u => `<option ${auditState.user === u ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('')}</select>
-        <div class="search-box">${icon('search', 15)}<input id="auditQ" placeholder="Search user, action, target, Visit ID" value="${escapeHtml(auditState.q)}" oninput="auditState.q=this.value;auditState.page=1;renderLogTable()"></div></div>
+      <div class="card-head"><div><h3>Audit Trail</h3><div class="desc">Monitor administrative activities and record changes.</div><div class="field-hint" id="auditCount"></div></div>
+        <div class="toolbar audit-export-actions"><button class="btn btn-primary btn-sm" onclick="printAuditReport()">${icon('print', 14)} Print Report</button><button class="btn btn-ghost btn-sm" onclick="exportAuditExcel()">${icon('download', 14)} Download Excel</button></div></div>
+      <div class="filter-bar txn-filter-row-primary super-transaction-toolbar"><div class="search-box">${icon('search', 15)}<input id="auditQ" type="search" aria-label="Search user, action, target, Visit ID" placeholder="Search user, action, target, Visit ID" value="${escapeHtml(auditState.q)}" oninput="auditState.q=this.value;auditState.page=1;renderLogTable()"></div>${auditFilterPopoverHtml(users)}</div>
       <div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>User</th><th>Category</th><th>Action</th><th>Details</th></tr></thead><tbody id="logBody"></tbody></table></div>
       <div class="audit-pager" id="auditPager"></div>
     </div>`;
@@ -767,10 +800,10 @@ function auditActionLabel(value){
   if(path.endsWith('/check-in'))return 'Appointment checked in';
   if(path.endsWith('/cancel'))return 'Visit cancelled';
   if(path==='queue/call-next')return 'Next visitor called';
-  if(path.startsWith('queue/')){const status=/(Waiting|Called|Serving|Skipped|Completed|Cancelled)\s*$/.exec(raw)?.[1];return ({Waiting:'Visitor returned to waiting',Called:'Visitor called',Serving:'Service started',Skipped:'Visitor skipped',Completed:'Service completed',Cancelled:'Visit cancelled'})[status]||'Queue entry updated';}
+  if(path.startsWith('queue/')){const status=/(Waiting|Called|Serving|Skipped|Completed|Cancelled)\s*$/.exec(raw)?.[1];return ({Waiting:'Visitor returned to waiting',Called:'Visitor called',Serving:'Service started',Skipped:'Visitor skipped',Completed:'Visit completed',Cancelled:'Visit cancelled'})[status]||'Queue entry updated';}
   if(path==='appointments')return 'Appointment requested';if(path.startsWith('appointments/'))return 'Appointment schedule updated';
   if(path.startsWith('admins'))return method==='POST'?'Admin account created':method==='DELETE'?'Admin account removed':'Admin account updated';
-  if(path==='calendar')return 'Office calendar updated';if(path==='settings')return 'System settings updated';
+  if(path==='calendar')return 'Office availability updated';if(path==='settings')return 'System settings updated';
   if(path.startsWith('services'))return method==='DELETE'?'Service removed':'Service updated';
   if(path.startsWith('service-records'))return 'Transaction updated';
   if(path.startsWith('chats'))return method==='DELETE'?'Conversation deleted':path.endsWith('/messages')?'Message sent':path.endsWith('/read')?'Conversation marked as read':method==='POST'?'Conversation started':'Conversation updated';
@@ -786,15 +819,15 @@ function renderLogTable() {
   auditState.page = Math.min(auditState.page, pages);
   const slice = auditRowsCache.slice((auditState.page - 1) * AUDIT_PAGE_SIZE, auditState.page * AUDIT_PAGE_SIZE);
   document.getElementById('auditCount').textContent = `${total} of ${db.activityLog.length} entries`;
+  updateAuditFilterCount();
   document.getElementById('logBody').innerHTML = slice.length ? slice.map(r => `<tr>
     <td class="muted mono nw">${fmtDateTime(r.ts)}</td>
     <td>${escapeHtml(r.user)}<div class="muted" style="font-size:.72rem;">${escapeHtml(ROLES[r.role]?.label || r.role)}</div></td>
     <td>${auditCatPill(categoryOf(r))}</td><td>${escapeHtml(auditActionLabel(r.action))}</td><td>${auditDetailsHtml(r)}</td></tr>`).join('')
     : `<tr class="empty-row"><td colspan="5">No matching audit entries.</td></tr>`;
   document.getElementById('auditPager').innerHTML = `
-    <p class="audit-pagination-info">Page <b>${auditState.page}</b> of ${pages}<span>${total} records</span></p>
-    <nav class="audit-pagination-buttons" aria-label="Audit pages"><button class="btn btn-ghost btn-sm" ${auditState.page <= 1 ? 'disabled' : ''} onclick="auditState.page--;renderLogTable()">Previous</button>
-    <button class="btn btn-ghost btn-sm" ${auditState.page >= pages ? 'disabled' : ''} onclick="auditState.page++;renderLogTable()">Next</button></nav>`;
+    <p class="audit-pagination-info"><span>${total} records</span></p>
+    <nav class="audit-pagination-buttons" aria-label="Audit pages"><button type="button" class="pagination-icon-button" ${auditState.page <= 1 ? 'disabled' : ''} onclick="auditState.page--;renderLogTable()" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${auditState.page} / ${pages}</span><button type="button" class="pagination-icon-button" ${auditState.page >= pages ? 'disabled' : ''} onclick="auditState.page++;renderLogTable()" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></nav>`;
 }
 function verifyAuditIntegrity() {
   const db = loadDB(), r = auditIntegrity(db), bad = r.bad;
@@ -803,7 +836,7 @@ function verifyAuditIntegrity() {
   openModal('Browser Audit Checksum Check', `
     <div class="alert-banner ${bad.length ? 'danger' : r.total > r.unsealed ? 'success' : 'warn'}"><div><b>${bad.length ? `${bad.length} checksum problem${bad.length === 1 ? '' : 's'} found` : r.total > r.unsealed ? 'No browser checksum mismatches' : 'No sealed entries available'}</b>${r.total - r.unsealed} of ${r.total} entries checked${r.unsealed ? `; ${r.unsealed} older entr${r.unsealed === 1 ? 'y has' : 'ies have'} no browser checksum and were not verified` : ''}.</div></div>
     ${bad.slice(0, 20).map(([e, why]) => `<div class="kv"><span class="mono">${fmtDateTime(e.ts)}</span><span>${escapeHtml(e.user)}: ${escapeHtml(auditActionLabel(e.action))}<div class="muted" style="font-size:.74rem;">${why}</div></span></div>`).join('')}
-    <p class="field-hint" style="margin-top:12px;">This checks only retained browser checksums. It does not verify server audit integrity or prove that history is unchanged. Use System Health for current server evidence and keep protected independent audit copies.</p>`, []);
+    <p class="field-hint" style="margin-top:12px;">This checks only retained browser checksums. It does not verify server audit integrity or prove that history is unchanged. Check current server evidence in your hosting environment and keep protected independent audit copies.</p>`, []);
 }
 function exportAuditExcel() {
   const rows = [['Timestamp', 'User', 'Role', 'Category', 'Action', 'Target', 'Changes']];
@@ -863,107 +896,343 @@ window.addEventListener('resize', closeKebabs);
 
 function watchSuperSettings() {
  const host=document.getElementById('superSettings');if(!host)return;
- host.querySelectorAll('.settings-block').forEach(block=>{
-   const controls=Array.from(block.querySelectorAll('input,textarea,select'));
-   const value=input=>input.type==='checkbox'?input.checked:input.value;
-   const initial=controls.map(value);
-   const refresh=()=>{block.classList.toggle('has-unsaved-settings',controls.some((input,i)=>value(input)!==initial[i]));
-     const status=document.getElementById('settingsSaveStatus');if(status)status.textContent=host.querySelector('.has-unsaved-settings')?'Unsaved changes':'No unsaved changes';};
-   controls.forEach(input=>{input.oninput=refresh;input.onchange=refresh;});
+ host.querySelectorAll('[data-settings-pane]').forEach(pane=>{
+   pane.querySelectorAll('input,textarea,select').forEach(input=>{
+     if(input.type==='hidden'||input.readOnly||input.disabled)return;
+     if(!input.dataset.settingsBaseline)input.dataset.settingsBaseline=settingsFieldValue(input);
+     if(input.dataset.settingsWatcher==='true')return;
+     input.dataset.settingsWatcher='true';
+     input.addEventListener('input',()=>refreshSettingsDirty(pane));
+     input.addEventListener('change',()=>refreshSettingsDirty(pane));
+   });
+   refreshSettingsDirty(pane);
  });
 }
-function markSuperSettingsSaved() {
- const status=document.getElementById('settingsSaveStatus');if(status)status.textContent='All settings saved';
- document.querySelectorAll('#superSettings .has-unsaved-settings').forEach(block=>block.classList.remove('has-unsaved-settings'));
- watchSuperSettings();
+function settingsFieldValue(input){return input.type==='checkbox'?(input.checked?'1':'0'):input.value;}
+function refreshSettingsDirty(pane){
+ if(!pane)return;
+ const dirty=[...pane.querySelectorAll('input,textarea,select')].some(input=>input.dataset.settingsBaseline!==undefined&&input.dataset.settingsBaseline!==settingsFieldValue(input));
+ pane.classList.toggle('has-unsaved-settings',dirty);
+ pane.querySelectorAll('.settings-block').forEach(block=>{const blockDirty=[...block.querySelectorAll('input,textarea,select')].some(input=>input.dataset.settingsBaseline!==undefined&&input.dataset.settingsBaseline!==settingsFieldValue(input));block.classList.toggle('has-unsaved-settings',blockDirty);});
+ const status=pane.querySelector('[data-settings-status]');if(status)status.textContent=dirty?'Unsaved changes':'No unsaved changes';
 }
+function markSuperSettingsSaved(section){
+ const pane=document.querySelector(`#superSettings [data-settings-pane="${section}"]`);if(!pane)return;
+ pane.querySelectorAll('input,textarea,select').forEach(input=>{if(input.type!=='hidden'&&!input.readOnly&&!input.disabled)input.dataset.settingsBaseline=settingsFieldValue(input);});
+ refreshSettingsDirty(pane);
+}
+function activateSettingsTab(tabName){
+ const host=document.getElementById('superSettings');if(!host)return;
+ host.querySelectorAll('[data-settings-tab]').forEach(button=>{const selected=button.dataset.settingsTab===tabName;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;});
+ host.querySelectorAll('[data-settings-pane]').forEach(pane=>{pane.hidden=pane.dataset.settingsPane!==tabName;});
+}
+function handleSettingsTabKey(event,button){
+ const tabs=[...document.querySelectorAll('#superSettings [data-settings-tab]')],index=tabs.indexOf(button);
+ let next=index;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index-1+tabs.length)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;
+ event.preventDefault();tabs[next].focus();activateSettingsTab(tabs[next].dataset.settingsTab);
+}
+let savingSettingsSections=new Set();
+async function saveSystemSettingsSection(section){
+ const pane=document.querySelector(`#superSettings [data-settings-pane="${section}"]`);if(!pane||savingSettingsSections.has(section))return;
+ const fields=[...pane.querySelectorAll('input,select,textarea')].filter(input=>input.type!=='hidden'&&!input.readOnly&&!input.disabled);
+ for(const field of fields)if(!field.reportValidity()){field.focus();return;}
+ const saveButton=pane.querySelector('[data-save-settings]'),restoreSaveButton=saveButton?UniServeUX.setButtonLoading(saveButton,'Saving…'):()=>{};
+ savingSettingsSections.add(section);
+ try{
+   const latest=await UniServeUX.request('/settings');
+   if(!latest?.settings||!Number.isInteger(Number(latest.revision)))throw new Error('Current settings could not be loaded. No changes were saved.');
+   const current=latest.settings,patch={};
+   const value=id=>document.getElementById(id)?.value;
+   if(section==='general'){
+     patch.orgName=value('stOrg').trim()||current.orgName;patch.supportEmail=value('stEmail').trim()||null;patch.supportPhone=value('stPhone').trim()||null;patch.maintenanceMode=document.getElementById('stMaint').checked;
+   }else if(section==='operations'){
+     patch.queuePrefixStudent=(value('stQPrefixStudent').trim()||'A').toUpperCase().slice(0,2);patch.queuePrefixGuest=(value('stQPrefixGuest').trim()||'G').toUpperCase().slice(0,2);patch.gracePeriodMinutes=Number(value('stGraceMin'));patch.noShowThresholdMinutes=Number(value('stNoShowMin'));
+   }else if(section==='security')patch.sessionTimeout=Number(value('stTimeout'));
+   else throw new Error('This settings section is not saved here.');
+   if(section==='general'&&Boolean(current.maintenanceMode)!==patch.maintenanceMode){
+     const message=patch.maintenanceMode?'Turn on maintenance mode? New visits will be unavailable in the Visitor Portal.':'Turn off maintenance mode and allow new Visitor Portal visits?';
+     if(!await UniServeUX.confirm('Confirm maintenance mode',message,patch.maintenanceMode?'Enable maintenance':'Disable maintenance'))return;
+   }
+   const settings={...current,...patch},result=await UniServeUX.request('/settings','PUT',{settings,revision:Number(latest.revision)});
+   const db=loadDB();db.systemSettings={...db.systemSettings,...(result.settings||settings)};saveDB(db);markSuperSettingsSaved(section);
+   window.dispatchEvent(new CustomEvent('uniserve:changed',{detail:{resource:'settings'}}));
+   toast(section==='general'?(settings.maintenanceMode?'Settings saved. Maintenance mode is on; new visits are unavailable.':'Settings saved. Maintenance mode is off.'):'Settings saved.','ok');
+ }catch(error){toast(escapeHtml(error.message||'Settings could not be saved.'),'err');}
+ finally{savingSettingsSections.delete(section);if(saveButton?.isConnected)restoreSaveButton();}
+}
+function settingsFieldValue(input){return input.type==='checkbox'?(input.checked?'1':'0'):input.value;}
+let managedAcademicYears=[];
+let editingAcademicYearId='';
+let citizenCharterRevision=null;
+let configuredCitizenCharter=null;
+let citizenCharterSaving=false;
+let citizenCharterEditBaseline=null;
+function hasSavedCitizenCharter(charter=configuredCitizenCharter){
+ return Boolean(charter&&typeof charter==='object'&&String(charter.documentTitle||'').trim()&&String(charter.edition||'').trim()&&String(charter.effectiveDate||'').trim());
+}
+function citizenCharterFieldValues(charter=configuredCitizenCharter){
+ return {documentTitle:String(charter?.documentTitle||''),edition:String(charter?.edition||''),effectiveDate:String(charter?.effectiveDate||''),officialUrl:String(charter?.officialUrl||''),verified:charter?.verified===true};
+}
+function displayCitizenCharterDate(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));
+ if(!match)return 'Not provided';
+ const date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3]),12));
+ if(Number.isNaN(date.getTime()))return 'Not provided';
+ return date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'});
+}
+function displayCharterVerificationDate(value){
+ if(!value)return '';
+ const date=new Date(value);if(Number.isNaN(date.getTime()))return '';
+ return date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'});
+}
+function safeCharterUrl(value){
+ try{const url=new URL(String(value||''));return ['http:','https:'].includes(url.protocol)?url.href:'';}catch{return '';}
+}
+function citizenCharterStatusLabel(charter){
+ if(!charter)return 'Not configured';
+ if(charter.verified!==true||!displayCharterVerificationDate(charter.verifiedAt))return 'Verification required';
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const today=`${parts.find(part=>part.type==='year')?.value}-${parts.find(part=>part.type==='month')?.value}-${parts.find(part=>part.type==='day')?.value}`;
+ return charter.effectiveDate>today?'Verified; not yet effective':'Verified';
+}
+function renderCitizenCharterSummary(){
+ const host=document.getElementById('citizenCharterContent');if(!host)return;
+ const charter=configuredCitizenCharter||{},verified=citizenCharterStatusLabel(charter).startsWith('Verified'),url=safeCharterUrl(charter.officialUrl),verificationDate=displayCharterVerificationDate(charter.verifiedAt);
+ const verification=verified?`<div class="citizen-charter-verification-status">${icon('check-circle',18)}<span>${escapeHtml(citizenCharterStatusLabel(charter))}</span></div>${verificationDate?`<p class="citizen-charter-verified-date">Verified on ${escapeHtml(verificationDate)}</p>`:''}`:'<div class="citizen-charter-verification-status citizen-charter-unverified"><span>Verification required</span></div>';
+ host.innerHTML=`<div class="citizen-charter-view-heading"><div><h4>Citizen's Charter</h4><p class="desc-txt">Current approved document details used when service standards are verified.</p></div><button type="button" class="btn btn-ghost btn-sm citizen-charter-edit" onclick="editCitizenCharterSettings()">${icon('edit',15)}<span>Edit</span></button></div><div class="citizen-charter-summary"><div class="citizen-charter-summary-title"><span class="citizen-charter-label">Document title</span><strong>${escapeHtml(charter.documentTitle||'Not provided')}</strong></div><div class="citizen-charter-summary-grid"><div><span class="citizen-charter-label">Edition or year</span><span>${escapeHtml(charter.edition||'Not provided')}</span></div><div><span class="citizen-charter-label">Effective date</span><span>${escapeHtml(displayCitizenCharterDate(charter.effectiveDate))}</span></div></div><div class="citizen-charter-summary-link"><span class="citizen-charter-label">Official document link</span>${url?`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(charter.officialUrl)}</a>`:'<span>Not provided</span>'}</div><div class="citizen-charter-verification">${verification}</div></div>`;
+}
+function renderCitizenCharterForm({showCancel=hasSavedCitizenCharter()}={}){
+ const host=document.getElementById('citizenCharterContent');if(!host)return;
+ const value=citizenCharterFieldValues(configuredCitizenCharter);
+ citizenCharterEditBaseline={...value};
+ host.innerHTML=`<div class="citizen-charter-form-heading"><h4>Citizen's Charter</h4><p class="desc-txt">Current approved document details used when service standards are verified.</p></div><form id="citizenCharterForm" class="citizen-charter-form" onsubmit="saveCitizenCharterSettings(event)"><div class="field"><label for="charterDocumentTitle">Document title</label><input id="charterDocumentTitle" maxlength="200" required value="${escapeHtml(value.documentTitle)}"></div><div class="form-row"><div class="field"><label for="charterEdition">Edition or year</label><input id="charterEdition" maxlength="80" required value="${escapeHtml(value.edition)}"></div><div class="field"><label for="charterEffectiveDate">Effective date</label><input id="charterEffectiveDate" type="date" required value="${escapeHtml(value.effectiveDate)}"></div></div><div class="field"><label for="charterOfficialUrl">Official document link <span class="muted">(optional)</span></label><input id="charterOfficialUrl" type="url" maxlength="1000" placeholder="https://" value="${escapeHtml(value.officialUrl)}"></div><label class="charter-verification-row"><input type="checkbox" id="charterVerified" ${value.verified?'checked':''}><span>I confirm these details match the current approved Citizen’s Charter.</span></label><div class="citizen-charter-actions">${showCancel?'<button type="button" class="btn btn-ghost btn-sm" onclick="cancelCitizenCharterEdit()">Cancel</button>':'<span></span>'}<button type="submit" class="btn btn-primary" disabled>Save Changes</button></div></form>`;
+ const form=document.getElementById('citizenCharterForm'),verification=document.getElementById('charterVerified');
+ form?.querySelectorAll('input').forEach(input=>input.addEventListener(input.type==='date'?'change':'input',()=>{
+  if(input.id!=='charterVerified'&&verification)verification.checked=false;
+  updateCitizenCharterSaveButton();
+ }));
+ verification?.addEventListener('change',updateCitizenCharterSaveButton);
+ updateCitizenCharterSaveButton();
+}
+function updateCitizenCharterSaveButton(){
+ const form=document.getElementById('citizenCharterForm'),button=form?.querySelector('button[type="submit"]');if(!form||!button)return;
+ const changed=['charterDocumentTitle','charterEdition','charterEffectiveDate','charterOfficialUrl'].some((id,index)=>{
+  const keys=['documentTitle','edition','effectiveDate','officialUrl'];return String(document.getElementById(id)?.value||'').trim()!==String(citizenCharterEditBaseline?.[keys[index]]||'').trim();
+ })||Boolean(document.getElementById('charterVerified')?.checked)!==Boolean(citizenCharterEditBaseline?.verified);
+ const required=['charterDocumentTitle','charterEdition','charterEffectiveDate'].every(id=>{const input=document.getElementById(id);return Boolean(input?.value.trim())&&input.checkValidity();});
+ const url=document.getElementById('charterOfficialUrl');
+ button.disabled=citizenCharterSaving||!changed||!required||!url?.checkValidity();
+}
+function editCitizenCharterSettings(){if(!hasSavedCitizenCharter())return;renderCitizenCharterForm({showCancel:true});}
+function cancelCitizenCharterEdit(){
+ if(!hasSavedCitizenCharter())return;
+ renderCitizenCharterSummary();
+}
+async function loadCitizenCharterSettings(){
+ const host=document.getElementById('citizenCharterContent');if(!host)return;
+ try{
+  const result=await UniServeUX.request('/settings');if(!result?.settings||result.revision===undefined)throw new Error('Citizen’s Charter settings could not be confirmed by the server.');configuredCitizenCharter=result.settings.citizensCharter||null;citizenCharterRevision=result.revision;
+  if(hasSavedCitizenCharter())renderCitizenCharterSummary();else renderCitizenCharterForm({showCancel:false});
+  markSuperSettingsSaved('charter');
+ }catch(error){host.innerHTML=`<div class="citizen-charter-view-heading"><div><h4>Citizen's Charter</h4><p class="desc-txt">Current approved document details used when service standards are verified.</p></div></div><div class="citizen-charter-load-error" role="alert"><span>${escapeHtml(error.message||'Citizen’s Charter settings could not be loaded.')}</span><button type="button" class="btn btn-ghost btn-sm" onclick="loadCitizenCharterSettings()">Try again</button></div>`;}
+}
+async function saveCitizenCharterSettings(event){
+ event?.preventDefault();
+ const form=document.getElementById('citizenCharterForm');if(!form||citizenCharterSaving)return;
+ const button=form.querySelector('button[type="submit"]');updateCitizenCharterSaveButton();if(button?.disabled||!form.reportValidity())return;
+ const restoreButton=button?UniServeUX.setButtonLoading(button,'Saving…'):()=>{};citizenCharterSaving=true;updateCitizenCharterSaveButton();
+ try{const latest=await UniServeUX.request('/settings');if(!Number.isInteger(Number(latest.revision)))throw new Error('Current settings could not be loaded. No changes were saved.');const data={revision:Number(latest.revision),documentTitle:document.getElementById('charterDocumentTitle').value.trim(),edition:document.getElementById('charterEdition').value.trim(),effectiveDate:document.getElementById('charterEffectiveDate').value,officialUrl:document.getElementById('charterOfficialUrl').value.trim()||null,verified:document.getElementById('charterVerified').checked};const result=await UniServeUX.request('/settings/citizens-charter','PUT',data);configuredCitizenCharter=result.settings?.citizensCharter||null;citizenCharterRevision=result.revision;if(!hasSavedCitizenCharter(configuredCitizenCharter))throw new Error('The save response did not include the current Citizen’s Charter verification details. Reload the settings to confirm the saved state.');renderCitizenCharterSummary();markSuperSettingsSaved('charter');toast('Citizen Charter configuration saved.','ok');}
+ catch(error){toast(escapeHtml(error.message||'Citizen Charter configuration could not be saved.'),'err');}
+ finally{citizenCharterSaving=false;if(button?.isConnected){restoreButton();updateCitizenCharterSaveButton();}}
+}
+async function loadAcademicYearSettings(){
+ const host=document.getElementById('academicYearRows');if(!host)return;
+  try{
+    const result=await SharedAppointments.request('/academic-years');
+    managedAcademicYears=result.academicYears||[];
+    host.innerHTML=managedAcademicYears.length
+      ? '<div class="table-wrap academic-year-table-wrap"><table class="academic-year-table"><thead><tr><th>Academic year</th><th>Start date</th><th>End date</th><th>Status</th><th class="act-cell">Actions</th></tr></thead><tbody>'+managedAcademicYears.map(year=>{
+          const menuKey='academic-year-'+String(year.id).replace(/[^A-Za-z0-9_-]/g,'_');
+          return '<tr><td>'+escapeHtml(year.label)+'</td><td>'+escapeHtml(displayAcademicYearDate(year.startDate))+'</td><td>'+escapeHtml(displayAcademicYearDate(year.endDate))+'</td><td>'+(year.isCurrent?'<span class="pill pill-ok">Current</span>':'Previous')+'</td><td class="act-cell"><button type="button" class="icon-btn kebab-btn" title="Academic year actions" aria-label="Actions for '+escapeHtml(year.label)+'" aria-haspopup="true" onclick="toggleKebab(event,\''+menuKey+'\')">'+icon('dots',16)+'</button><div class="kebab-menu" id="kebab_'+menuKey+'" hidden><button type="button" class="kebab-item" onclick="closeKebabs();editAcademicYear(\''+escapeHtml(year.id)+'\')">'+icon('edit',14)+' Edit</button><button type="button" class="kebab-item" onclick="closeKebabs();deleteAcademicYear(\''+escapeHtml(year.id)+'\')">'+icon('trash',14)+' Delete</button></div></td></tr>';
+        }).join('')+'</tbody></table></div>'
+      : '<div class="helper-empty academic-year-empty">'+icon('calendar',22)+'<p>No academic years configured.</p></div>';
+ }catch(error){host.innerHTML='<p class="err-box academic-year-table-status" role="alert">'+escapeHtml(error.message||'Academic years could not be loaded.')+'</p>';}
+}
+function displayAcademicYearDate(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));
+ if(!match)return '—';
+ const date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3]),12));
+ if(Number.isNaN(date.getTime()))return '—';
+ return date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'});
+}
+function resetAcademicYearForm(){editingAcademicYearId='';closeModal();}
+function openAcademicYearForm(id=''){
+ const year=id?managedAcademicYears.find(item=>String(item.id)===String(id)):null;if(id&&!year)return;editingAcademicYearId=year?String(year.id):'';
+ const body=`<form id="academicYearForm" class="academic-year-modal-form" onsubmit="event.preventDefault();saveAcademicYear()"><div class="field"><label for="academicYearLabel">Academic year</label><input id="academicYearLabel" maxlength="80" placeholder="For example, 2026–2027" value="${escapeHtml(year?.label||'')}" required></div><div class="form-row"><div class="field"><label for="academicYearStart">Start date</label><input id="academicYearStart" type="date" value="${escapeHtml(year?.startDate||'')}" required></div><div class="field"><label for="academicYearEnd">End date</label><input id="academicYearEnd" type="date" value="${escapeHtml(year?.endDate||'')}" required></div></div><p class="field-hint academic-year-rules">Date ranges cannot overlap. Periods with recorded requests cannot have their dates changed or be deleted.</p><label class="switch-row academic-year-current"><span><span class="lbl">Current academic year</span><span class="sub">Use this year as the default in Admin reports.</span></span><span class="switch"><input type="checkbox" id="academicYearCurrent" ${year?.isCurrent?'checked':''}><span class="track"></span></span></label></form>`;
+ openModal(year?'Edit academic year':'Add academic year',body,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:year?'Save changes':'Add academic year',cls:'btn-primary',action:saveAcademicYear}]);
+}
+function editAcademicYear(id){openAcademicYearForm(id);}
+async function saveAcademicYear(){const form=document.getElementById('academicYearForm');if(!form?.reportValidity())return;const label=document.getElementById('academicYearLabel').value.trim(),startDate=document.getElementById('academicYearStart').value,endDate=document.getElementById('academicYearEnd').value,isCurrent=document.getElementById('academicYearCurrent').checked;if(startDate>endDate){toast('The start date must be on or before the end date.','err');return;}try{await SharedAppointments.request(editingAcademicYearId?'/academic-years/'+encodeURIComponent(editingAcademicYearId):'/academic-years',editingAcademicYearId?'PUT':'POST',{label,startDate,endDate,isCurrent});closeModal();await loadAcademicYearSettings();toast('Academic year saved.','ok');}catch(error){toast(escapeHtml(error.message||'The academic year could not be saved.'),'err');}}
+async function deleteAcademicYear(id){const year=managedAcademicYears.find(item=>item.id===id);if(!year)return;if(!await UniServeUX.confirm('Delete academic year','Delete '+year.label+'? Academic years containing recorded requests are protected.','Delete academic year'))return;try{await SharedAppointments.request('/academic-years/'+encodeURIComponent(id),'DELETE');await loadAcademicYearSettings();toast('Academic year deleted.','ok');}catch(error){toast(escapeHtml(error.message||'The academic year could not be deleted.'),'err');}}
 function renderSettings() {
-  const s = loadDB().systemSettings;
+  const s = loadDB().systemSettings || {};
   document.getElementById('content').innerHTML = `
-    <div class="card" id="superSettings">
-      <div class="settings-block"><h4>Office Details</h4><div class="desc-txt">Shown on the landing page and the visitor portal contact details.</div>
-        <div class="field"><label>Organization Name</label><input id="stOrg" value="${escapeHtml(s.orgName)}"></div>
-        <div class="form-row"><div class="field"><label>Support Email</label><input id="stEmail" value="${escapeHtml(s.supportEmail)}"></div><div class="field"><label>Support Phone</label><input id="stPhone" value="${escapeHtml(s.supportPhone)}"></div></div></div>
-      <div class="settings-block"><h4>Queue Numbers</h4><div class="desc-txt">Prefixes for walk-in queue numbers. Scheduled appointments get no queue number &mdash; they are identified by their Visit ID.</div>
-        <div class="form-row"><div class="field"><label>Student Prefix</label><input id="stQPrefixStudent" maxlength="2" value="${escapeHtml(s.queuePrefixStudent || 'A')}"></div><div class="field"><label>Guest Prefix</label><input id="stQPrefixGuest" maxlength="2" value="${escapeHtml(s.queuePrefixGuest || 'G')}"></div></div></div>
-      <div class="settings-block"><h4>Appointment Policy</h4><div class="desc-txt">A scheduled visitor is called when their time arrives. Staff reviews late arrivals. Unchecked appointments become No-show after the threshold; staff can reschedule the same request without re-entering details.</div>
-        <div class="form-row"><div class="field"><label>Grace Period (minutes)</label><input id="stGraceMin" type="number" min="0" max="180" value="${s.gracePeriodMinutes ?? DEFAULT_GRACE_MINUTES}"></div><div class="field"><label>No-Show Threshold (minutes)</label><input id="stNoShowMin" type="number" min="5" max="480" value="${s.noShowThresholdMinutes ?? DEFAULT_NOSHOW_MINUTES}"></div></div>
-        <div class="field-hint">Example: with a 15-minute grace period and a 60-minute threshold, a 10:00 AM appointment is On Time until 10:15, Late from 10:16&ndash;11:00, and automatically No-show after 11:00.</div></div>
-      <div class="settings-block"><h4>Service capacity</h4><div class="field"><label for="stAppointmentOffices">Appointment offices</label><textarea id="stAppointmentOffices" rows="1" readonly>Office of Student Services</textarea><p class="field-hint">Appointments are handled by OSS. Slots last 30 minutes and use the office calendar.</p></div><div class="field"><label for="stSlotCapacity">Appointments per time slot</label><input id="stSlotCapacity" type="number" value="1" readonly><p class="field-hint">One appointment per office at each time. Pending requests also reserve the slot.</p></div><p class="field-hint">Each Admin can handle up to two visitors at a time.</p><input id="stParallel" type="checkbox" checked hidden></div>
-      <div class="settings-block"><h4>Session</h4><div class="desc-txt">Admin and Super Admin sessions end after this many idle minutes. API sessions also require sign-in again after one hour.</div>
-        <div class="field"><label>Session Timeout (minutes)</label><input id="stTimeout" type="number" min="5" max="120" value="${Number(s.sessionTimeout) || 30}"></div></div>
-      <div class="settings-block"><h4>System Maintenance</h4><div class="desc-txt">Temporarily restrict visitor-facing access while the office performs maintenance.</div>
-        <div class="switch-row"><div><div class="lbl">Maintenance Mode</div><div class="sub">New visits can't be started in the Visitor Portal; checking an existing visit and staff login stay available</div></div><label class="switch"><input type="checkbox" id="stMaint" ${s.maintenanceMode ? 'checked' : ''}><span class="track"></span></label></div></div>
-      <div class="modal-foot" style="border-top:1px solid var(--border);"><span id="settingsSaveStatus" class="field-hint" role="status">No unsaved changes</span><button class="btn btn-primary" onclick="saveSettings()">Save Settings</button></div>
+    <div class="card super-system-settings" id="superSettings">
+      <div class="settings-tabs" role="tablist" aria-label="System settings sections">
+        <button type="button" role="tab" id="settingsTabGeneral" data-settings-tab="general" aria-controls="settingsPaneGeneral" aria-selected="true" onclick="activateSettingsTab('general')" onkeydown="handleSettingsTabKey(event,this)">General</button>
+        <button type="button" role="tab" id="settingsTabOperations" data-settings-tab="operations" aria-controls="settingsPaneOperations" aria-selected="false" tabindex="-1" onclick="activateSettingsTab('operations')" onkeydown="handleSettingsTabKey(event,this)">Operations</button>
+        <button type="button" role="tab" id="settingsTabSecurity" data-settings-tab="security" aria-controls="settingsPaneSecurity" aria-selected="false" tabindex="-1" onclick="activateSettingsTab('security')" onkeydown="handleSettingsTabKey(event,this)">Security</button>
+        <button type="button" role="tab" id="settingsTabCharter" data-settings-tab="charter" aria-controls="settingsPaneCharter" aria-selected="false" tabindex="-1" onclick="activateSettingsTab('charter')" onkeydown="handleSettingsTabKey(event,this)">Citizen's Charter</button>
+        <button type="button" role="tab" id="settingsTabAcademicYears" data-settings-tab="academic-years" aria-controls="settingsPaneAcademicYears" aria-selected="false" tabindex="-1" onclick="activateSettingsTab('academic-years')" onkeydown="handleSettingsTabKey(event,this)">Academic Years</button>
+      </div>
+      <section class="settings-pane" id="settingsPaneGeneral" role="tabpanel" aria-labelledby="settingsTabGeneral" data-settings-pane="general">
+        <div class="settings-block"><h4>Office details</h4><p class="desc-txt">Manage the contact information displayed in the Visitor Portal.</p>
+          <div class="field"><label for="stOrg">Organization name</label><input id="stOrg" value="${escapeHtml(s.orgName||'')}" maxlength="150" required></div>
+          <div class="form-row"><div class="field"><label for="stEmail">Support email</label><input id="stEmail" type="email" value="${escapeHtml(s.supportEmail||'')}" maxlength="120"></div><div class="field"><label for="stPhone">Support phone</label><input id="stPhone" value="${escapeHtml(s.supportPhone||'')}" maxlength="30"></div></div>
+        </div>
+        <div class="settings-block"><h4>System maintenance</h4><div class="switch-row"><div><div class="lbl">Maintenance mode</div><div class="sub">New visits are unavailable while existing visit checks and staff sign-in remain available.</div></div><label class="switch"><input type="checkbox" id="stMaint" ${s.maintenanceMode?'checked':''}><span class="track"></span></label></div></div>
+        <div class="settings-save-row"><span class="field-hint" role="status" data-settings-status>No unsaved changes</span><button type="button" class="btn btn-primary" data-save-settings onclick="saveSystemSettingsSection('general')">Save Changes</button></div>
+      </section>
+      <section class="settings-pane" id="settingsPaneOperations" role="tabpanel" aria-labelledby="settingsTabOperations" data-settings-pane="operations" hidden>
+        <div class="settings-block"><h4>Queue numbers</h4><div class="form-row"><div class="field"><label for="stQPrefixStudent">Student prefix</label><input id="stQPrefixStudent" maxlength="2" pattern="[A-Za-z]{1,2}" value="${escapeHtml(s.queuePrefixStudent||'A')}" required></div><div class="field"><label for="stQPrefixGuest">Guest prefix</label><input id="stQPrefixGuest" maxlength="2" pattern="[A-Za-z]{1,2}" value="${escapeHtml(s.queuePrefixGuest||'G')}" required></div></div></div>
+        <div class="settings-block"><h4>Appointment policy</h4><div class="form-row"><div class="field"><label for="stGraceMin">Grace period (minutes)</label><input id="stGraceMin" type="number" min="0" max="180" value="${s.gracePeriodMinutes??DEFAULT_GRACE_MINUTES}" required></div><div class="field"><label for="stNoShowMin">No-show threshold (minutes)</label><input id="stNoShowMin" type="number" min="5" max="480" value="${s.noShowThresholdMinutes??DEFAULT_NOSHOW_MINUTES}" required></div></div><p class="field-hint" id="appointmentPolicyExample" aria-live="polite"></p></div>
+        <div class="settings-block"><h4>Service capacity</h4><div class="settings-facts"><div><span>Appointment office</span><strong>Office of Student Services</strong></div><div><span>Appointments per time slot</span><strong>1</strong></div><div><span>Slot duration</span><strong>30 minutes</strong></div><div><span>Parallel visitor handling</span><strong>Up to 2 per Admin</strong></div></div><p class="field-hint">Office hours determine available appointment times. Pending requests reserve their selected slot.</p></div>
+        <div class="settings-save-row"><span class="field-hint" role="status" data-settings-status>No unsaved changes</span><button type="button" class="btn btn-primary" data-save-settings onclick="saveSystemSettingsSection('operations')">Save Changes</button></div>
+      </section>
+      <section class="settings-pane" id="settingsPaneSecurity" role="tabpanel" aria-labelledby="settingsTabSecurity" data-settings-pane="security" hidden>
+        <div class="settings-block"><h4>Session settings</h4><div class="field"><label for="stTimeout">Session timeout (minutes)</label><input id="stTimeout" type="number" min="5" max="120" value="${Number(s.sessionTimeout)||30}" required><p class="field-hint">Admin and Super Admin sessions end after this period of inactivity. API sessions also require sign-in again after one hour.</p></div></div>
+        <div class="settings-save-row"><span class="field-hint" role="status" data-settings-status>No unsaved changes</span><button type="button" class="btn btn-primary" data-save-settings onclick="saveSystemSettingsSection('security')">Save Changes</button></div>
+      </section>
+      <section class="settings-pane" id="settingsPaneCharter" role="tabpanel" aria-labelledby="settingsTabCharter" data-settings-pane="charter" hidden>
+        <div class="settings-block citizen-charter-settings"><div id="citizenCharterContent" aria-live="polite"><p class="field-hint">Loading Citizen's Charter settings…</p></div></div>
+      </section>
+      <section class="settings-pane" id="settingsPaneAcademicYears" role="tabpanel" aria-labelledby="settingsTabAcademicYears" data-settings-pane="academic-years" hidden>
+        <div class="settings-block academic-year-settings"><div class="settings-section-heading"><div><h4>Academic Years</h4><p class="desc-txt">Manage academic year periods for office records.</p></div><button type="button" class="btn btn-primary btn-sm" onclick="openAcademicYearForm()">${icon('plus',15)} Add Academic Year</button></div></div><div id="academicYearRows" class="academic-year-table-section" aria-live="polite"><p class="field-hint academic-year-table-status">Loading academic years&hellip;</p></div>
+      </section>
     </div>`;
   watchSuperSettings();
+  updateAppointmentPolicyExample();
+  ['stGraceMin','stNoShowMin'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateAppointmentPolicyExample));
+  loadCitizenCharterSettings();
+  loadAcademicYearSettings();
 }
-function saveSettings() {
-  const db = loadDB(), s = db.systemSettings, before = { ...s }, v = id => document.getElementById(id).value;
-  s.orgName = v('stOrg').trim() || s.orgName; s.supportEmail = v('stEmail').trim(); s.supportPhone = v('stPhone').trim();
-  s.sessionTimeout = Math.max(5, Number(v('stTimeout')) || 30);
-  s.maintenanceMode = document.getElementById('stMaint').checked;
-  s.queuePrefixStudent = (v('stQPrefixStudent').trim() || 'A').toUpperCase().slice(0, 2); s.queuePrefixGuest = (v('stQPrefixGuest').trim() || 'G').toUpperCase().slice(0, 2);
-  const grace = Number(v('stGraceMin')), noShow = Number(v('stNoShowMin'));
-  s.gracePeriodMinutes = Number.isFinite(grace) && grace >= 0 ? grace : DEFAULT_GRACE_MINUTES;
-  s.noShowThresholdMinutes = Number.isFinite(noShow) && noShow > s.gracePeriodMinutes ? noShow : Math.max(DEFAULT_NOSHOW_MINUTES, s.gracePeriodMinutes + 15);
-  const view = o => ({ ...o, maintenanceMode: o.maintenanceMode ? 'On' : 'Off' });
-  logActivity(db, currentUser, 'Updated system settings', { category: 'Settings', changes: diffFields(view(before), view(s), { orgName: 'Organization name', supportEmail: 'Support email', supportPhone: 'Support phone', sessionTimeout: 'Session timeout (min)', maintenanceMode: 'Maintenance mode', queuePrefixStudent: 'Student prefix', queuePrefixGuest: 'Guest prefix', gracePeriodMinutes: 'Grace period (min)', noShowThresholdMinutes: 'No-show threshold (min)' }) });
-  saveDB(db); toast('System settings saved.', 'ok'); renderSettings();
+function updateAppointmentPolicyExample(){
+ const grace=Number(document.getElementById('stGraceMin')?.value),threshold=Number(document.getElementById('stNoShowMin')?.value),example=document.getElementById('appointmentPolicyExample');
+ if(!example)return;
+ if(!Number.isFinite(grace)||!Number.isFinite(threshold)){example.textContent='Enter valid appointment timing values.';return;}
+ example.textContent=`Late-arrival grace period: ${grace} minutes. Unchecked appointments become No-Show after ${threshold} minutes.`;
 }
-
 function renderBackup() { renderServerBackups(); }
 async function exportAllData(){ await downloadSystemBackup(); }
+
+function profilePasswordMeetsPolicy(password) {
+  return password.length >= 12 && password.length <= 72 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\s]/.test(password);
+}
+function profilePasswordFormReady() {
+  const current = document.getElementById('pfCurrentPass')?.value || '';
+  const password = document.getElementById('pfPass')?.value || '';
+  const confirmation = document.getElementById('pfPass2')?.value || '';
+  return Boolean(current && password && confirmation && profilePasswordMeetsPolicy(password) && password === confirmation);
+}
+function updateProfilePasswordButtonState() {
+  const button = document.querySelector('.profile-password-actions .btn');
+  if (button) button.disabled = profileSaving || !profilePasswordFormReady();
+}
 
 function renderProfile() {
   const u = currentUser, initials = u.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
   document.getElementById('content').innerHTML = `
-    <div class="card staff-profile-card super-profile-card">
-      <div class="profile-head"><div class="profile-avatar">${initials}</div><div><div style="font-weight:700; font-size:1.05rem;">${escapeHtml(u.fullName)}</div><span class="badge-role">${ROLES[u.role].label}</span></div></div>
-      <div class="card-pad staff-profile-grid"><section class="staff-profile-details" aria-label="Profile details">
-        <h4 class="profile-section-title">Account details</h4><p class="profile-section-note">Keep your name and contact information up to date.</p>
-        <div class="field"><label>Full Name</label><input id="pfName" value="${escapeHtml(u.fullName)}"></div>
-        <div class="field"><label>Username</label><input id="pfUser" value="${escapeHtml(u.username)}"></div>
-        <div class="field"><label>Email</label><input id="pfEmail" type="email" value="${escapeHtml(u.email || '')}"></div>
-        </section><section class="staff-profile-password" aria-label="Password and account confirmation">
-        <h4 class="profile-section-title">Password &amp; confirmation</h4><p class="profile-section-note">Enter your current password to save account changes.</p>
+    <div class="profile-page">
+    <section class="card profile-main-card" aria-label="Profile and account details">
+      <div class="profile-head"><div class="profile-avatar">${escapeHtml(initials)}</div><div class="profile-identity"><strong>${escapeHtml(u.fullName)}</strong><span>${ROLES[u.role].label}</span></div></div>
+      <form class="profile-account-section" id="superProfileForm" onsubmit="event.preventDefault();saveProfile('account')">
+        <h4 class="profile-section-title">Account details</h4>
+        <div class="profile-edit-grid">
+          <div class="field profile-edit-field profile-edit-field-full"><label for="pfName">Full name</label><input id="pfName" name="fullName" autocomplete="name" maxlength="120" value="${escapeHtml(u.fullName)}" required></div>
+          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="username" maxlength="50" pattern="[A-Za-z0-9_.-]+" value="${escapeHtml(u.username)}" required></div>
+          <div class="field profile-edit-field"><label for="pfEmail">Email address</label><input id="pfEmail" name="email" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(u.email || '')}" required></div>
+        </div>
+        <div class="profile-account-footer"><span id="profileEditStatus" class="field-hint" role="status" aria-live="polite">No unsaved changes</span><div class="profile-account-actions"><button type="button" class="btn btn-ghost" onclick="resetProfileEdits()">Cancel</button><button id="saveProfileChanges" type="submit" class="btn btn-primary" disabled>Save Changes</button></div></div>
+      </form>
+    </section>
+    <section class="card profile-password-card" aria-label="Change password">
+      <div class="profile-panel-heading"><h4 class="profile-section-title">Change password</h4></div>
+      <div class="profile-password-body">
         <div class="field"><label>Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
-        <div class="form-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
-        <p id="pfPasswordHint" class="field-hint" aria-live="polite" style="margin-bottom:10px;">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
-        <p class="field-hint" style="margin-top:10px; margin-bottom:0;">Leave the new password fields blank to keep your password.</p>
-      </section></div>
-      <div class="profile-save-footer"><div class="profile-save-description"><strong>Save your profile</strong><p class="field-hint">Updates account details and any new password. Your current password is required.</p></div><button type="button" class="btn btn-primary" onclick="saveProfile()">Save profile</button></div></div>
-      <section class="card super-profile-security" aria-label="Account security"><div class="profile-security-heading"><h4 class="profile-section-title">Account security</h4><p class="profile-section-note">Manage how you sign in and where your account is active.</p></div><div class="security-profile-tools"><div class="profile-security-row"><div><span>Two-step sign-in</span><small>Use an authenticator for extra sign-in protection.</small></div><button type="button" onclick="openSecurityMfa()">Manage</button></div><div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" onclick="openSecuritySessions()">View sessions</button></div></div></section>`;
+        <div class="profile-password-new-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
+        <p id="pfPasswordHint" class="field-hint profile-password-requirements" aria-live="polite">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
+        <div class="profile-password-actions"><button type="button" class="btn btn-primary" disabled onclick="saveProfile()">Update password</button></div>
+      </div>
+    </section>
+      <section class="card profile-security-card" aria-label="Account security"><div class="profile-panel-heading"><h4 class="profile-section-title">Account security</h4></div><div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" class="btn btn-ghost btn-sm profile-security-view" onclick="openSecuritySessions()">View sessions</button></div><div class="profile-security-row profile-security-mfa"><div><span>Two-step sign-in</span></div><button type="button" class="profile-security-manage" onclick="openSecurityMfa()">Manage</button></div></section>
+    </div>`;
+  ['pfName','pfUser','pfEmail'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateProfileEditState));
+  ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateProfilePasswordButtonState));
+  updateProfileEditState();
+  updateProfilePasswordButtonState();
 }
-async function saveProfile() {
-  const name = document.getElementById('pfName').value.trim(), uname = document.getElementById('pfUser').value.trim(), pass = document.getElementById('pfPass').value, pass2 = document.getElementById('pfPass2').value;
-  if (!name || !uname) { toast('Name and username are required.', 'err'); return; }
+let profileSaving = false;
+function profileFormValues(){return {fullName:document.getElementById('pfName')?.value.trim()||'',username:document.getElementById('pfUser')?.value.trim()||'',email:document.getElementById('pfEmail')?.value.trim()||''};}
+function updateProfileEditState(){
+  const form=document.getElementById('superProfileForm');if(!form)return;
+  const values=profileFormValues(),changed=values.fullName!==currentUser.fullName||values.username!==currentUser.username||values.email!==(currentUser.email||''),valid=form.checkValidity();
+  const button=document.getElementById('saveProfileChanges'),status=document.getElementById('profileEditStatus');
+  if(button)button.disabled=profileSaving||!changed||!valid;
+  if(status)status.textContent=changed?'Unsaved changes':'No unsaved changes';
+}
+function resetProfileEdits(){
+  const values={fullName:currentUser.fullName,username:currentUser.username,email:currentUser.email||''};
+  const name=document.getElementById('pfName'),username=document.getElementById('pfUser'),email=document.getElementById('pfEmail');
+  if(name)name.value=values.fullName;if(username)username.value=values.username;if(email)email.value=values.email;
+  ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>{const input=document.getElementById(id);if(input)input.value='';});
+  updateProfileEditState();
+  updateProfilePasswordButtonState();
+}
+async function saveProfile(mode='all') {
+  if(profileSaving)return;
+  const profile=profileFormValues(),name=profile.fullName,uname=profile.username,email=profile.email;
+  const pass = mode==='account'?'':document.getElementById('pfPass').value, pass2 = mode==='account'?'':document.getElementById('pfPass2').value;
+  const currentPassword=document.getElementById('pfCurrentPass').value;
+  if (!name || !uname || !email) { toast('Full name, username, and email address are required.', 'err'); return; }
+  if(!document.getElementById('pfEmail').checkValidity()){toast('Enter a valid email address.','err');return;}
+  if(!currentPassword){toast('Enter your current password to confirm this account change.','err');document.getElementById('pfCurrentPass').focus();return;}
+  if(mode!=='account'&&!pass){toast('Complete all password fields.','err');updateProfilePasswordButtonState();return;}
   const db = loadDB();
   if (db.users.some(x => x.id !== currentUser.id && x.username.toLowerCase() === uname.toLowerCase())) { toast('That username is already taken.', 'err'); return; }
+  if (db.users.some(x => x.id !== currentUser.id && String(x.email||'').toLowerCase() === email.toLowerCase())) { toast('That email address is already in use.', 'err'); return; }
   if (pass || pass2) {
-    if (pass.length < 12 || pass.length > 72 || !/[A-Z]/.test(pass) || !/[a-z]/.test(pass) || !/[0-9]/.test(pass) || !/[^A-Za-z0-9\s]/.test(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); return; }
+    if (!profilePasswordMeetsPolicy(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); updateProfilePasswordButtonState(); return; }
     if (pass !== pass2) { toast('Passwords do not match.', 'err'); return; }
   }
-  let result;
+  let result;profileSaving=true;
+  updateProfilePasswordButtonState();
+  const submitButton=mode==='account'?document.getElementById('saveProfileChanges'):document.querySelector('.profile-password-actions .btn');
+  const restoreSubmitButton=submitButton?UniServeUX.setButtonLoading(submitButton,'Saving…'):()=>{};
+  updateProfileEditState();
   try {
     const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/profile', {
       method: 'PATCH', headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') },
-      body: JSON.stringify({ fullName: name, username: uname, email: document.getElementById('pfEmail').value.trim(),
-        current_password: document.getElementById('pfCurrentPass').value,
+      body: JSON.stringify({ fullName: name, username: uname, email,
+        current_password: currentPassword,
         new_password: pass || null, new_password_confirmation: pass2 || null })
     });
     result = await response.json();
     if (!response.ok) { toast(escapeHtml(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Profile update failed.'), 'err'); return; }
+    const before = { fullName: currentUser.fullName, username: currentUser.username, email:currentUser.email||'' }, u2 = result.user;
+    db.users = db.users.filter(user => user.id !== u2.id).concat(u2);
+    const changes = diffFields(before, { fullName: name, username: uname, email }, { fullName: 'Full name', username: 'Username', email:'Email address' });
+    if (pass) changes.push({ field: 'Password', from: '', to: '(changed)' });
+    logActivity(db, currentUser, 'Updated own profile', { category: 'Accounts', target: uname, changes });
+    saveDB(db); currentUser = u2; saveSession({ currentUser: u2, token: result.token });
+    document.getElementById('userNameLbl').textContent = u2.fullName;
+    document.getElementById('avatarInit').textContent = u2.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
+    renderProfile(); toast(pass ? 'Password updated.' : 'Profile updated.', 'ok');
   } catch (_) { toast('Cannot connect to UniServe. Check your connection and try again.', 'err'); return; }
-  const before = { fullName: currentUser.fullName, username: currentUser.username }, u2 = result.user;
-  db.users = db.users.filter(user => user.id !== u2.id).concat(u2);
-  const changes = diffFields(before, { fullName: name, username: uname }, { fullName: 'Full name', username: 'Username' });
-  if (pass) changes.push({ field: 'Password', from: '', to: '(changed)' });
-  logActivity(db, currentUser, 'Updated own profile', { category: 'Accounts', target: uname, changes });
-  saveDB(db); currentUser = u2; saveSession({ currentUser: u2, token: result.token });
-  document.getElementById('userNameLbl').textContent = u2.fullName;
-  document.getElementById('avatarInit').textContent = u2.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
-  renderProfile(); toast('Profile updated.', 'ok');
+  finally {
+    profileSaving=false;
+    if(submitButton?.isConnected){restoreSubmitButton();updateProfileEditState();}
+    updateProfilePasswordButtonState();
+  }
 }
 
 renderSidebar();

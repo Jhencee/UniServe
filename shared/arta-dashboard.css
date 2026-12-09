@@ -1,0 +1,65 @@
+/* Service performance uses the same cards, controls, and chart primitives as the staff dashboards. */
+#artaDashboard { padding-top:8px; margin-bottom:24px; scroll-margin-top:76px; }
+#artaDashboard .service-performance-group { scroll-margin-top:76px; }
+#artaDashboard .arta-toolbar { position:relative; display:flex; align-items:center; flex-wrap:wrap; gap:10px 22px; }
+#artaDashboard .arta-periods { display:flex; flex-wrap:wrap; gap:20px; margin:0; }
+#artaDashboard .arta-periods button { display:inline-flex; align-items:center; min-height:36px; padding:8px 0; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--text-soft); font:inherit; font-size:.76rem; cursor:pointer; }
+#artaDashboard .arta-periods button[aria-pressed="true"] { color:var(--accent-strong); border-bottom-color:var(--accent); font-weight:600; }
+#artaDashboard .arta-periods button:hover { color:var(--accent-strong); }
+#artaDashboard .arta-periods button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#artaDashboard .service-performance-group + .service-performance-group { margin-top:18px; }
+#artaDashboard .service-performance-group-title { margin:0 0 10px; color:var(--text); font-size:.78rem; line-height:1.45; font-weight:500; }
+.arta-performance-summary { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:2px 0 14px; color:var(--text-soft); font-size:.7rem; line-height:1.45; }
+.arta-performance-disclaimer { color:var(--text-soft); }
+#artaCurrentDeadlines .card-pad { display:flex; align-items:center; min-height:68px; }
+#artaCurrentDeadlines .arta-quick-links { display:flex; flex-wrap:wrap; gap:4px 20px; width:100%; }
+#artaCurrentDeadlines .arta-quick-links button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0; border:0; background:transparent; color:var(--text-soft); font:inherit; font-size:.78rem; cursor:pointer; }
+#artaCurrentDeadlines .arta-quick-links button:hover { color:var(--accent); }
+#artaCurrentDeadlines .deadline-due strong { color:var(--dashboard-chart-4,var(--accent)); }
+#artaCurrentDeadlines .deadline-overdue strong { color:var(--danger); }
+#artaCurrentDeadlines .deadline-review strong { color:var(--dashboard-chart-1,var(--accent)); }
+#artaCurrentDeadlines .arta-quick-links button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#artaCurrentDeadlines .arta-quick-links strong { color:var(--text); font-variant-numeric:tabular-nums; }
+.system-overview #artaCurrentDeadlines { display:block; margin:0 0 20px; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:none; }
+.system-overview #artaCurrentDeadlines .card-head { min-height:0; padding:12px 14px 4px; border:0; }
+.system-overview #artaCurrentDeadlines .card-head h3 { margin:0; color:var(--text); font-size:.82rem; }
+.system-overview #artaCurrentDeadlines .card-pad { display:block; min-height:0; padding:0 14px 10px; }
+.system-overview #artaCurrentDeadlines .arta-quick-links { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; }
+.system-overview #artaCurrentDeadlines .arta-quick-links button { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:4px; min-height:50px; text-align:left; }
+.system-overview #artaCurrentDeadlines .arta-quick-links button + button { padding-left:12px; border-left:1px solid var(--border); }
+.system-overview #artaCurrentDeadlines .arta-quick-links strong { font-size:1rem; line-height:1.2; }
+.system-overview #artaCurrentDeadlines .arta-quick-links strong { color:var(--text); }
+#artaDashboard .arta-performance-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:16px; }
+#artaDashboard .arta-performance-card { min-width:0; overflow:hidden; }
+#artaDashboard .service-performance-group .arta-performance-card { display:flex; flex-direction:column; min-height:240px; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:none; }
+#artaDashboard .service-performance-group .arta-performance-card .card-head { box-sizing:border-box; min-height:58px; padding:14px 16px 0; border-bottom:0; }
+#artaDashboard .service-performance-group .arta-performance-card .card-head h3 { margin:0; font-size:.8rem; line-height:1.5; font-weight:500; }
+#artaDashboard .service-performance-group .arta-performance-card .card-head .desc { margin-top:2px; font-size:.68rem; line-height:1.4; }
+#artaDashboard .service-performance-group .arta-performance-card .card-pad { display:flex; flex:1; align-items:center; justify-content:center; min-height:0; padding:12px 16px 16px; }
+#artaDashboard .arta-performance-wide { grid-column:1 / -1; }
+#artaDashboard .arta-chart-empty,#artaClientRatings .arta-chart-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; box-sizing:border-box; min-height:72px; padding:8px; color:var(--text-soft); font-size:.74rem; line-height:1.5; text-align:center; }
+#artaDashboard .arta-chart-empty svg,#artaClientRatings .arta-chart-empty svg { width:16px; height:16px; flex:none; color:var(--text-soft); fill:currentColor; opacity:.65; }
+#artaDashboard .arta-chart-empty span,#artaClientRatings .arta-chart-empty span { color:var(--text-soft); }
+#artaDashboard .arta-status-overview { display:grid; gap:8px; width:100%; }
+#artaDashboard .arta-status-total { display:grid; gap:2px; }
+#artaDashboard .arta-status-total span { color:var(--text-soft); font-size:.68rem; }
+#artaDashboard .arta-status-total strong { color:var(--text); font-size:1.08rem; line-height:1.2; font-weight:600; font-variant-numeric:tabular-nums; }
+#artaDashboard .arta-status-totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; margin-top:2px; padding-top:8px; border-top:1px solid var(--border); }
+#artaDashboard .arta-status-totals > span { display:grid; gap:2px; min-width:0; }
+#artaDashboard .arta-status-totals small { color:var(--text-soft); font-size:.65rem; line-height:1.25; }
+#artaDashboard .arta-status-totals strong { color:var(--text); font-size:.76rem; font-weight:600; font-variant-numeric:tabular-nums; }
+:is(#artaDashboard,#artaClientRatings) .arta-chart-summary { display:flex; align-items:baseline; gap:9px; flex-wrap:wrap; margin-bottom:14px; color:var(--text-soft); font-size:.75rem; }
+:is(#artaDashboard,#artaClientRatings) .arta-chart-summary strong { color:var(--text); font-size:1.4rem; line-height:1; font-variant-numeric:tabular-nums; }
+:is(#artaDashboard,#artaClientRatings) .arta-chart-summary small { font-size:.75rem; color:var(--text-soft); }
+#artaDashboard .dashboard-bars { gap:10px; }
+#artaDashboard .dashboard-bar-row { grid-template-columns:minmax(0,43%) minmax(0,1fr) minmax(24px,auto); }
+#artaDashboard .dashboard-bar-track { height:8px; border-radius:4px; overflow:hidden; }
+#artaDashboard .dashboard-bar-fill { background:var(--dashboard-chart-1,var(--accent)) !important; border-radius:4px; }
+#artaDashboard .arta-comparisons .dashboard-bar-row:nth-child(even) .dashboard-bar-fill { background:var(--danger) !important; }
+#artaDashboard .arta-comparisons { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:24px; }
+#artaDashboard .arta-comparisons h4 { margin:0 0 10px; font-size:.76rem; font-weight:600; color:var(--text); }
+#artaDashboard .dashboard-columns,#artaClientRatings .dashboard-columns { display:block; width:100%; max-height:170px; }
+@media(max-width:760px) { #artaDashboard .arta-performance-grid { grid-template-columns:minmax(0,1fr); } #artaDashboard .arta-performance-wide { grid-column:auto; } #artaDashboard .service-performance-group .arta-performance-card { min-height:200px; } }
+@media(max-width:520px) { .system-overview #artaCurrentDeadlines .arta-quick-links { grid-template-columns:minmax(0,1fr); } .system-overview #artaCurrentDeadlines .arta-quick-links button { flex-direction:row; align-items:center; justify-content:space-between; min-height:44px; padding:6px 0; } .system-overview #artaCurrentDeadlines .arta-quick-links button + button { padding-left:0; border-top:1px solid var(--border); border-left:0; } }
+@media(max-width:520px) { #artaDashboard .arta-toolbar { gap:8px 16px; } #artaDashboard .arta-periods { gap:14px; } #artaDashboard .dashboard-bar-label { white-space:normal; overflow:visible; overflow-wrap:anywhere; } #artaCurrentDeadlines .card-pad { padding:12px 16px; } #artaCurrentDeadlines .arta-quick-links button { min-height:44px; } }
+.arta-refresh-warning,.ux-refresh-warning { margin:0 0 12px; padding:8px 10px; border-left:2px solid var(--border); color:var(--text-soft); font-size:.74rem; line-height:1.45; }

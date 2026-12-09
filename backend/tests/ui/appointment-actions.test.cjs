@@ -16,8 +16,8 @@ test('cancelled appointments offer only details', () => {
   assert.deepEqual(labels('Cancelled', {followUpTasks:[{id:'task'}], attachments:[{}]}), ['View details']);
 });
 test('requested and booked actions reflect scheduling and uploaded requirements', () => {
-  assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Follow-up tasks','Review requirements','Review request','Email details','Cancel']);
-  assert.deepEqual(labels('Booked'), ['View details','Follow-up tasks','Reschedule','Email details','Cancel']);
+  assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Follow-up tasks','Update service request','Review requirements','Review request','Decline','Email details']);
+  assert.deepEqual(labels('Booked'), ['View details','Follow-up tasks','Update service request','View requirements','Reschedule','Email details','Cancel appointment']);
 });
 test('reviewed files show View requirements while a pending file still needs review', () => {
   assert.ok(labels('Booked', {attachments:[{review:{status:'Accepted'}}]}).includes('View requirements'));
@@ -25,7 +25,7 @@ test('reviewed files show View requirements while a pending file still needs rev
 });
 test('completed and checked-in appointments omit schedule and cancellation actions', () => {
   assert.deepEqual(labels('Completed', {followUpTasks:[{id:'task'}]}), ['View details','Email details','Print']);
-  assert.deepEqual(labels('Checked-in'), ['View details','Follow-up tasks','Email details']);
+  assert.deepEqual(labels('Checked-in'), ['View details','Follow-up tasks','Update service request','Email details']);
 });
 test('restricted appointments expose only the access control', () => {
   const html=context.appointmentActionsHtml({id:'test',shared:true,status:'Booked',restricted:true});
@@ -36,7 +36,7 @@ test('view-only staff cannot edit a confidential appointment or review its requi
   const actions = labels('Booked', {permissions:{editAppointment:false}, attachments:[{review:{status:'Pending review'}}]});
   assert.ok(actions.includes('View details'));
   assert.ok(actions.includes('View requirements'));
-  for (const action of ['Follow-up tasks','Review requirements','Reschedule','Cancel']) assert.ok(!actions.includes(action));
+  for (const action of ['Follow-up tasks','Update service request','Review requirements','Reschedule','Decline']) assert.ok(!actions.includes(action));
 });
 test('no-show appointments hide follow-up actions until rescheduled', () => {
   assert.ok(!labels('No-show', {followUpTasks:[{id:'task'}]}).includes('Follow-up tasks'));

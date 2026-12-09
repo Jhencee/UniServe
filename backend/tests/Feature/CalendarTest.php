@@ -16,6 +16,8 @@ beforeEach(function () {
         ['id'=>'super','full_name'=>'Super Admin','role'=>'SUPER_ADMIN','password_hash'=>'test','is_active'=>true],
     ]);
     (require database_path('migrations/2026_10_12_000003_office_calendar.php'))->up();
+    Schema::create('service_catalog', function (Blueprint $t) { $t->string('key')->primary(); $t->string('label'); $t->json('payload'); });
+    DB::table('service_catalog')->insert(['key'=>'other','label'=>'Other','payload'=>json_encode(['requirements'=>[]])]);
     Schema::create('queues', function (Blueprint $t) {
         $t->string('id')->primary(); $t->json('portal_payload');
         foreach (['queue_number','prefix','visitor_type','service_label_text','visitor_name','id_number','contact','source','status'] as $column) $t->string($column)->nullable();
@@ -27,7 +29,7 @@ beforeEach(function () {
 
 afterEach(function () {
     CarbonImmutable::setTestNow();
-    foreach (['shared_appointments','queue_counters','queues','calendar_audit','office_calendar','staff_users'] as $table) Schema::dropIfExists($table);
+    foreach (['shared_appointments','queue_counters','queues','service_catalog','calendar_audit','office_calendar','staff_users'] as $table) Schema::dropIfExists($table);
 });
 
 function calendarHeaders(string $id = 'admin'): array

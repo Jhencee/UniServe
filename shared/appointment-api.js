@@ -7,12 +7,13 @@
     const copy=JSON.parse(JSON.stringify(db));
     for(const record of [...copy.appointments||[],...copy.transactions||[]]) {
       if(!record.shared)continue;
-      if(record.restricted)attachmentCache.delete(record.id);
-      if(!record.restricted&&attachmentCache.has(record.id)){
+      const confidential=copy.services?.find(service=>service.key===(record.serviceKey||record.service))?.confidential ?? ['incident_report','concern','scholarship_txn','excuse_letter'].includes(record.serviceKey||record.service);
+      if(record.restricted||confidential)attachmentCache.delete(record.id);
+      if(!record.restricted&&!confidential&&attachmentCache.has(record.id)){
         const previous=attachmentCache.get(record.id);
         attachmentCache.set(record.id,(record.attachments||[]).map((file,index)=>({...file,...(!file.dataUrl&&previous[index]?.name===file.name&&previous[index]?.dataUrl?{dataUrl:previous[index].dataUrl}:{})})));
       }
-      if((record.attachments||[]).some(file=>file.dataUrl))attachmentCache.set(record.id,record.attachments);
+      if(!confidential&&(record.attachments||[]).some(file=>file.dataUrl))attachmentCache.set(record.id,record.attachments);
       delete record.documentVersions;
       record.attachments=(record.attachments||[]).map(({dataUrl,...metadata})=>metadata);
     }
@@ -21,7 +22,7 @@
       const confidential=copy.services?.find(service=>service.key===record.service)?.confidential ?? ['incident_report','concern','scholarship_txn','excuse_letter'].includes(record.service);
       if(!record.shared||!confidential)continue;
       if(record.restricted)privateRecords.delete(record.id);
-      else privateRecords.set(record.id,{...record,attachments:attachmentCache.get(record.id)||record.attachments});
+      else privateRecords.set(record.id,{...record,attachments:(record.attachments||[]).map(({dataUrl,...metadata})=>metadata)});
       for(const field of Object.keys(record))if(!safeFields.has(field))delete record[field];
       Object.assign(record,{name:'Restricted record',type:'',restricted:true});
     }
@@ -52,7 +53,7 @@
   }
   function verify(onSuccess, context={}) {
     const description=context.purpose==='submission'?'Verify the email in your details before submitting. We will email you a six-digit code.':context.purpose==='cancellation'?'To cancel your appointment, verify its email address. We will email you a six-digit verification code.':context.purpose==='chat'?'Verify your email to send a question or concern to OSS, or reopen your conversation.':'Verify your email to securely access your visits and requests.';
-    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@gmail.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>`,[
+    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>`,[
       {label:'Cancel',cls:'btn-ghost',action:closeModal},
       {label:'Send Code',cls:'btn-primary',action:async()=>{
         const input=document.getElementById('appointmentEmail');
@@ -60,7 +61,7 @@
         const button=document.getElementById('modalBtn1');
         const email=input.value.trim();
         if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(email)){
-          status.textContent='Enter a valid email address, such as name@gmail.com.';
+          status.textContent='Enter a valid email address.';
           input.setAttribute('aria-invalid','true');input.focus();return;
         }
         input.removeAttribute('aria-invalid');
@@ -126,41 +127,70 @@
     const db=loadDB(),service=(db.services||[]).find(s=>s.key===(a.serviceKey||a.service)||s.label===a.service);
     const requirements=[...new Set((service?.appointmentRequirements??service?.requirements??[]).map(label=>String(label).trim()).filter(Boolean))];
     if(!requirements.length)return '';
-    return '<div class="field"><label for="documentRequirement'+index+'">Requirement covered</label><select id="documentRequirement'+index+'"><option value="">Select a requirement</option>'+requirements.map(label=>'<option value="'+escapeHtml(label)+'"'+(review.requirement===label&&review.serviceKey===service.key?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select><p class="field-hint">When accepted, this upload satisfies the selected requirement in Queue.</p></div>';
+    return '<div class="field"><label for="documentRequirement'+index+'">Requirement covered</label><select id="documentRequirement'+index+'"><option value="">Select a requirement</option>'+requirements.map(label=>'<option value="'+escapeHtml(label)+'"'+(review.requirement===label&&review.serviceKey===service.key?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></div>';
   }
   function documentReviewSummary(a) {
-    const files=a.attachments||[],accepted=files.filter(f=>f.review?.status==='Accepted').length,corrections=files.filter(f=>f.review?.status==='Needs correction').length,pending=files.length-accepted-corrections;
-    const next=corrections?'Review correction instructions and follow up with the visitor.':pending?'Review the remaining uploaded documents.':'Uploaded documents are accepted. Check the service requirements before proceeding.';
-    return '<div class="document-review-summary"><p><strong>'+accepted+' of '+files.length+' files accepted</strong> &middot; '+pending+' pending &middot; '+corrections+' need correction</p><p class="field-hint">'+next+'</p></div>';
+    const files=a.attachments||[],accepted=files.filter(f=>f.review?.status==='Accepted').length,corrections=files.filter(f=>['Needs correction','Invalid'].includes(f.review?.status)).length,pending=files.length-accepted-corrections;
+    return '<div class="document-review-summary"><p><strong>'+accepted+' of '+files.length+' verified</strong> &middot; '+pending+' pending &middot; '+corrections+' require replacement</p></div>';
   }
-  window.previewRequirementPdf=function(button){
-    const appointment=loadDB().appointments.find(record=>record.id===button.dataset.visitId);
-    const file=appointment?.attachments?.[Number(button.dataset.index)];
-    const match=typeof file?.dataUrl==='string'&&file.dataUrl.match(/^data:(application\/pdf|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/);
-    if(!match){toast('This file is unavailable. Refresh the appointment and try again.','err');return;}
+  async function loadRequirementFile(button) {
+    const id=button.dataset.visitId, index=Number(button.dataset.index), expected=button.dataset.name;
+    const result=await request('/appointments/visit/'+encodeURIComponent(id));
+    const file=result.appointment?.attachments?.[index];
+    if(!file || (expected && file.name!==expected)) throw Error('The document list changed. Reopen the appointment to see the current files.');
+    const match=typeof file.dataUrl==='string'&&file.dataUrl.match(/^data:(application\/pdf|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/);
+    if(!match)throw Error('This file is unavailable.');
+    return {file,match};
+  }
+  window.downloadRequirementFile=async function(button){
+    if(button.disabled)return;button.disabled=true;
     try{
+      const {file,match}=await loadRequirementFile(button);
       const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
-      const url=URL.createObjectURL(new Blob([bytes],{type:match[1]}));
-      const viewer=window.open('','_blank');
-      if(!viewer){URL.revokeObjectURL(url);toast('Allow pop-ups for this site to view the file.','warn');return;}
-      viewer.opener=null;viewer.location.replace(url);
-      setTimeout(()=>URL.revokeObjectURL(url),300000);
-    }catch(_){toast('Could not open this file. Please try again.','err');}
+      const url=URL.createObjectURL(new Blob([bytes],{type:match[1]})),link=document.createElement('a');
+      link.href=url;link.download=file.name||'document';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch(error){toast(escapeHtml(error.message||'Could not download this file. Please try again.'),'err');}
+    finally{button.disabled=false;}
+  };
+  window.previewRequirementPdf=async function(button){
+    if(button.disabled)return;button.disabled=true;
+    const viewer=window.open('','_blank');
+    if(!viewer){button.disabled=false;toast('Allow pop-ups for this site to view the file.','warn');return;}
+    try{
+      viewer.opener=null;
+      const {match}=await loadRequirementFile(button);
+      const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:match[1]}));viewer.location.replace(url);setTimeout(()=>URL.revokeObjectURL(url),300000);
+    }catch(error){viewer.close();toast(escapeHtml(error.message||'Could not open this file. Please try again.'),'err');}
+    finally{button.disabled=false;}
+  };
+  window.markRequirementMissing=async function(button){
+    const id=button.dataset.visitId,requirement=button.dataset.requirement,a=loadDB().appointments.find(record=>record.id===id);if(!a||button.disabled)return;
+    button.disabled=true;try{cache(await request('/appointments/'+encodeURIComponent(id)+'/missing-requirement','POST',{requirement,revision:a.revision}));toast('Requirement marked Missing.','ok');if(typeof reviewAppointmentRequirements==='function')await reviewAppointmentRequirements(id);}catch(error){toast(escapeHtml(error.message),'err');}finally{button.disabled=false;}
+  };
+  window.submitMissingRequirement=async function(button){
+    const id=button.dataset.visitId,requirement=button.dataset.requirement,input=button.parentElement.querySelector('input[type=file]'),file=input?.files?.[0];
+    if(!file){toast('Choose a file.','err');return;}if(file.size>5*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type)){toast('Choose a PDF, PNG or JPEG file up to 5 MB.','err');return;}
+    button.disabled=true;try{const latest=await visitorRequest('/appointments/visit/'+encodeURIComponent(id));if(!latest)return;const [attachment]=await readFilesAsAttachments([file]);const result=await visitorRequest('/appointments/'+encodeURIComponent(id)+'/documents','POST',{name:attachment.name,dataUrl:attachment.dataUrl,requirement,revision:latest.appointment.revision});if(result){showPassModalReadonly(result.appointment,true);toast('Requirement submitted for verification.','ok');}}catch(error){toast(escapeHtml(error.message),'err');}finally{button.disabled=false;}
   };
   window.documentReviewHtml=function(a,editable=false){
-    if(!a?.attachments?.length)return '';
+    if(!a)return '';
     const canEdit=editable&&a.shared&&!a.restricted&&['Requested','Booked','Checked-in','Completed'].includes(a.status);
+    const svc=(loadDB().services||[]).find(item=>item.key===(a.serviceKey||a.service)||item.label===a.service);
+    const required=svc?.appointmentRequirements??svc?.requirements??[], files=a.attachments||[], missing=a.missingRequirements||[];
+    const missingHtml=typeof state_view!=='undefined'?required.filter(name=>!files.some(file=>file.review?.requirement===name)).map(name=>'<div class="document-review-item"><div class="document-review-heading"><span>'+escapeHtml(name)+'</span>'+(missing.includes(name)?'<span class="pill pill-danger">Missing</span>':canEdit?'<button type="button" class="btn btn-ghost btn-sm" data-visit-id="'+escapeHtml(a.id)+'" data-requirement="'+escapeHtml(name)+'" onclick="markRequirementMissing(this)">Mark as Missing</button>':'')+'</div></div>').join(''):'';
     const historyButton=editable?'<button type="button" class="btn btn-ghost btn-sm document-history-action" data-visit-id="'+escapeHtml(a.id)+'" onclick="openDocumentHistory(this.dataset.visitId)"><span>Previous document versions</span></button>':'';
-    return '<section class="document-review"><h4 class="document-review-title">Uploaded requirements</h4>'+(typeof state_view!=='undefined'?documentReviewSummary(a):'')+a.attachments.map((f,i)=>{
+    return '<section class="document-review"><h4 class="document-review-title">Uploaded requirements</h4>'+(typeof state_view!=='undefined'?documentReviewSummary(a):'')+missingHtml+(a.attachments||[]).map((f,i)=>{
       const review=f.review||{},status=review.status||'Pending review';
-      const cls=status==='Accepted'?'pill-ok':status==='Needs correction'?'pill-danger':'pill-warn';
-      const fileLink=typeof state_view!=='undefined'&&(['application/pdf','image/png','image/jpeg'].includes(f.type)||/^data:(application\/pdf|image\/png|image\/jpeg);base64,/.test(f.dataUrl||''))?'<button type="button" class="attach-chip requirement-pdf-preview" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" onclick="previewRequirementPdf(this)" title="Preview file">'+icon('paperclip',13)+'<span class="fname">'+escapeHtml(f.name)+'</span><span class="fsize">'+fmtFileSize(f.size)+'</span></button>':attachChip(f);
-      return '<div class="document-review-item"><div class="document-review-heading"><div class="document-review-file">'+fileLink+'</div>'+(!canEdit?'<span class="pill '+cls+'">'+escapeHtml(status)+'</span>':'')+'</div>'+
+      const cls=status==='Accepted'?'pill-ok':['Needs correction','Invalid'].includes(status)?'pill-danger':'pill-warn';
+      const fileLink=f.confidentialFile?'<button type="button" class="attach-chip requirement-pdf-preview" data-visit-id="'+escapeHtml(a.id)+'" data-reference="'+escapeHtml(a.visitId||a.code||'')+'" data-name="'+escapeHtml(f.name||'')+'" onclick="openConfidentialFilePicker(\'appointment\',this.dataset.visitId,this.dataset.reference)" title="Request access to confidential file">'+icon('lock',13)+'<span class="fname">'+escapeHtml(f.name)+'</span><span class="fsize">Request Access</span></button>':typeof state_view!=='undefined'&&(['application/pdf','image/png','image/jpeg'].includes(f.type)||/^data:(application\/pdf|image\/png|image\/jpeg);base64,/.test(f.dataUrl||''))?'<button type="button" class="attach-chip requirement-pdf-preview" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" data-name="'+escapeHtml(f.name||'')+'" onclick="previewRequirementPdf(this)" title="Preview file">'+icon('paperclip',13)+'<span class="fname">'+escapeHtml(f.name)+'</span><span class="fsize">'+fmtFileSize(f.size)+'</span></button>':attachChip(f);
+      const downloadButton=typeof state_view!=='undefined'&&a.shared&&!a.restricted&&!f.confidentialFile?'<button type="button" class="btn btn-ghost btn-sm requirement-download" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" data-name="'+escapeHtml(f.name||'')+'" onclick="downloadRequirementFile(this)" title="Download" aria-label="Download '+escapeHtml(f.name||'document')+'">'+icon('download',16)+'</button>':'';
+      return '<div class="document-review-item"><div class="document-review-heading"><div class="document-review-file">'+fileLink+'</div>'+downloadButton+(!canEdit?'<span class="pill '+cls+'">'+escapeHtml(UniServeUX.statusLabel(status))+'</span>':'')+'</div>'+
         (!canEdit&&review.requirement?'<p class="field-hint">Requirement: '+escapeHtml(review.requirement)+'</p>':'')+
         (!canEdit&&review.reason?'<p class="field-hint">'+escapeHtml(review.reason)+'</p>':'')+
         (!canEdit&&review.reviewedAt?'<p class="field-hint">Reviewed '+escapeHtml(String(fmtDateTime(review.reviewedAt)).replace(/&middot;/g, '\u00b7'))+'</p>':'')+
-        (!editable&&typeof visitorView!=='undefined'&&status==='Needs correction'&&['Requested','Booked'].includes(a.status)?'<div class="field"><label for="replacement'+i+'">Corrected document</label><input id="replacement'+i+'" type="file" accept="application/pdf,image/png,image/jpeg"><button type="button" class="btn btn-ghost btn-sm" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" onclick="replaceVisitDocument(this)">Submit replacement</button></div>':'')+
-        (canEdit?'<div class="document-review-form" oninput="markDocumentReadinessUnsaved(this)" onchange="markDocumentReadinessUnsaved(this)">'+documentRequirementSelect(a,i,review)+'<div class="field"><label for="documentStatus'+i+'">Readiness decision</label><select id="documentStatus'+i+'" data-review-index="'+i+'" onchange="toggleDocumentReviewCorrection(this)">'+['Pending review','Accepted','Needs correction'].map(decision=>'<option'+(decision===status?' selected':'')+'>'+decision+'</option>').join('')+'</select></div><div id="documentCorrection'+i+'"'+(status==='Needs correction'?'':' hidden')+'>'+correctionSelectHtml(i,review.reason||'')+'</div><button type="button" class="btn btn-primary btn-sm" data-review-id="'+escapeHtml(a.id)+'" data-review-index="'+i+'" onclick="saveDocumentReview(this)"'+(review.reviewedAt?' disabled':'')+'>Save readiness</button><p class="field-hint document-save-state" role="status" aria-live="polite" data-state="'+(review.reviewedAt?'saved':'unsaved')+'">'+(review.reviewedAt?'Saved &middot; '+escapeHtml(String(fmtDateTime(review.reviewedAt)).replace(/&middot;/g,' / ')):'Not saved yet')+'</p></div>':'')+'</div>';
+        (!editable&&typeof visitorView!=='undefined'&&['Needs correction','Invalid'].includes(status)&&['Requested','Booked'].includes(a.status)?'<div class="field"><label for="replacement'+i+'">Corrected document</label><input id="replacement'+i+'" type="file" accept="application/pdf,image/png,image/jpeg"><button type="button" class="btn btn-ghost btn-sm" data-visit-id="'+escapeHtml(a.id)+'" data-index="'+i+'" onclick="replaceVisitDocument(this)">Submit replacement</button></div>':'')+
+        (canEdit?'<div class="document-review-form" oninput="markDocumentReadinessUnsaved(this)" onchange="markDocumentReadinessUnsaved(this)">'+documentRequirementSelect(a,i,review)+'<div class="field"><label for="documentStatus'+i+'">Readiness decision</label><select id="documentStatus'+i+'" data-review-index="'+i+'" onchange="toggleDocumentReviewCorrection(this)">'+['Pending review','Accepted','Needs correction','Invalid'].map(decision=>'<option value="'+escapeHtml(decision)+'"'+(decision===status?' selected':'')+'>'+UniServeUX.statusLabel(decision)+'</option>').join('')+'</select></div><div id="documentCorrection'+i+'"'+(['Needs correction','Invalid'].includes(status)?'':' hidden')+'>'+correctionSelectHtml(i,review.reason||'')+'</div><button type="button" class="btn btn-primary btn-sm" data-review-id="'+escapeHtml(a.id)+'" data-review-index="'+i+'" onclick="saveDocumentReview(this)"'+(review.reviewedAt?' disabled':'')+'>Save readiness</button><p class="field-hint document-save-state" role="status" aria-live="polite" data-state="'+(review.reviewedAt?'saved':'unsaved')+'">'+(review.reviewedAt?'Saved &middot; '+escapeHtml(String(fmtDateTime(review.reviewedAt)).replace(/&middot;/g,' / ')):'Not saved yet')+'</p></div>':'')+'</div>';
     }).join('')+historyButton+'</section>';
   };
   window.additionalRequirementHtml=function(a){
@@ -213,14 +243,14 @@
   };
   window.toggleDocumentReviewCorrection=function(select){
     const field=document.getElementById('documentCorrection'+select.dataset.reviewIndex);
-    field.hidden=select.value!=='Needs correction';
+    field.hidden=!['Needs correction','Invalid'].includes(select.value);
   };
   window.saveDocumentReview=async function(button){
     const id=button.dataset.reviewId,index=Number(button.dataset.reviewIndex),a=loadDB().appointments.find(a=>a.id===id);
     if(!a)return;
     const status=document.getElementById('documentStatus'+index).value,choice=document.getElementById('documentReason'+index).value;
-    const reason=status==='Needs correction'?(choice==='Other'?document.getElementById('documentReason'+index+'Other').value.trim():choice):'';
-    if(status==='Needs correction'&&!reason){toast('Explain what the visitor needs to correct.','err');document.getElementById('documentReason'+index).focus();return;}
+    const reason=['Needs correction','Invalid'].includes(status)?(choice==='Other'?document.getElementById('documentReason'+index+'Other').value.trim():choice):'';
+    if(['Needs correction','Invalid'].includes(status)&&!reason){toast('Explain what the visitor needs to correct.','err');document.getElementById('documentReason'+index).focus();return;}
     const requirementField=document.getElementById('documentRequirement'+index),requirement=requirementField?.value||'';
     if(status==='Accepted'&&requirementField&&!requirement){toast('Select the requirement this document covers.','err');requirementField.focus();return;}
     const form=button.closest('.document-review-form'),saveState=form.querySelector('.document-save-state');
@@ -231,6 +261,7 @@
     finally{fields.forEach(field=>field.disabled=false);button.textContent='Save readiness';}
   };
   window.SharedAppointments={request,cache,verify,visitorRequest,ensureEmail,clearPrivateCache:()=>{attachmentCache.clear();privateRecords.clear();}};
+  window.addEventListener('uniserve:session-ended',()=>window.SharedAppointments.clearPrivateCache());
   window.requestNewSchedule=function(id){
     openModal('Request a new schedule','<p class="field-hint">Your details and uploads will be retained. OSS must confirm a new date and time; your current booking remains until then.</p>'+reasonSelectHtml('rescheduleReason',['Class or exam conflict','Work schedule conflict','Illness or medical appointment','Family emergency','Travel or transportation difficulty','Additional time to prepare requirements'])+'',[
       {label:'Back',cls:'btn-ghost',action:closeModal},
@@ -245,7 +276,7 @@
     try {
       const a=loadDB().appointments.find(a=>a.id===id);
       if(typeof visitorView==='undefined'){
-        if(!await UniServeUX.confirm('Cancel appointment?','Are you sure you want to cancel this appointment? Its pending reminder emails will also be stopped.','Yes, cancel appointment'))return;
+        if(!await UniServeUX.confirm('Cancel appointment?','Cancel this appointment and stop its pending reminder emails?','Cancel appointment'))return;
         await request('/appointments/'+encodeURIComponent(id)+'/cancel','POST',{});closeModal();await renderAppointments(true);
       }
       else {
@@ -269,6 +300,7 @@
       if(recordRefreshPromise)return recordRefreshPromise;
       recordRefreshPromise=(async()=>{
         const result=await request('/service-records','GET',undefined,{signal:AbortSignal.timeout(30000)}),db=loadDB();
+        window.UniServeLifecycleIntegration=result.lifecycleIntegration===true;
         db.transactions=db.transactions.filter(t=>!t.shared && !result.transactions.some(s=>s.id===t.id||s.visitId&&s.visitId===t.visitId)).concat(result.transactions);
         db.visitorLog=db.visitorLog.filter(l=>!l.shared && !result.visitorLog.some(s=>s.id===l.id||s.visitId&&s.visitId===l.visitId)).concat(result.visitorLog);
         (window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));
@@ -278,7 +310,7 @@
       try{await recordRefreshPromise;}finally{recordRefreshPromise=null;}
     }
     SharedAppointments.reloadRecords=async function(){
-      // Permission changes must not reuse a read started before the unlock.
+      // Authorization changes must not reuse a read started before the refresh.
       if(recordRefreshPromise){try{await recordRefreshPromise;}catch(_){}}
       await records();
     };
@@ -289,12 +321,12 @@
         else if(state_view==='transactions')renderTxnTable();
       }).catch(()=>{});
     });
-    const oldLock=lockConfTxn;lockConfTxn=function(id){const hadAccess=confUnlocked.has(id);privateRecords.delete(id);attachmentCache.delete(id);oldLock(id);if(hadAccess){const db=loadDB(),record=db.transactions.find(t=>t.id===id);logActivity(db,currentUser,'Confidential record relocked',{category:'Confidential',target:record?.code||id});saveDB(db);}};
     const originalTransactions=renderTransactions, originalLog=renderVisitorLogbook;
     const originalDashboard=renderDashboard;
     let dashboardFetchVersion=0;
     renderDashboard=async function(){
       const version=++dashboardFetchVersion,availability={queue:'loading',appointments:'loading',records:'loading'};
+      window.adminDashboardRequestVersion=version;
       window.adminDashboardAvailability=availability;
       window.adminDashboardLoading=true;
       const hasSnapshot=!!document.querySelector?.('.staff-page-snapshot');
@@ -323,8 +355,8 @@
         await loadSharedQueue();
         const db=loadDB(),q=db.queues.find(q=>q.id===id);
         if(q&&typeof queueRequirementState==='function'&&!queueRequirementState(db,q).ready){toast('Check all requirements before completing this visit.','warn');return;}
-        const complete=async(documentPreparation=false)=>{try{cache(await request('/queue/'+encodeURIComponent(id),'PATCH',{status:'Completed',documentPreparation}));sessionStorage.removeItem('uniserve_document_preparation:'+id);closeModal();await records();await renderQueueDashboard();renderSidebar();toast(documentPreparation?'Visit completed. Document is being prepared for delivery.':'Visit completed and logged.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
-        if(q&&!q.pickupTransactionId){const preparation=typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);openModal('Complete service','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record.')+'</p>',[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete service',cls:'btn-primary',action:()=>complete(preparation)}]);return;}
+        const complete=async(documentPreparation=false)=>{const outcome=document.getElementById('queueServiceOutcome')?.value||'',reason=document.getElementById('queueOutcomeReason')?.value.trim()||'',confirmation=document.getElementById('queueFulfillmentConfirm');if(outcome==='Completed'&&!confirmation?.checked){toast('Confirm that the service has been fulfilled.','err');return;}try{cache(await request('/queue/'+encodeURIComponent(id),'PATCH',{status:'Completed',documentPreparation,...(outcome?{serviceOutcome:outcome,outcomeReason:reason,...(outcome==='Completed'?{fulfillmentConfirmed:confirmation.checked}:{})}:{})}));sessionStorage.removeItem('uniserve_document_preparation:'+id);closeModal();await records();await renderQueueDashboard();renderSidebar();toast(documentPreparation?'Visit completed. Document is being prepared for delivery.':'Visit completed and logged.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
+        if(q&&!q.pickupTransactionId){const preparation=typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);const outcome=window.UniServeLifecycleIntegration&&!q.restricted?'<div class="field"><label for="queueServiceOutcome">Service request outcome</label><select id="queueServiceOutcome"><option value="">No status change</option><option value="Under Review">Under review</option><option value="Awaiting Requirements">Awaiting requirements</option><option value="In Progress">In progress</option><option value="Approved">Approved</option>'+(preparation?'':'<option value="Completed">Service fulfilled</option>')+'<option value="Disapproved">Disapproved</option></select></div><div class="field" id="queueFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="queueFulfillmentConfirm"><input type="checkbox" id="queueFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div><div class="field"><label for="queueOutcomeReason">Reason or note</label><textarea id="queueOutcomeReason" maxlength="1000" placeholder="Add an optional note."></textarea></div>':'';openModal('Complete visit','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record. The service request may continue.')+'</p>'+outcome,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete visit',cls:'btn-primary',action:()=>complete(preparation)}]);const statusControl=document.getElementById('queueServiceOutcome'),fulfillmentField=document.getElementById('queueFulfillmentField'),fulfillmentControl=document.getElementById('queueFulfillmentConfirm'),note=document.getElementById('queueOutcomeReason');if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Requirements'?'Explain what requirements remain outstanding.':statusControl.value==='Disapproved'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}return;}
         await complete();}catch(e){toast(escapeHtml(e.message),'err');}
     };
     const original=renderAppointments;
@@ -414,6 +446,7 @@ async function refreshStaffAppointmentSlots(){
   input.innerHTML='<option value="">'+(result.slots.length?'Select an available time':'No available slots')+'</option>'+result.slots.map(time=>'<option value="'+time+'">'+escapeHtml(UniServeUX.timeLabel(time))+'</option>').join('');
   input.value=result.slots.includes(input.dataset.current)?input.dataset.current:'';input.disabled=!result.slots.length;
   if(host)host.innerHTML=staffAppointmentSlotsHtml(result,input.value);
+  if(typeof calendarAppointmentWarning==='function')calendarAppointmentWarning();
  }catch(error){
   if(version!==staffSlotVersion||!input.isConnected)return;
   input.innerHTML='<option value="">Availability could not be loaded</option>';

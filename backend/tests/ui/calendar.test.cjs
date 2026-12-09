@@ -67,7 +67,7 @@ test('weekly lunch edits warn about affected appointments and grid exposes all d
   assert.equal(app.context.calendarAffected(cfg,'Daily hours').length,1);
   app.context.renderCalendar();
   const html=app.elements.get('content').innerHTML;
-  for(const label of ['Daily hours','Lunch break','Coming up','cal-open','cal-closed','pill-info','pill-warn']) assert.ok(html.includes(label),label);
+  for(const label of ['Weekly office hours','Lunch break','Coming up','cal-open','cal-closed','pill-info','pill-warn']) assert.ok(html.includes(label),label);
 });
 test('calendar review includes recovered bookings and excludes elapsed times',()=>{
  const app=adminCalendar([{id:'old',date:'2026-10-12',time:'09:00',status:'Booked'},{id:'recovered',date:'2026-10-13',time:'10:00',status:'Booked',queueId:'retained-queue'}]);

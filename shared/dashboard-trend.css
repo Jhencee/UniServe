@@ -16,3 +16,9 @@ body #content .system-overview .trend-summary > span { display:flex; flex-direct
 body #content .system-overview .trend-summary strong { margin-left:0; font-weight:500; }
 body #content .system-overview .cl-point-group .cl-dot { opacity:1; r:3.5; fill:var(--trend-color) !important; stroke:var(--surface) !important; }
 body #content .system-overview .cl-point-group .cl-val-label { opacity:1; font-size:10px; }
+
+@media(max-width:520px) {
+  body #content :is(.staff-overview,.system-overview) .dashboard-trend-x-labels text:nth-child(odd) { display:none; }
+  body #content .staff-overview .dashboard-bar-row { grid-template-columns:minmax(0,42%) minmax(0,1fr) minmax(24px,auto); }
+  body #content .staff-overview .dashboard-bar-label { white-space:normal; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; line-height:1.25; }
+}

@@ -11,12 +11,12 @@ class AppointmentSlots
         return ['Office of Student Services'];
     }
 
-    public static function slots(string $date, string $office, ?string $except = null): array
+    public static function slots(string $date, string $office, ?string $except = null, ?string $serviceKey = null): array
     {
-        return array_values(array_map(fn ($slot) => $slot['time'], array_filter(self::availability($date, $office, $except), fn ($slot) => $slot['available'])));
+        return array_values(array_map(fn ($slot) => $slot['time'], array_filter(self::availability($date, $office, $except, $serviceKey), fn ($slot) => $slot['available'])));
     }
 
-    public static function availability(string $date, string $office, ?string $except = null): array
+    public static function availability(string $date, string $office, ?string $except = null, ?string $serviceKey = null): array
     {
         abort_unless(in_array($office, self::offices(), true), 422, 'Choose an available office.');
         $counts = [];
@@ -28,11 +28,14 @@ class AppointmentSlots
         }
         $capacity = 1;
         $slots = [];
-        foreach (OfficeCalendar::intervals($date, OfficeCalendar::get()) as [$start, $end]) {
+        $calendar = OfficeCalendar::get();
+        $serviceSlots = $serviceKey === 'student_id' ? ($calendar['studentIdSlots'] ?? null) : null;
+        foreach (OfficeCalendar::intervals($date, $calendar) as [$start, $end]) {
             $at = CarbonImmutable::parse($date.' '.$start, 'Asia/Manila');
             $until = CarbonImmutable::parse($date.' '.$end, 'Asia/Manila');
             while ($at->addMinutes(30) <= $until) {
                 $time = $at->format('H:i');
+                if ($serviceSlots !== null && !in_array($time, $serviceSlots, true)) { $at = $at->addMinutes(30); continue; }
                 $occupied = 0; $pending = 0; $confirmed = 0;
                 foreach ($counts as $reservedTime => $count) {
                     $reserved = CarbonImmutable::parse($date.' '.$reservedTime, 'Asia/Manila');
@@ -52,8 +55,8 @@ class AppointmentSlots
     }
 
     // Call while holding the office_calendar row lock, shared by booking and calendar updates.
-    public static function reserve(string $date, string $time, string $office, ?string $except = null): void
+    public static function reserve(string $date, string $time, string $office, ?string $except = null, ?string $serviceKey = null): void
     {
-        abort_unless(in_array($time, self::slots($date, $office, $except), true), 409, 'This slot is unavailable. Refresh availability and choose another time.');
+        abort_unless(in_array($time, self::slots($date, $office, $except, $serviceKey), true), 409, 'This slot is unavailable. Refresh availability and choose another time.');
     }
 }

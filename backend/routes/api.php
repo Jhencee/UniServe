@@ -11,6 +11,15 @@ use App\Http\Controllers\VisitorHistoryController;
 use App\Http\Controllers\ConfidentialAccessController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\SharedFlowController;
+use App\Http\Controllers\AcademicYearController;
+use App\Http\Controllers\AnnouncementController;
+Route::get('/announcements',[AnnouncementController::class,'publicIndex'])->middleware('throttle:60,1,public-announcements');
+Route::get('/announcements/{id}/image',[AnnouncementController::class,'publicImage'])->whereUuid('id')->middleware('throttle:60,1,public-announcement-image');
+Route::get('/admin/announcements',[AnnouncementController::class,'index'])->middleware('throttle:60,1,announcement-list');
+Route::post('/admin/announcements',[AnnouncementController::class,'store'])->middleware('throttle:20,1,announcement-write');
+Route::put('/admin/announcements/{id}',[AnnouncementController::class,'update'])->whereUuid('id')->middleware('throttle:20,1,announcement-write');
+Route::post('/admin/announcements/{id}/action',[AnnouncementController::class,'action'])->whereUuid('id')->middleware('throttle:20,1,announcement-action');
+Route::get('/admin/announcements/{id}/image',[AnnouncementController::class,'managementImage'])->whereUuid('id')->middleware('throttle:60,1,announcement-image');
 Route::get('/realtime/config',[\App\Http\Controllers\RealtimeController::class,'config'])->middleware('throttle:60,1,realtime-config');
 Route::get('/realtime/changes',[\App\Http\Controllers\RealtimeController::class,'changes'])->middleware('throttle:20,1,realtime-changes');
 Route::post('/realtime/auth',[\App\Http\Controllers\RealtimeController::class,'auth'])->middleware('throttle:60,1,realtime-auth');
@@ -20,10 +29,15 @@ Route::get('/settings',[SharedFlowController::class,'settings']);
 Route::get('/attention',[\App\Http\Controllers\AttentionController::class,'index'])->middleware('throttle:60,1,attention');
 Route::get('/reports',[SharedFlowController::class,'reports'])->middleware('throttle:30,1,api-route-3');
 Route::post('/report-data',[\App\Http\Controllers\ReportDataController::class,'snapshot'])->middleware('throttle:30,1,report-output');
+Route::get('/academic-years',[AcademicYearController::class,'index'])->middleware('throttle:60,1,academic-year-read');
+Route::post('/academic-years',[AcademicYearController::class,'store'])->middleware('throttle:20,1,academic-year-write');
+Route::put('/academic-years/{id}',[AcademicYearController::class,'update'])->middleware('throttle:20,1,academic-year-write');
+Route::delete('/academic-years/{id}',[AcademicYearController::class,'destroy'])->middleware('throttle:10,1,academic-year-write');
 Route::get('/backup',[\App\Http\Controllers\BackupController::class,'export'])->middleware('throttle:5,1,api-route-4');
 Route::post('/backup/preview',[\App\Http\Controllers\BackupController::class,'preview'])->middleware('throttle:5,1');
 Route::post('/backup/restore',[\App\Http\Controllers\BackupController::class,'restore'])->middleware('throttle:5,1');
 Route::put('/settings',[SharedFlowController::class,'saveSettings'])->middleware('throttle:20,1,api-route-5');
+Route::put('/settings/citizens-charter',[SharedFlowController::class,'saveCitizensCharter'])->middleware('throttle:20,1,citizens-charter-settings');
 Route::get('/chats',[SharedFlowController::class,'chats'])->middleware('throttle:120,1,api-route-6');
 Route::post('/chats',[SharedFlowController::class,'createChat'])->middleware('throttle:10,1,api-route-7');
 Route::post('/chats/resume',[SharedFlowController::class,'resumeChat'])->middleware('throttle:10,1');
@@ -33,14 +47,43 @@ Route::post('/chats/{id}/read',[SharedFlowController::class,'readChat'])->middle
 Route::patch('/chats/{id}',[SharedFlowController::class,'manageChat'])->middleware('throttle:30,1,api-route-11');
 Route::delete('/chats/{id}',[SharedFlowController::class,'deleteChat'])->middleware('throttle:10,1,api-route-12');
 Route::post('/queue/{id}/feedback',[SharedFlowController::class,'feedback'])->middleware('throttle:10,1,api-route-13');
+Route::get('/service-evaluations',[SharedFlowController::class,'evaluationSummary'])->middleware('throttle:60,1,service-evaluations');
 Route::get('/services', [AppointmentController::class,'services']);
+Route::get('/arta-readiness',[\App\Http\Controllers\ArtaReadinessController::class,'index'])->middleware('throttle:60,1,arta-readiness');
+Route::get('/arta-authorities/immediate-supervisors', [AdminManagementController::class,'immediateSupervisors'])->middleware('throttle:30,1,arta-authority-list');
+Route::put('/services/{key}/arta', [\App\Http\Controllers\ArtaServiceController::class,'update']);
 Route::get('/services/{key}', [AppointmentController::class,'serviceDetails']);
 Route::put('/services/{key}', [AppointmentController::class,'saveService']);
 Route::delete('/services/{key}', [AppointmentController::class,'deleteService']);
+Route::get('/personnel-assignments', [\App\Http\Controllers\PersonnelAssignmentController::class,'index']);
+Route::get('/arta-monitor', [\App\Http\Controllers\PersonnelAssignmentController::class,'monitorIndex'])->middleware('throttle:60,1,arta-monitor');
+Route::get('/arta-dashboard', [\App\Http\Controllers\PersonnelAssignmentController::class,'dashboard'])->middleware('throttle:60,1,arta-dashboard');
+Route::post('/arta-report', [\App\Http\Controllers\PersonnelAssignmentController::class,'dashboard'])->middleware('throttle:30,1,arta-report');
+Route::get('/arta-delays/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'delayHistory'])->middleware('throttle:60,1,arta-delay-read');
+Route::post('/arta-delays/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'recordDelay'])->middleware('throttle:30,1,arta-delay-write');
+Route::get('/arta-suspensions/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'suspensionHistory'])->middleware('throttle:60,1,arta-suspension-read');
+Route::post('/arta-suspensions/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'recordSuspension'])->middleware('throttle:10,1,arta-suspension-write');
+Route::get('/arta-extensions/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'extensionHistory'])->middleware('throttle:60,1,arta-extension-read');
+Route::post('/arta-extensions/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'requestExtension'])->middleware('throttle:30,1,arta-extension-write');
+Route::post('/arta-extensions/{kind}/{id}/decision', [\App\Http\Controllers\PersonnelAssignmentController::class,'decideExtension'])->middleware('throttle:30,1,arta-extension-decision');
+Route::post('/arta-extensions/{kind}/{id}/notice', [\App\Http\Controllers\PersonnelAssignmentController::class,'queueExtensionNotice'])->middleware('throttle:30,1,arta-extension-notice');
+Route::post('/arta-extensions/{kind}/{id}/notice-evidence', [\App\Http\Controllers\PersonnelAssignmentController::class,'confirmExtensionNotice'])->middleware('throttle:30,1,arta-extension-evidence');
+Route::post('/arta-extensions/{kind}/{id}/resolve-notice', [\App\Http\Controllers\PersonnelAssignmentController::class,'resolveExtensionNotice'])->middleware('throttle:30,1,arta-extension-resolution');
+Route::post('/personnel-assignments/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'assign']);
+Route::get('/personnel-assignments/{kind}/{id}/timing', [\App\Http\Controllers\PersonnelAssignmentController::class,'transactionTiming'])->middleware('throttle:60,1,arta-timing');
+Route::get('/deadline-corrections/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'deadlineCorrectionInfo']);
+Route::post('/deadline-corrections/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'reportDeadlineCorrection'])->middleware('throttle:30,1,arta-correction-report');
+Route::post('/deadline-corrections/{kind}/{id}/decision', [\App\Http\Controllers\PersonnelAssignmentController::class,'decideDeadlineCorrection'])->middleware('throttle:30,1,arta-correction-decision');
+Route::get('/receipt-evidence/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'evidence'])->middleware('throttle:60,1,receipt-evidence-read');
+Route::post('/receipt-evidence/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'recordEvidence'])->middleware('throttle:30,1,receipt-evidence-write');
+Route::post('/receipt-evidence/{kind}/{id}/reconcile', [\App\Http\Controllers\PersonnelAssignmentController::class,'reconcileEvidence'])->middleware('throttle:30,1,receipt-evidence-reconcile');
 Route::get('/service-records', [\App\Http\Controllers\ServiceRecordController::class,'index']);
+Route::post('/service-records/{id}/arta-evidence', [\App\Http\Controllers\ServiceRecordController::class,'recordArtaEvidence'])->middleware('throttle:30,1,arta-evidence');
+Route::patch('/service-records/{id}/request-status', [\App\Http\Controllers\ServiceRecordController::class,'requestStatusUpdate'])->middleware('throttle:30,1,service-request-status');
 Route::patch('/service-records/{id}', [\App\Http\Controllers\ServiceRecordController::class,'update'])->middleware('throttle:30,1,api-route-14');
 Route::patch('/service-records/{id}/pickup', [\App\Http\Controllers\PickupController::class,'status'])->middleware('throttle:30,1,pickup-status');
 Route::post('/service-records/{id}/digital-document', [\App\Http\Controllers\PickupController::class,'sendDigital'])->middleware('throttle:10,1,digital-document');
+Route::post('/service-records/{id}/digital-reconciliation', [\App\Http\Controllers\PickupController::class,'reconcileDigital'])->middleware('throttle:10,1,digital-reconciliation');
 Route::post('/visits/{visitId}/pickup', [\App\Http\Controllers\PickupController::class,'join'])->middleware('throttle:10,1,pickup-join');
 Route::patch('/visits/{visitId}/delivery', [\App\Http\Controllers\PickupController::class,'preference'])->middleware('throttle:10,1,delivery-preference');
 Route::get('/appointment-offices', [AppointmentController::class,'offices']);
@@ -54,6 +97,9 @@ Route::patch('/appointments/{id}/documents/{index}', [AppointmentController::cla
 Route::patch('/appointments/{id}', [AppointmentController::class,'update'])->middleware('throttle:30,1,api-route-17');
 Route::post('/appointments/{id}/check-in', [AppointmentController::class,'checkIn'])->middleware('throttle:20,1,api-route-18');
 Route::post('/appointments/{id}/reschedule-request', [AppointmentController::class,'requestReschedule'])->middleware('throttle:10,1,reschedule-request');
+Route::post('/appointments/{id}/missing-requirement', [AppointmentController::class,'markRequirementMissing'])->middleware('throttle:30,1,missing-requirement');
+Route::post('/appointments/{id}/decline', [AppointmentController::class,'decline'])->middleware('throttle:20,1,appointment-decline');
+Route::patch('/appointments/{id}/request-status', [AppointmentController::class,'requestStatusUpdate'])->middleware('throttle:30,1,appointment-request-status');
 Route::post('/appointments/{id}/cancel', [AppointmentController::class,'cancel'])->middleware('throttle:20,1,api-route-19');
 Route::get('/confidential', [ConfidentialAccessController::class,'index']);
 Route::get('/confidential/notifications', [ConfidentialAccessController::class,'notifications'])->middleware('throttle:60,1,head-access-notifications');
@@ -65,6 +111,13 @@ Route::patch('/confidential/cases/{id}', [ConfidentialAccessController::class,'a
 Route::post('/confidential/requests', [ConfidentialAccessController::class,'store'])->middleware('throttle:20,1,api-route-21');
 Route::patch('/confidential/requests/{id}', [ConfidentialAccessController::class,'review']);
 Route::post('/confidential/cases/{id}/unlock', [ConfidentialAccessController::class,'unlock'])->middleware('throttle:10,1,api-route-22');
+Route::get('/confidential/files', [\App\Http\Controllers\ConfidentialFileAccessController::class,'catalog'])->middleware('throttle:60,1,confidential-file-list');
+Route::get('/confidential/file-requests', [\App\Http\Controllers\ConfidentialFileAccessController::class,'index'])->middleware('throttle:60,1,confidential-file-requests');
+Route::post('/confidential/file-requests', [\App\Http\Controllers\ConfidentialFileAccessController::class,'store'])->middleware('throttle:20,1,confidential-file-request');
+Route::patch('/confidential/file-requests/{id}', [\App\Http\Controllers\ConfidentialFileAccessController::class,'review'])->middleware('throttle:30,1,confidential-file-review');
+Route::delete('/confidential/file-requests/{id}', [\App\Http\Controllers\ConfidentialFileAccessController::class,'cancel'])->middleware('throttle:20,1,confidential-file-cancel');
+Route::patch('/confidential/file-permissions/{id}/revoke', [\App\Http\Controllers\ConfidentialFileAccessController::class,'revoke'])->middleware('throttle:20,1,confidential-file-revoke');
+Route::get('/confidential/file-permissions/{id}/content/{operation}', [\App\Http\Controllers\ConfidentialFileAccessController::class,'serve'])->middleware('throttle:60,1,confidential-file-content');
 
 Route::post('/history/code', [VisitorHistoryController::class,'send'])->middleware('throttle:5,1,api-route-23');
 Route::post('/history/verify', [VisitorHistoryController::class,'verify'])->middleware('throttle:15,1,api-route-24');
@@ -77,6 +130,8 @@ Route::delete('/notifications', [NotificationController::class, 'cancel'])->midd
 Route::post('/notifications/cancel-token', [NotificationController::class,'cancelToken'])->middleware('throttle:20,1,api-route-30');
 
 Route::get('/calendar', [CalendarController::class, 'index']);
+Route::get('/calendar/arta', [CalendarController::class, 'artaIndex']);
+Route::put('/calendar/arta', [CalendarController::class, 'artaUpdate'])->middleware('throttle:30,1,arta-calendar');
 Route::put('/calendar', [CalendarController::class, 'update'])->middleware('throttle:60,1,api-route-31');
 Route::get('/calendar/audit', [CalendarController::class, 'audit'])->middleware('throttle:60,1,api-route-32');
 
@@ -140,7 +195,16 @@ Route::get('/appointments/{id}/document-history', function(\Illuminate\Http\Requ
  $row=\Illuminate\Support\Facades\DB::table('shared_appointments')->where('id',$id)->first();abort_unless($row,404);
  (new AppointmentController)->access($request,$row);
  $a=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
- return response()->json(['versions'=>$a['documentVersions']??[]]);
+ $versions=$a['documentVersions']??[];
+ if(\App\Support\ServicePrivacy::confidential($row->service_key)){
+  $resolved=\App\Support\ConfidentialFileAccess::resolve('appointment',(string)$row->id,'');
+  foreach($versions as $index=>$items)foreach($items as $versionIndex=>$file){
+   unset($versions[$index][$versionIndex]['dataUrl']);
+   $meta=$resolved?\App\Support\ConfidentialFileAccess::findFile($resolved,'version:'.$index.':'.$versionIndex):null;
+   if($meta){$versions[$index][$versionIndex]['confidentialFile']=true;$versions[$index][$versionIndex]['confidentialFileId']=$meta['fileId'];}
+  }
+ }
+ return response()->json(['versions'=>$versions])->header('Cache-Control','private, no-store');
 })->middleware('throttle:30,1,document-history');
 
 Route::get('/task-owners', function(\Illuminate\Http\Request $request) {
@@ -149,6 +213,7 @@ Route::get('/task-owners', function(\Illuminate\Http\Request $request) {
 })->middleware('throttle:60,1,task-owners');
 
 Route::get('/system/oversight',[\App\Http\Controllers\SystemOversightController::class,'index'])->middleware('throttle:30,1,system-oversight');
+Route::post('/system/health-report',[\App\Http\Controllers\SystemOversightController::class,'reportHealth'])->middleware('throttle:20,1,system-health-report');
 Route::get('/backup/history',[\App\Http\Controllers\BackupController::class,'history'])->middleware('throttle:20,1,backup-history');
 Route::get('/backup/files/{id}',[\App\Http\Controllers\BackupController::class,'download'])->middleware('throttle:5,1,backup-file');
 

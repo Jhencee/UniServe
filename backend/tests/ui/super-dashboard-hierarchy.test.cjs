@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').resolve(__dirname,'../../../Super Admin/super-admin.js'),'utf8');
-function preview(){
+function preview(withSettings=false){
  const content={innerHTML:''};let trend;const charts=[];
  const layoutNode={querySelectorAll:()=>[],append(){},setAttribute(){}};
- const c={superGroupedColumns:(labels,series,label)=>(charts.push({type:'grouped',label,series}),'<svg aria-label="'+label+'"></svg>'),superPieChart:(rows,label)=>(charts.push({type:'pie',label,rows}),'<div>'+label+'</div>'),superActivityHeatmap:()=>'<div class="super-heatmap"></div>',dashboardChart:(rows,type,label)=>(charts.push({rows,type,label}),'<svg role="img" aria-label="'+label+'"></svg>'),dashboardBarChart:(rows,label)=>'<div class="dashboard-bars" aria-label="'+label+'"></div>',Date,loadDB:()=>({users:[{role:'SUPER_ADMIN',active:true},{role:'ADMIN',active:true,confidentialAccess:true}],activityLog:[{action:'Access denied',category:'System',ts:new Date().toISOString()},{action:'Signed in',category:'Authentication',ts:new Date().toISOString()}]}),document:{getElementById:()=>content},escapeHtml:String,auditActionLabel:String,inferCategory:()=> 'System',icon:()=>'',svgLineChart:(value,label)=>{if(label==='System audit activity')trend=value;return '<div>Activity chart</div>';},emptyChart:String};
+ const c={superGroupedColumns:(labels,series,label)=>(charts.push({type:'grouped',label,series}),'<svg aria-label="'+label+'"></svg>'),superPieChart:(rows,label)=>(charts.push({type:'pie',label,rows}),'<div>'+label+'</div>'),superActivityHeatmap:()=>'<div class="super-heatmap"></div>',dashboardChart:(rows,type,label)=>(charts.push({rows,type,label}),'<svg role="img" aria-label="'+label+'"></svg>'),dashboardBarChart:(rows,label)=>'<div class="dashboard-bars" aria-label="'+label+'"></div>',Date,loadDB:()=>({users:[{role:'SUPER_ADMIN',active:true},{role:'ADMIN',active:true,confidentialAccess:true}],activityLog:[{action:'Access denied',category:'System',ts:new Date().toISOString()},{action:'Signed in',category:'Authentication',ts:new Date().toISOString()},...(withSettings?[{action:'Updated settings',category:'Settings',ts:new Date().toISOString()}]:[])]}),document:{getElementById:()=>content},escapeHtml:String,auditActionLabel:String,inferCategory:()=> 'System',icon:()=>'',svgLineChart:(value,label)=>{if(label==='System audit activity')trend=value;return '<div>Activity chart</div>';},emptyChart:String};
  c.superComparisonChart=(labels,series,type,label)=>(charts.push({type,label,series}),'<svg aria-label="'+label+'"></svg>');
  c.superBubbleChart=(rows,label)=>'<div class="super-bubble-chart">'+label+'</div>';
  c.superOpposingBars=()=>'<div>Account changes</div>';
@@ -19,9 +19,9 @@ function preview(){
 }
 test('dashboard uses charts for account breakdowns without repeating account status',()=>{
  const {html}=preview();
- assert.ok(html.indexOf('id="securityChartHeading"')<html.indexOf('id="activityChartHeading"'));
+ assert.ok(html.indexOf('Activity over time')<html.indexOf('id="securityChartHeading"'));
  assert.ok(!html.includes('dashboard-account-facts'));assert.ok(html.includes('Staff accounts by role'));assert.ok(html.includes('dashboard-bars'));assert.ok(!html.includes('Account status'));
- assert.ok(!html.includes('dashboard-donut'));assert.ok(html.includes('View reports'));
+ assert.ok(!html.includes('dashboard-donut'));assert.ok(html.includes('Review activity'));
 });
 test('dashboard counts denied events and keeps a fourteen-day activity series',()=>{
  const {html,trend}=preview();
@@ -31,8 +31,8 @@ test('dashboard counts denied events and keeps a fourteen-day activity series',(
 });
 
 test('dashboard includes security outcomes, category analysis and configuration trends',()=>{
- const {html,charts}=preview();
- for(const heading of ['Security','Sign-ins and blocked access','Actions by category','Changes to settings'])assert.ok(html.includes(heading));
+ const {html,charts}=preview(true);
+ for(const heading of ['Security and Access','Sign-ins and blocked access','Actions by category','Configuration and account changes'])assert.ok(html.includes(heading));
  const outcomes=charts.find(chart=>chart.label==='Successful sign-ins, failed sign-ins and denied access');
  assert.equal(outcomes.rows.find(row=>row.label==='Signed in').count,1);
  assert.equal(outcomes.rows.find(row=>row.label==='Access denied').count,1);

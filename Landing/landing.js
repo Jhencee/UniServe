@@ -127,9 +127,10 @@ function reviveDates(obj) {
 }
 function loadDB() {
   const raw = localStorage.getItem(DB_KEY);
-  if (!raw) { const s = freshState(); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
+  if (!raw) { const s = freshState(); s.services.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })); localStorage.setItem(DB_KEY, JSON.stringify(s)); return s; }
   try {
     const p = reviveDates(JSON.parse(raw));
+    p.services = (p.services || []).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
     p.visitorLog = p.visitorLog || [];
     p.appointments = p.appointments || [];
     if (p.visitCounter == null) p.visitCounter = 0;
@@ -229,6 +230,10 @@ function icon(name, size = 17) {
     eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 100-6 3 3 0 000 6z',
     eyeoff: 'M3 9c2 4 5 6 9 6s7-2 9-6M5 12l-2 3M9 14.5l-1 3.5M15 14.5l1 3.5M19 12l2 3',
     mail: 'M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM3 6l9 7 9-7',
+    megaphone: 'M3 11v2a2 2 0 002 2h1l3 5 1-1-1-4h5l6 4V6l-6 4H6a2 2 0 00-2 2z',
+    'arrow-right': 'M5 12h14M13 6l6 6-6 6',
+    'chevron-left': 'M15 18l-6-6 6-6',
+    'chevron-right': 'M9 18l6-6-6-6',
   }[name] || 'M12 2v20';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.split('M').filter(Boolean).map(seg => `<path d="M${seg}"/>`).join('')}</svg>`;
 }
@@ -591,17 +596,17 @@ function renderOfficeStatus() {
   const waitTxt = callable === 0 ? 'No wait' : Number.isFinite(estimate) ? fmtWaitDuration(estimate) : 'Unavailable';
   const serving = servingQueueEntries(db);
   const nowServing = serving.length ? serving.slice(0, 2).map(queueRef).join(', ') : 'None';
-  const title = open ? 'Open now' : 'Closed';
+  const title = maint ? 'Temporarily Unavailable' : open ? 'Open' : OfficeCalendar.status().lunch ? 'On Break' : 'Closed';
   el.dataset.officeOpen = String(open);
   const officeStatus = OfficeCalendar.status();
+  const officers = OfficeCalendar.dutyOfficers();
   const sub = maint ? 'The visitor portal is temporarily unavailable' : (open ? '' : officeStatus.lunch ? escapeHtml(officeStatus.message) : 'Next opening: <span class="status-next-opening">' + escapeHtml(officeStatus.nextLabel) + '</span>');
   el.innerHTML = `
-    <div class="status-cell status-main">
-      <div><div class="status-lbl">Office status</div><div class="status-title">${title}</div>${sub ? `<div class="status-sub">${sub}</div>` : ''}</div>
-    </div>
+    <div class="status-cell status-main"><div><div class="status-lbl">Office status</div><div class="status-title"><span class="status-indicator" aria-hidden="true"></span>${title}</div>${sub ? `<div class="status-sub">${sub}</div>` : ''}</div></div>
     <div class="status-cell"><div class="status-num">${waitingAll.length}</div><div class="status-lbl">Waiting now</div></div>
     <div class="status-cell"><div class="status-num">${waitTxt}</div><div class="status-lbl">Estimated wait</div></div>
-    <div class="status-cell"><div class="status-num${nowServing.length > 9 ? ' long' : ''}">${escapeHtml(nowServing)}</div><div class="status-lbl">Now serving</div></div>`;
+    <div class="status-cell"><div class="status-num${nowServing.length > 9 ? ' long' : ''}">${escapeHtml(nowServing)}</div><div class="status-lbl">Now serving</div></div>
+    ${!maint && (open || officeStatus.lunch) ? `<div class="status-duty"><span class="status-duty-label">Personnel on duty</span>${officers.length ? `<ol class="status-duty-names">${officers.map(name=>`<li>${escapeHtml(name)}</li>`).join('')}</ol>` : '<span class="status-duty-names">Not assigned</span>'}</div>` : ''}`;
 }
 
 let servicesPreviewExpanded = false;
@@ -609,15 +614,17 @@ function toggleServicesPreview() {
   servicesPreviewExpanded = !servicesPreviewExpanded;
   renderServicesPreview();
 }
+function serviceSearchText(value) {
+  return String(value ?? '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
 function renderServicesPreview() {
   const grid = document.getElementById('svcPreviewGrid');
   if (!grid) return;
   const db = loadDB();
-  const q = (document.getElementById('svcFilter')?.value || '').trim().toLowerCase();
-  const list = db.services.filter(s => !q
-    || s.label.toLowerCase().includes(q)
-    || (s.desc || '').toLowerCase().includes(q)
-    || (s.requirements || []).some(r => r.toLowerCase().includes(q)));
+  const q = (document.getElementById('svcFilter')?.value || '').trim();
+  const terms = serviceSearchText(q).split(' ').filter(Boolean);
+  const matches = text => terms.every(term => serviceSearchText(text).includes(term));
+  const list = (db.services || []).filter(s => !terms.length || matches(s.label));
   const toggle = document.getElementById('svcPreviewToggle');
   if (toggle) {
     toggle.hidden = !!q || list.length <= 4;

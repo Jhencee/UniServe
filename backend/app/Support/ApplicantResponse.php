@@ -1,0 +1,115 @@
+<?php
+namespace App\Support;
+
+use Carbon\CarbonImmutable;
+
+/** Explicit projections for data returned to an email-verified visitor. */
+final class ApplicantResponse
+{
+    private const APPOINTMENT_FIELDS = [
+        'id','code','requestReference','visitId','name','email','type','guestClass','isSenior','isPWD',
+        'service','serviceKey','status','date','time','office','createdAt','scheduledConfirmedAt',
+        'checkedInAt','calledAt','servingAt','completedAt','queueId','revision','shared','requestStatus',
+        'transactionStatus','requestStatusReason','declineReason','missingRequirements','needsRescheduling',
+        'arrivalStatus','arrivalPolicy','reviewDueAt','rescheduleRequested','rescheduleReason',
+        'earlierSlotOptIn','followUpTask','followUpTasks','returnPlan','attachments','requirementsSnapshot',
+        'scheduleHistory','ticketHtml','processingDeadline'
+    ];
+
+    private const QUEUE_FIELDS = [
+        'id','visitId','number','status','createdAt','checkedInAt','calledAt','servingAt','completedAt',
+        'cancelledAt','scheduledAt','queueEnteredAt','visitorType','guestClass','isSenior','isPWD','name',
+        'serviceKey','serviceLabel','source','requestStatus','transactionStatus','requestStatusReason','missingRequirements','requirementsSnapshot',
+        'possibleDuplicate','appointmentId','appointmentProgress','appointment','returnPlan','closureReason',
+        'pickupOfVisitId','pickupStatus','pickupProgress','deliveryFormat','deliveryFormatUpdatedAt',
+        'digitalDeliveryStatus','digitalDeliveryQueuedAt','digitalDeliverySentAt','digitalDeliveryFailedAt',
+        'digitalDeliveryReviewAt','pickupTransactionId','feedback','evaluationEligible','caseStatus',
+        'followUpTask','followUpTasks','serviceHistory','processingDeadline','shared'
+    ];
+
+    public static function appointment(array $record): array
+    {
+        $safe = array_intersect_key($record, array_flip(self::APPOINTMENT_FIELDS));
+        $safe['attachments'] = array_map(static function ($file) {
+            if (!is_array($file)) return [];
+            $item = array_intersect_key($file, array_flip(['name','size','type','uploadedAt','requirement','additional','followUpTaskId']));
+            if (isset($file['dataUrl']) && is_string($file['dataUrl'])) $item['dataUrl'] = $file['dataUrl'];
+            if (is_array($file['review'] ?? null)) {
+                $item['review'] = array_intersect_key($file['review'], array_flip(['status','reason','requirement','serviceKey','reviewedAt']));
+            }
+            return $item;
+        }, array_values(array_filter($record['attachments'] ?? [], 'is_array')));
+        foreach (['followUpTask'] as $field) {
+            if (is_array($record[$field] ?? null)) $safe[$field] = self::followUpTask($record[$field]);
+        }
+        if (is_array($record['followUpTasks'] ?? null)) $safe['followUpTasks'] = array_map([self::class, 'followUpTask'], $record['followUpTasks']);
+        if (is_array($record['scheduleHistory'] ?? null)) {
+            $safe['scheduleHistory'] = array_map(static fn ($entry) => is_array($entry)
+                ? array_intersect_key($entry, array_flip(['date','time','status','changedAt'])) : [], $record['scheduleHistory']);
+        }
+        if (is_array($record['requirementsSnapshot'] ?? null)) {
+            $snapshot = $record['requirementsSnapshot'];
+            $safe['requirementsSnapshot'] = array_intersect_key($snapshot, array_flip(['serviceKey','visitType','requirements']));
+        }
+        if (is_array($record['processingDeadline'] ?? null)) $safe['processingDeadline'] = self::processingDeadline($record['processingDeadline']);
+        return $safe;
+    }
+
+    public static function queue(array $record): array
+    {
+        $safe = array_intersect_key($record, array_flip(self::QUEUE_FIELDS));
+        foreach (['followUpTask'] as $field) {
+            if (is_array($record[$field] ?? null)) $safe[$field] = self::followUpTask($record[$field]);
+        }
+        if (is_array($record['followUpTasks'] ?? null)) $safe['followUpTasks'] = array_map([self::class, 'followUpTask'], $record['followUpTasks']);
+        if (is_array($record['serviceHistory'] ?? null)) {
+            $safe['serviceHistory'] = array_map(static fn ($entry) => is_array($entry)
+                ? array_intersect_key($entry, array_flip(['serviceLabel','outcome','calledAt','servingAt','endedAt'])) : [], $record['serviceHistory']);
+        }
+        if (is_array($record['requirementsSnapshot'] ?? null)) {
+            $safe['requirementsSnapshot'] = array_intersect_key($record['requirementsSnapshot'], array_flip(['serviceKey','visitType','requirements']));
+        }
+        if (is_array($record['appointment'] ?? null)) $safe['appointment'] = self::appointment($record['appointment']);
+        if (is_array($record['appointmentProgress'] ?? null)) {
+            $safe['appointmentProgress'] = array_intersect_key($record['appointmentProgress'], array_flip(['createdAt','scheduledConfirmedAt']));
+        }
+        if (is_array($record['pickupProgress'] ?? null)) {
+            $progress = $record['pickupProgress'];
+            $project = static fn ($item) => is_array($item) ? array_intersect_key($item, array_flip(['visitId','status','createdAt','checkedInAt','calledAt','servingAt','completedAt'])) : null;
+            $safe['pickupProgress'] = array_intersect_key($progress, array_flip(['documentStatus']));
+            if (array_key_exists('original', $progress)) $safe['pickupProgress']['original'] = $project($progress['original']);
+            if (array_key_exists('pickup', $progress)) $safe['pickupProgress']['pickup'] = $project($progress['pickup']);
+        }
+        if (is_array($record['feedback'] ?? null)) $safe['feedback'] = array_intersect_key($record['feedback'], array_flip(['rating','comment','service','serviceKey','originalReference']));
+        if (is_array($record['processingDeadline'] ?? null)) $safe['processingDeadline'] = self::processingDeadline($record['processingDeadline']);
+        return $safe;
+    }
+
+    public static function service(array $service): array
+    {
+        $safe = array_intersect_key($service, array_flip(['key','label','desc','icon','announcement','requirements','walkinRequirements','appointmentRequirements','templates','examples']));
+        $arta = $service['arta'] ?? null;
+        if (!is_array($arta) || ($arta['standardsVerified'] ?? false) !== true || empty($arta['standardsVerifiedAt'])
+            || empty($arta['charterReference']) || mb_strlen(trim((string) $arta['charterReference'])) < 10
+            || !is_string($arta['effectiveDate'] ?? null)
+            || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $arta['effectiveDate'])
+            || !checkdate((int) substr($arta['effectiveDate'],5,2), (int) substr($arta['effectiveDate'],8,2), (int) substr($arta['effectiveDate'],0,4))
+            || $arta['effectiveDate'] > CarbonImmutable::now('Asia/Manila')->toDateString()
+            || !in_array($arta['classification'] ?? null, ['Simple','Complex','Highly Technical'], true)
+            || !is_numeric($arta['processingTime'] ?? null) || (int)$arta['processingTime'] < 1
+            || !in_array($arta['processingUnit'] ?? null, ['Minutes','Hours','Working Days'], true)) return $safe;
+        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','processingTime','processingUnit','charterReference','effectiveDate','procedures','fees']));
+        return $safe;
+    }
+
+    private static function followUpTask(array $task): array
+    {
+        return array_intersect_key($task, array_flip(['id','text','dueDate','completed','completedAt','completionNotes']));
+    }
+
+    private static function processingDeadline(array $timing): array
+    {
+        if (($timing['status'] ?? null) !== 'calculated' || empty($timing['deadline'])) return ['status'=>'unavailable'];
+        return ['status'=>'calculated','deadline'=>$timing['deadline'],'extended'=>(bool)($timing['extended'] ?? false)];
+    }
+}

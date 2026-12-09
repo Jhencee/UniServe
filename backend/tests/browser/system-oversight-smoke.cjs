@@ -1,7 +1,7 @@
 // Requires a local static server on 8765, API on 8000 and headless Chrome CDP on 9224.
 // Staff screens use API fixtures; this test never writes live application records.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const out=path.resolve(__dirname,'../../storage/app/private/flow-checks');fs.mkdirSync(out,{recursive:true});
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const out=path.join(os.tmpdir(),'uniserve-browser-checks','flow-checks');fs.mkdirSync(out,{recursive:true});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(){
  const target=await(await fetch('http://127.0.0.1:9224/json/new?about:blank',{method:'PUT'})).json();
@@ -57,9 +57,9 @@ async function page(){
   await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await p.goto('http://127.0.0.1:8765/Super%20Admin/superadmin.html');
   await p.run("navigate('dashboard')");await pause(350);
-  assert.ok(await p.run("document.getElementById('content').textContent.includes('System checks')"));
-  assert.ok(await p.run("document.getElementById('content').textContent.includes('Check backup readiness')"));
-  assert.ok(await p.run("document.querySelector('[aria-label=\"System metrics\"]').compareDocumentPosition(document.getElementById('systemOversightAttention')) & Node.DOCUMENT_POSITION_FOLLOWING"));
+  assert.ok(await p.run("document.querySelector('.super-overview-metrics[aria-label=\"Current overview\"]')!==null"));
+  assert.ok(await p.run("document.querySelector('.super-executive-rail[aria-label=\"Current deadlines and service status\"] .super-system-status h3')?.textContent==='Service status'"));
+  assert.ok(await p.run("document.querySelector('.super-overview-metrics').compareDocumentPosition(document.querySelector('.super-executive-row')) & Node.DOCUMENT_POSITION_FOLLOWING"));
   assert.ok(await p.run("document.getElementById('content').textContent.includes('Sign-ins and blocked access')"));
   assert.ok(await p.run("document.getElementById('content').textContent.includes('Actions by category')"));
   assert.ok(await p.run("document.querySelectorAll('.dashboard-donut').length>=1"));
@@ -70,16 +70,21 @@ async function page(){
   assert.equal(await p.run("document.querySelectorAll('.cl-area').length"),1);
   assert.ok(await p.run("Array.from(document.querySelectorAll('.trend-chart-scroll')).every(chart=>chart.scrollWidth<=chart.clientWidth+1)"));
   await p.screenshot('super-oversight-dashboard');
-  assert.ok(await p.run("(()=>{const hero=document.querySelector('[data-chart=overview]').getBoundingClientRect(),status=document.querySelector('[data-chart=services]').getBoundingClientRect();return Math.abs(hero.top-status.top)<2&&hero.width>status.width*1.8})()"));
+  assert.ok(await p.run("(()=>{const activity=document.querySelector('.super-executive-main .card').getBoundingClientRect(),rail=document.querySelector('.super-executive-rail .card').getBoundingClientRect();return activity.width>rail.width&&activity.left<rail.left})()"));
   await p.run("document.getElementById('securityChartHeading').scrollIntoView({behavior:'instant',block:'start'})");await p.screenshot('super-dashboard-security');
-  await p.run("document.getElementById('activityChartHeading').scrollIntoView({block:'start'})");await p.screenshot('super-dashboard-activity');
+  await p.run("document.querySelector('.super-executive-main').scrollIntoView({block:'start'})");await p.screenshot('super-dashboard-activity');
   await p.run("window.scrollTo(0,0)");
   assert.equal(await p.run("document.querySelectorAll('.staff-notification-button').length"),1);
-  assert.ok(await p.run("document.querySelector('#sidebarNotifications .nav-item')!==null"));
   await p.run("document.querySelector('.staff-notification-button').click()");await pause(200);
+  assert.equal(await p.run("state_view"),'dashboard');
+  assert.equal(await p.run("document.querySelector('.staff-notification-button').getAttribute('aria-expanded')"),'true');
+  assert.ok(await p.run("document.querySelector('.staff-notification-popover').textContent.includes('Check backup readiness')"));
+  assert.equal(await p.run("document.querySelectorAll('.sidebar .nav-item[title=\"Notifications\"]').length"),0);
+  await p.run("document.querySelector('.staff-popover-all').click()");await pause(200);
   assert.equal(await p.run("state_view"),'notifications');
-  assert.ok(await p.run("document.getElementById('superNotificationFeed').textContent.includes('Check backup readiness')"));
-  assert.equal(await p.run("document.querySelector('#sidebarNotifications .notification-bell-count').textContent"),'2');
+  assert.equal(await p.run("document.querySelectorAll('.sidebar .nav-item[title=\"Notifications\"]').length"),0);
+  assert.equal(await p.run("document.querySelector('#sidebarNotifications .notification-bell-count')"),null);
+  assert.equal(await p.run("document.querySelector('.staff-notification-count').textContent"),'2');
   await p.run("document.querySelector('[data-state-action=archive]').click()");
   assert.equal(await p.run("document.querySelector('.staff-notification-count').textContent"),'1');
   await p.run("document.getElementById('superNotificationStatus').value='archived';document.getElementById('superNotificationStatus').dispatchEvent(new Event('change'))");
@@ -90,8 +95,9 @@ async function page(){
   await p.run("Array.from(document.querySelectorAll('[data-super-notification]')).find(b=>b.textContent==='Review backups').click()");await pause(200);
   assert.equal(await p.run("state_view"),'backup');
   assert.equal(await p.run("document.querySelector('.staff-notification-count').textContent"),'1');
-  assert.equal(await p.run("document.querySelector('#sidebarNotifications .notification-bell-count').textContent"),'1');
+  assert.equal(await p.run("document.querySelector('#sidebarNotifications .notification-bell-count')"),null);
   await p.run("navigate('systemhealth')");await pause(300);
+  assert.ok(await p.run("document.getElementById('content').textContent.includes('System checks')"));
   assert.ok(await p.run("document.querySelectorAll('.health-status[data-state=unverified]').length > 0"));
   assert.ok(await p.run("document.getElementById('content').textContent.includes('What to do')"));
   await p.screenshot('super-oversight-health');

@@ -28,8 +28,9 @@ it('rejects expired or mismatched Turnstile tokens',function($result){
  'wrong host'=>[['success'=>true,'action'=>'staff-login','hostname'=>'other.example']],
 ]);
 it('accepts successful dummy verification only with local test keys',function(){
- config(['services.turnstile.enabled'=>true,'services.turnstile.site_key'=>'1x00000000000000000000AA','services.turnstile.secret_key'=>'1x0000000000000000000000000000000AA','services.turnstile.hostnames'=>[]]);
- \Illuminate\Support\Facades\Http::fake(['challenges.cloudflare.com/*'=>\Illuminate\Support\Facades\Http::response(['success'=>true,'action'=>'test','hostname'=>'localhost'])]);
+ config(['services.turnstile.enabled'=>true,'services.turnstile.site_key'=>'1x00000000000000000000AA','services.turnstile.secret_key'=>'1x0000000000000000000000000000000AA','services.turnstile.hostnames'=>['localhost','127.0.0.1']]);
+ // Cloudflare's documented test secret always returns example.com without an action.
+ \Illuminate\Support\Facades\Http::fake(['challenges.cloudflare.com/*'=>\Illuminate\Support\Facades\Http::response(['success'=>true,'hostname'=>'example.com'])]);
  $login=['username'=>'login.test','password'=>'test-password','turnstileToken'=>'XXXX.DUMMY.TOKEN.XXXX'];
  $this->postJson('/api/login',$login)->assertOk();
  config(['services.turnstile.secret_key'=>'production-secret']);

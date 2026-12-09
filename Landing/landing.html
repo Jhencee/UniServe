@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en" data-theme="light">
 
 <head>
@@ -23,13 +23,14 @@
         href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="landing.css?v=20261130-footer-staff-login">
-    <link rel="stylesheet" href="../shared/ui-components.css?v=20261123-compact-modals">
+    <link rel="stylesheet" href="../shared/ui-components.css?v=20261209-loading-states">
     <link rel="stylesheet" href="../shared/form-controls.css">
     <link rel="stylesheet" href="../shared/responsive.css?v=20261109-device-layouts">
     <link rel="stylesheet" href="../shared/calendar-style.css?v=20261129-calendar-hours-plain">
     <link rel="stylesheet" href="../shared/minimal-theme.css?v=20261123-compact-modals">
-    <link rel="stylesheet" href="landing-containers.css?v=20261130-footer-staff-column">
+    <link rel="stylesheet" href="landing-containers.css?v=20261203-status-layout">
     <link rel="stylesheet" href="../shared/date-controls.css?v=20261129-neutral-dates">
+    <link rel="stylesheet" href="../shared/announcements.css?v=20261209-announcement-cord-layer-2">
 </head>
 
 <body>
@@ -87,6 +88,7 @@
                     <a class="btn btn-ghost" href="../User/user.html?flow=checkvisit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>Check My Visit</a>
                 </div>
             </div>
+            <div id="ossAnnouncementsBoard" class="announcement-board" hidden aria-live="polite" aria-label="Office Announcements"></div>
         </header>
 
         <section class="status-wrap" aria-label="Office status">
@@ -102,7 +104,7 @@
                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35" />
                 </svg>
-                <input id="svcFilter" type="search" placeholder="Search services or requirements"
+                <input id="svcFilter" type="search" placeholder="Search services"
                     aria-label="Search services" oninput="renderServicesPreview()">
             </div>
             <div class="svc-preview-grid" id="svcPreviewGrid"></div>
@@ -222,7 +224,7 @@
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M12 22a10 10 0 100-20 10 10 0 000 20zM12 6v6l4 2" />
                         </svg></div>
-<div class="contact-details"><h3>Office hours</h3></div></div><div class="svc-bring"><div class="office-hours" id="contactOfficeHours"></div><button class="btn btn-primary btn-sm contact-calendar-button" onclick="UniServeUX.visitorCalendar()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg><span>Office calendar</span></button></div></article>
+<div class="contact-details"><h3>Office hours</h3></div></div><div class="svc-bring"><div class="office-hours" id="contactOfficeHours"></div><button class="btn btn-primary btn-sm contact-calendar-button" onclick="UniServeUX.visitorCalendar()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg><span>Office availability</span></button></div></article>
             </div>
             </div>
                 <div class="footer-col footer-staff">
@@ -360,15 +362,16 @@
 
     <div class="toast-wrap" id="toastWrap"></div>
 
-    <script src="../shared/office-calendar.js?v=20261130-refresh-overlap"></script>
-    <script src="../shared/ui-components.js?v=20261129-calendar-time-only"></script>
+    <script src="../shared/office-calendar.js?v=20261204-requirement-status"></script>
+    <script src="../shared/ui-components.js?v=20261209-loading-states"></script>
     <script src="../shared/code-cooldown.js"></script>
     <script src="../shared/login-turnstile.js?v=20261130-preload-security"></script>
     <script>LoginTurnstile.warmup();</script>
-    <script src="landing.js?v=20261130-turnstile-feedback"></script>
+    <script src="landing.js?v=20261209-mobile-announcement-tab"></script>
+    <script src="../shared/announcements.js?v=20261209-announcement-modal-refine"></script>
     <script src="../shared/code-boxes.js"></script>
     <script src="../shared/responsive.js"></script>
-    <script src="../shared/portal-api.js?v=20261128-service-examples"></script>
+    <script src="../shared/portal-api.js?v=20261209-loading-states"></script>
     <script src="../shared/realtime-updates.js?v=20261109-consistency-pass"></script>
 </body>
 

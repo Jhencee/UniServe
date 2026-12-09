@@ -12,9 +12,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="user.css?v=20261129-replacement-picker-line">
+    <link rel="stylesheet" href="user.css?v=20261209-appointment-pass-gap">
     <link rel="stylesheet" href="accessibility.css?v=20261126-feedback-stars-gold">
-    <link rel="stylesheet" href="../shared/ui-components.css?v=20261126-regular-edit-task">
+    <link rel="stylesheet" href="../shared/ui-components.css?v=20261209-loading-states">
     <link rel="stylesheet" href="../shared/sidebar-selection.css">
     <link rel="stylesheet" href="../shared/form-controls.css">
     <link rel="stylesheet" href="../shared/responsive.css?v=20261109-device-layouts">
@@ -47,7 +47,6 @@
                     <h1 id="visitorWelcomeTitle">Welcome to <em>UniServe.</em></h1>
                     <p>How can we help you today?</p>
                     <span class="visitor-welcome-prompt">Access OSS services, manage your visit, or get assistance.</span>
-                    <div id="visitorHubOfficeNotice" class="visitor-hub-office-notice" role="status" hidden></div>
                     </div>
                 </div>
                 <nav class="visitor-hub-nav" aria-label="Visitor services">
@@ -62,22 +61,21 @@
     </div>
 
     <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
-    <script src="../shared/office-calendar.js?v=20261130-refresh-overlap"></script>
-    <script src="../shared/ui-components.js?v=20261129-calendar-time-only"></script>
-    <script src="visit-flow.js"></script>
+    <script src="../shared/office-calendar.js?v=20261204-requirement-status"></script>
+    <script src="../shared/ui-components.js?v=20261209-loading-states"></script>
+    <script src="visit-flow.js?v=20261207-ticket-email"></script>
     <script src="../shared/code-cooldown.js"></script>
     <script src="../shared/visit-enhancements.js?v=20261128-task-history"></script>
-    <script src="user.js?v=20261202-visit-type"></script>
-    <script src="chat-identity.js?v=20261125-chat-code-only"></script>
-    <script src="../shared/appointment-api.js?v=20261202-visit-requirements"></script>
+    <script src="user.js?v=20261209-visitor-session-layout"></script>
+    <script src="chat-identity.js?v=20261203-direct-email"></script>
+    <script src="../shared/appointment-api.js?v=20261204-cancellation-compat"></script>
 
     <script src="../shared/private-record-cache.js?v=20261128-service-examples"></script>
     <script src="accessibility.js"></script>
     <script src="../shared/code-boxes.js?v=20261124-chat-code-boxes"></script>
     <script src="../shared/responsive.js"></script>
-    <script src="../shared/portal-api.js?v=20261128-service-examples"></script>
+    <script src="../shared/portal-api.js?v=20261209-loading-states"></script>
     <script src="../shared/realtime-updates.js?v=20261126-flow-cleanup"></script>
-    <script src="visitor-actions.js?v=20261130-ticket-fonts"></script>
 </body>
 
 </html>

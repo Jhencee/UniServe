@@ -3,3 +3,5 @@
 /.vscode/
 /.aws/
 /frontend-dist/
+/.headless-dashboard-review/
+/dashboard-review-*.png

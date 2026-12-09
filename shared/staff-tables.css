@@ -27,6 +27,64 @@
   #content .visitor-log-table-wrap > .visitor-log-table th:nth-child(11),
   #content .visitor-log-table-wrap > .visitor-log-table th:nth-child(12) { width:6%; }
 }
+
+/* Shared Transactions filter control and popover, also used by dashboard filters. */
+.staff-filter-popover { position:relative; flex:0 0 auto; z-index:12; }
+.staff-filter-trigger { display:inline-flex; align-items:center; justify-content:center; gap:6px; width:max-content; height:40px; min-height:40px; box-sizing:border-box; padding:0 6px; border:0; border-radius:6px; background:transparent; box-shadow:none; color:var(--text-soft); font:inherit; font-size:.8rem; font-weight:500; list-style:none; cursor:pointer; }
+.staff-filter-trigger::-webkit-details-marker { display:none; }
+.staff-filter-trigger > span:first-child { display:inline-flex; align-items:center; gap:6px; }
+.staff-filter-trigger:hover { background:var(--surface-2); color:var(--text); }
+.staff-filter-trigger:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.staff-filter-count { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:var(--surface-2); color:var(--accent-strong); font-size:.68rem; font-weight:700; line-height:1; }
+.staff-filter-panel { position:absolute; z-index:30; top:calc(100% + 8px); right:0; width:min(370px,calc(100vw - 32px)); max-height:min(72vh,600px); overflow:auto; box-sizing:border-box; padding:14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:var(--shadow); }
+.staff-filter-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.staff-filter-date-label { grid-column:1/-1; color:var(--text); font-size:.78rem; font-weight:600; }
+.staff-filter-field { display:grid; gap:5px; min-width:0; color:var(--text-soft); font-size:.73rem; font-weight:500; }
+.staff-filter-field-full { grid-column:1/-1; }
+.staff-filter-field :is(input,select) { box-sizing:border-box; width:100%; min-width:0; height:38px; padding:0 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text); font:inherit; font-size:.78rem; }
+.staff-filter-field :is(input,select):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.staff-filter-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
+.staff-filter-error { margin:6px 0 0; color:var(--danger); font-size:.75rem; }
+.staff-filter-error:empty { display:none; }
+@media(max-width:600px) {
+ .staff-filter-panel { right:0; width:min(370px,calc(100vw - 40px)); }
+ .log-filter-popover > .staff-filter-panel { position:fixed; top:var(--log-filter-panel-top,120px); right:12px; left:12px; width:auto; max-width:370px; max-height:calc(100dvh - var(--log-filter-panel-top,120px) - 12px); }
+ .staff-filter-actions .btn { min-height:42px; }
+}
+
+/* Shared search and filter toolbar used by Audit Trail and Backup History. */
+.audit-search-toolbar { position:relative; z-index:3; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; padding:14px 26px; border-bottom:1px solid var(--border); background:var(--surface-2); }
+.audit-search-toolbar > .search-box { flex:1 1 0%; width:auto; max-width:none; min-width:0; height:40px; margin:0; }
+.audit-search-toolbar > .search-box input { box-sizing:border-box; width:100%; min-width:0; height:100%; }
+.audit-search-toolbar > .staff-filter-popover { flex:0 0 auto; margin-left:auto; }
+.audit-search-toolbar > .staff-filter-trigger:disabled { opacity:.55; cursor:wait; }
+@media(max-width:760px) {
+ .audit-search-toolbar { padding:12px 18px; gap:8px; }
+}
+
+/* Shared Audit Trail and Backup History pagination footer. */
+.audit-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 24px; border-top:1px solid var(--border); color:var(--text-soft); font-size:.78rem; }
+.audit-pagination-info { margin:0; }
+.audit-pagination-buttons { display:flex; align-items:center; gap:10px; width:auto; }
+.audit-pagination .pagination-icon-button { box-sizing:border-box; flex:0 0 36px; width:36px; min-width:36px; height:36px; min-height:36px; border-radius:6px; background:var(--surface); color:var(--text); }
+.audit-pagination .pagination-icon-button:disabled { color:var(--text-soft); opacity:.45; cursor:not-allowed; }
+.audit-pagination .assignment-page-number { min-width:44px; color:var(--text-soft); text-align:center; font-variant-numeric:tabular-nums; }
+@media(max-width:760px) {
+ .audit-pagination { padding:12px 16px; }
+}
+
+/* Keep the table edge flush while aligning its outer columns with padded headings. */
+body #content .table-wrap > table.table-edge-padded :is(th,td):first-child { padding-left:20px !important; }
+body #content .table-wrap > table.table-edge-padded :is(th,td):last-child { padding-right:20px !important; }
+@media(max-width:700px) {
+ body #content .table-wrap > table.table-edge-padded :is(th,td):first-child { padding-left:14px !important; }
+ body #content .table-wrap > table.table-edge-padded :is(th,td):last-child { padding-right:14px !important; }
+}
+
+/* Table action headings and their compact row actions share one alignment. */
+body #content .table-wrap > table th.table-actions-heading,
+body #content .table-wrap > table td.table-actions-cell { text-align:center; vertical-align:middle; }
+body #content .table-wrap > table td.table-actions-cell > .backup-row-actions { justify-content:center; }
 @media screen {
   #content .table-wrap,
   #content .rpt-table-wrap {

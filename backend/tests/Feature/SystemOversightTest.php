@@ -168,3 +168,11 @@ it('locates the notification match within the complete audit pagination',functio
     $this->getJson('/api/audit?'.$query,$headers)->assertOk()->assertJsonPath('reviewScope.page',2);
     $this->getJson('/api/audit?page=2',$headers)->assertOk()->assertJsonFragment(['id'=>'locate-target']);
 });
+
+it('records Super Admin health reports without interpreting unconfirmed checks as outages',function(){
+ $path='/api/system/health-report';$report=['status'=>'Partial Outage','details'=>'Confirmed email transport is unavailable'];
+ $this->postJson($path,$report)->assertUnauthorized();$this->postJson($path,$report,oversightHeaders('admin'))->assertForbidden();
+ $headers=oversightHeaders();$this->postJson($path,['status'=>'Not a status','details'=>'Known problem'],$headers)->assertUnprocessable();
+ $this->postJson($path,$report,$headers)->assertOk();
+ $this->getJson('/api/system/oversight',$headers)->assertOk()->assertJsonPath('healthReport.status','Partial Outage')->assertJsonPath('healthReport.reported_by','Super')->assertJsonPath('health.worker.state','unverified');
+});

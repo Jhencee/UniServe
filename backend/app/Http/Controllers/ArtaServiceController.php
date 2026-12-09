@@ -1,0 +1,156 @@
+<?php
+namespace App\Http\Controllers;
+
+use App\Support\{StaffAuth,SystemAudit};
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class ArtaServiceController extends Controller {
+ private const PROCEDURE_STEPS_PREFIX="UniServeProcedureSteps:v1\n";
+ private const SAFE_INTEGER_MAX=9007199254740991;
+
+ public function update(Request $request, string $key) {
+  $user=StaffAuth::user($request,'SUPER_ADMIN');
+  $data=$request->validate([
+   'classification'=>'sometimes|nullable|in:Simple,Complex,Highly Technical',
+   'processingTime'=>'sometimes|nullable|integer|min:1|max:9007199254740991',
+   'processingUnit'=>'sometimes|nullable|in:Minutes,Hours,Working Days',
+   'charterReference'=>'sometimes|nullable|string|max:1000',
+   'charterPageReference'=>'sometimes|nullable|string|max:300',
+   'effectiveDate'=>'sometimes|nullable|date_format:Y-m-d',
+   'standardsVerified'=>'sometimes|boolean',
+   'procedures'=>'present|nullable|string|max:5000',
+   'fees'=>'present|nullable|string|max:2000',
+   'personnel'=>'present|nullable|string|max:2000',
+   'paymentRequirement'=>'sometimes|in:unverified,required,not_required',
+   'extensionEligibility'=>'sometimes|array:eligible,charterReference,approvalReference,effectiveDate,noticeMethod',
+   'extensionEligibility.eligible'=>'required_with:extensionEligibility|boolean',
+   'extensionEligibility.charterReference'=>'required_if:extensionEligibility.eligible,true|string|min:10|max:1000',
+   'extensionEligibility.approvalReference'=>'required_if:extensionEligibility.eligible,true|string|min:8|max:500',
+   'extensionEligibility.effectiveDate'=>'required_if:extensionEligibility.eligible,true|date_format:Y-m-d',
+   'extensionEligibility.noticeMethod'=>'required_if:extensionEligibility.eligible,true|in:signed,alternative',
+   'countingPolicy'=>'prohibited',
+   // Statutory extension rules are enforced in transaction workflow code. They
+   // cannot be changed through the service catalog API.
+   'extensionPolicy'=>'prohibited',
+   'extensionRules'=>'prohibited',
+  ]);
+  if(isset($data['extensionEligibility'])&&($data['extensionEligibility']['eligible']??false)){
+   $eligibility=$data['extensionEligibility'];$date=$eligibility['effectiveDate'];
+   if(!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$date)||!checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)))throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Enter a valid effective date.']);
+   if($date>now('Asia/Manila')->toDateString())throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Future-effective extension eligibility cannot be recorded as current.']);
+   $data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+  }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+  $standardFields=['classification','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','standardsVerified'];
+  $hasStandards=(bool)array_intersect(array_keys($data),$standardFields);
+  $verificationRequested=($data['standardsVerified']??false)===true;
+  if($hasStandards){
+   if($verificationRequested)foreach(['classification','processingTime','processingUnit','effectiveDate'] as $field)if(!isset($data[$field]))throw ValidationException::withMessages([$field=>'Provide the approved service standards and effective date before verifying.']);
+   if(array_key_exists('charterReference',$data)&&$data['charterReference']!==null){$data['charterReference']=trim($data['charterReference']);if($verificationRequested&&mb_strlen($data['charterReference'])<10)throw ValidationException::withMessages(['charterReference'=>'Provide a specific Citizen’s Charter title, page or section.']);}
+   if(array_key_exists('charterPageReference',$data))$data['charterPageReference']=trim((string)$data['charterPageReference']);
+   $effectiveDate=$data['effectiveDate']??null;
+   if($effectiveDate!==null&&(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$effectiveDate)||!checkdate((int)substr($effectiveDate,5,2),(int)substr($effectiveDate,8,2),(int)substr($effectiveDate,0,4))))throw ValidationException::withMessages(['effectiveDate'=>'Enter a valid effective date.']);
+   if($effectiveDate!==null&&$effectiveDate>now('Asia/Manila')->toDateString())throw ValidationException::withMessages(['effectiveDate'=>'Future-effective standards cannot be recorded yet. Enter the date when they take effect.']);
+  }
+  foreach(['procedures','fees','personnel'] as $field) $data[$field]=$data[$field]??'';
+  if($hasStandards&&$verificationRequested){
+   $data['processingTime']=(int)$data['processingTime'];
+   $limit=\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingTime'],$data['processingUnit']);
+   if($data['processingUnit']==='Working Days'&&!$limit['ready']) throw ValidationException::withMessages(['processingTime'=>$limit['reason']]);
+  }
+  DB::transaction(function()use($key,&$data,$user,$hasStandards,$verificationRequested){
+   $settingsRow=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();
+   $settings=json_decode($settingsRow->payload??'{}',true)??[];
+   $charter=is_array($settings['citizensCharter']??null)?$settings['citizensCharter']:[];
+   if($hasStandards&&$verificationRequested){
+    $charterStatus=\App\Support\ArtaReadiness::charterStatus($charter,now('Asia/Manila')->toDateString());
+    abort_if(!$charterStatus['configured'],422,'Configure the Citizen’s Charter in System Settings before verifying service standards.');
+    abort_if(!$charterStatus['ready']&&!($charterStatus['localTestReady']&&\App\Support\ArtaReadiness::isLocalMockMode()),422,$charterStatus['reason']??'Verify the current approved Citizen’s Charter in System Settings before verifying service standards.');
+    $documentTitle=trim($charter['documentTitle']);$edition=trim($charter['edition']);
+    if(!array_key_exists('charterReference',$data)){
+     $page=trim((string)($data['charterPageReference']??''));
+     $data['charterReference']=$documentTitle.' — '.$edition.($page!==''?'; '.$page:'');
+    }
+    $data['charterDocumentSnapshot']=['documentTitle'=>$documentTitle,'edition'=>$edition,'effectiveDate'=>$charter['effectiveDate'],'officialUrl'=>$charter['officialUrl']??null,'verifiedAt'=>$charter['verifiedAt']];
+   }
+   if($verificationRequested&&mb_strlen(trim((string)($data['charterReference']??'')))<10)throw ValidationException::withMessages(['charterPageReference'=>'The configured Citizen’s Charter title and edition are required.']);
+   $row=DB::table('service_catalog')->where('key',$key)->lockForUpdate()->first();
+   abort_unless($row,404,'Service not found.');
+   $payload=json_decode($row->payload,true)??[];$old=$payload['arta']??[];
+   $this->validateStructuredProcedures($data,$old,$verificationRequested);
+   $materialChanged=$this->materialConfigurationChanged($data,$old);
+   if($hasStandards&&$verificationRequested){
+    if(!in_array($data['paymentRequirement']??$old['paymentRequirement']??'unverified',['required','not_required'],true))throw ValidationException::withMessages(['paymentRequirement'=>'Confirm the service payment requirement before verifying these standards.']);
+    if(($data['paymentRequirement']??$old['paymentRequirement']??null)==='required'&&!trim((string)($data['fees']??$old['fees']??'')))throw ValidationException::withMessages(['fees'=>'Record the applicable fee or payment details before verifying these standards.']);
+    if(\App\Support\ArtaReadiness::isLocalMockMode()){
+     $data['standardsVerified']=false;$data['standardsVerifiedAt']=null;$data['standardsVerificationSource']='local_mock';
+    }else{
+     $data['standardsVerified']=true;
+     $data['standardsVerifiedAt']=(!$materialChanged&&($old['standardsVerified']??false)===true&&!empty($old['standardsVerifiedAt']))?$old['standardsVerifiedAt']:now()->toIso8601String();
+     $data['standardsVerificationSource']='official';
+    }
+   }elseif($materialChanged||($hasStandards&&array_key_exists('standardsVerified',$data)&&$data['standardsVerified']!==true)){
+    $data['standardsVerified']=false;$data['standardsVerifiedAt']=null;
+    $data['standardsVerificationSource']=\App\Support\ArtaReadiness::isLocalMockMode()?'local_mock':'unverified';
+   }
+   $changes=[];
+   $labels=['classification'=>'Classification','processingTime'=>'Processing time','processingUnit'=>'Time unit','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at'];
+   $labels['effectiveDate']='Standards effective date';
+   foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
+   if(!$changes)return;
+   $payload['arta']=array_merge($old,$data);
+   DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);
+   SystemAudit::record($user,'Settings',$hasStandards?'Updated Citizen’s Charter service standards':'Updated ARTA service configuration',$key,$changes);
+  });
+  $comparison=$hasStandards&&$verificationRequested?\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingTime'],$data['processingUnit']):null;
+  return response()->json(['saved'=>true,'limitComparison'=>$comparison['comparison']??($comparison&&!$comparison['ready']?'requires_authoritative_review':null),'localMock'=>\App\Support\ArtaReadiness::isLocalMockMode()]);
+ }
+
+ private function materialConfigurationChanged(array $data,array $old): bool {
+  foreach(['classification','processingTime','processingUnit','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
+   if(!array_key_exists($field,$data))continue;
+   $before=$old[$field]??null;$after=$data[$field];
+   if($before===''&&$after===null||$before===null&&$after==='')continue;
+   if($before!==$after)return true;
+  }
+  if(array_key_exists('extensionEligibility',$data)){
+   $fields=['eligible','charterReference','approvalReference','effectiveDate','noticeMethod'];
+   $before=array_intersect_key(is_array($old['extensionEligibility']??null)?$old['extensionEligibility']:[],array_flip($fields));
+   $after=array_intersect_key(is_array($data['extensionEligibility'])?$data['extensionEligibility']:[],array_flip($fields));
+   foreach($fields as $field)if(($before[$field]??null)!==($after[$field]??null))return true;
+  }
+  return false;
+ }
+
+ private function validateStructuredProcedures(array $data,array $old,bool $requireComplete): void {
+  $raw=$data['procedures']??'';
+  if(!is_string($raw))return; // Request validation handles type and size.
+  $oldRaw=$old['procedures']??'';
+  $standardFields=['classification','processingTime','processingUnit','effectiveDate','charterReference','charterPageReference','charterDocumentSnapshot'];
+  $standardsChanged=false;
+  foreach($standardFields as $field)if(array_key_exists($field,$data)&&($old[$field]??null)!==$data[$field]){$standardsChanged=true;break;}
+  if($raw===$oldRaw&&!$standardsChanged&&!$requireComplete)return; // Verify unchanged structured steps before confirming.
+  if(!str_starts_with($raw,self::PROCEDURE_STEPS_PREFIX)){
+   if(str_starts_with((string)$oldRaw,self::PROCEDURE_STEPS_PREFIX))throw ValidationException::withMessages(['procedures'=>'Changed structured procedure steps must remain structured and pass validation.']);
+   return; // Legacy free-text remains supported.
+  }
+  $steps=json_decode(substr($raw,strlen(self::PROCEDURE_STEPS_PREFIX)),true);
+  if(!is_array($steps)||!array_is_list($steps))throw ValidationException::withMessages(['procedures'=>'Structured procedure steps are malformed.']);
+  $total=0;$expectedUnit=$data['processingUnit']??$old['processingUnit']??null;
+  if($requireComplete&&!in_array($expectedUnit,['Minutes','Hours','Working Days'],true))throw ValidationException::withMessages(['procedures'=>'A valid prescribed processing unit is required for structured steps.']);
+  $allowed=['clientAction','procedure','personnel','duration','unit'];
+  foreach($steps as $step){
+   if(!is_array($step)||array_diff(array_keys($step),$allowed)||($requireComplete&&array_diff(['procedure','personnel','duration','unit'],array_keys($step))))throw ValidationException::withMessages(['procedures'=>'Structured procedure steps are malformed or incomplete.']);
+   if(isset($step['clientAction'])&&(!is_string($step['clientAction'])||mb_strlen($step['clientAction'])>1000))throw ValidationException::withMessages(['procedures'=>'Client action text must be no more than 1,000 characters.']);
+   $procedure=$step['procedure']??null;$personnel=$step['personnel']??null;$duration=$step['duration']??null;$unit=$step['unit']??null;
+   if(($procedure!==null&&(!is_string($procedure)||mb_strlen($procedure)>1000))||($personnel!==null&&(!is_string($personnel)||mb_strlen($personnel)>300)))throw ValidationException::withMessages(['procedures'=>'Procedure descriptions and personnel entries exceed their allowed length.']);
+   if($requireComplete&&(!is_string($procedure)||trim($procedure)===''||!is_string($personnel)||trim($personnel)===''))throw ValidationException::withMessages(['procedures'=>'Each step needs an agency action and responsible personnel.']);
+   if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>'Procedure durations must be positive safe whole numbers.']);
+   if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a processing time.']);
+   if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a valid time unit.']);
+   if($requireComplete&&$unit!==$expectedUnit)throw ValidationException::withMessages(['procedures'=>'Each step must use the prescribed processing time unit.']);
+   if($duration!==null){if($duration>self::SAFE_INTEGER_MAX-$total)throw ValidationException::withMessages(['procedures'=>'The combined procedure duration exceeds the safe numeric range.']);$total+=$duration;}
+  }
+ }
+}

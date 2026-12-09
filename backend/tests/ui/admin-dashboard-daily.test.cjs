@@ -6,13 +6,14 @@ function render(queueAvailable=true){
  const c={loadDB:()=>db,OfficeCalendar:{parts:(date)=>({date:date?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila'}).format(date):'2026-11-18'})},isDue:()=>true,adminAnalyticsDates:()=>['2026-11-17','2026-11-18'],adminAnalyticsTabs:()=>'',document:{getElementById:()=>content},window:{},dashboardScheduledVisitors:()=>'<section>Scheduled arrivals</section>',svgLineChart:()=>'<svg></svg>',adminOfficeInsightsHtml:()=>'<section>Office performance</section>',emptyChart:t=>t,Date,appointmentView:'calendar',apptFilter:'all',RANGES:{appt:{}},staffViewMemory:{appointments:{apptFilter:'all'}},navigate:page=>{c.destination=page}};
  c.window.adminDashboardQueueAvailable=queueAvailable;c.document.addEventListener=()=>{};vm.createContext(c);const analytics=fs.readFileSync(require('node:path').resolve(__dirname,'../../../shared/dashboard-analytics.js'),'utf8');vm.runInContext(analytics,c);vm.runInContext(source.slice(source.indexOf('function renderDashboard() {'),source.indexOf('let adminQueuePollTimer')),c);c.renderDashboard();return{html:content.innerHTML,c};
 }
-test('daily dashboard separates queue states, counts completions by completion date and excludes restricted data',()=>{
- const {html}=render();for(const label of ['Waiting','Called','Serving','Completed today'])assert.match(html,new RegExp('class="lbl dashboard-metric-label">[^]*?'+label+'</div><div class="val">1</div>'));
+test('daily dashboard summarizes active work and exposes queue states in an accessible chart',()=>{
+ const {html}=render();assert.match(html,/Active queue<\/div><div class="val">3<\/div>/);assert.match(html,/Completed today<\/div><div class="val">1<\/div>/);
+ assert.match(html,/aria-label="Queue status: waiting 1, called 1, serving 1, completed today 1"/);
  assert.match(html,/Appointment requests<\/span>[^]*?<strong>1/);assert.match(html,/Schedule changes<\/span>[^]*?<strong>1/);
  assert.doesNotMatch(html,/Scheduled arrivals|Needs attention|Serving \/ called|Visitor satisfaction|Service request trends/);
 });
 test('unavailable queue data is shown as unavailable rather than an old count',()=>{
- const {html}=render(false);assert.match(html,/Queue data is unavailable/);assert.match(html,/Waiting<\/div><div class="val">&mdash;/);assert.doesNotMatch(html,/Unfinished visits<\/span>/);assert.match(html,/Appointment requests<\/span>[^]*?<strong>1/);
+ const {html}=render(false);assert.match(html,/Queue data is unavailable/);assert.doesNotMatch(html,/Queue status: waiting 1|Unfinished visits<\/span>/);assert.match(html,/Appointment requests<\/span>[^]*?<strong>1/);
 });
 test('dashboard automatically retries the queue after loading current records',async()=>{
  const api=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');let calls=0,finish;const rendered=[];

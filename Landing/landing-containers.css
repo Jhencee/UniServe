@@ -424,6 +424,10 @@ body #landing #contact.footer-contact .contact-grid .contact-card:nth-child(4) {
  body #landing .footer-main { align-items:flex-start; gap:14px; font-size:.78rem; }
  body #landing .footer-main > span { flex-basis:100%; }
 }
+@media(min-width:601px) and (max-width:960px) {
+ body #landing .landing-footer .footer-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ body #landing #contact.footer-contact { grid-column:1/-1; }
+}
 /* Mobile arrival: header, readable hero, equal actions, then live office status. */
 @media(max-width:600px) {
  body #landing .landing-nav { display:grid; grid-template-columns:minmax(0,1fr) 40px; align-items:center; padding:5px 16px; position:relative; z-index:30; }
@@ -454,3 +458,29 @@ body #landing #contact.footer-contact .contact-grid .contact-card:nth-child(4) {
  body #landing .status-num, body #landing .status-num.long { font-size:.875rem; white-space:normal; overflow-wrap:anywhere; text-align:right; }
  body #landing .section-pad { padding:36px 20px; }
 }
+
+/* Duty information belongs to the office status, with its own quiet label. */
+body #landing .status-duty { display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin-top:10px; padding-top:9px; border-top:1px solid var(--border); min-width:0; }
+body #landing .status-duty-label { color:var(--text-soft); font-size:.68rem; line-height:1.3; font-weight:600; }
+body #landing .status-duty-names { color:var(--text); font-size:.76rem; line-height:1.45; overflow-wrap:anywhere; }
+@media(max-width:600px) { body #landing .status-main .status-duty { grid-column:1 / -1; flex-direction:row; align-items:baseline; justify-content:space-between; gap:12px; width:100%; margin-top:6px; } body #landing .status-duty-names { text-align:right; } }
+
+body #landing ol.status-duty-names { margin:0; padding-left:1.3em; }
+body #landing .status-duty-names li + li { margin-top:2px; }
+@media(max-width:600px) { body #landing ol.status-duty-names { text-align:left; } }
+
+/* Office status and queue overview. */
+body #landing .status-bar { grid-template-columns:repeat(4,minmax(0,1fr)); }
+body #landing .status-bar .status-cell { display:flex; flex-direction:column-reverse; justify-content:center; align-items:flex-start; gap:6px; min-height:94px; padding:18px 22px; border-left:1px solid var(--border); border-bottom:0; }
+body #landing .status-bar .status-main { display:flex; flex-direction:row; align-items:center; border-left:0; }
+body #landing .status-main > div { min-width:0; width:100%; }
+body #landing .status-main .status-title { display:flex; align-items:center; gap:8px; margin-top:6px; }
+body #landing .status-indicator { width:8px; height:8px; flex:none; border-radius:50%; background:var(--danger); }
+body #landing .status-bar[data-office-open="true"] .status-indicator { background:var(--ok); }
+body #landing .status-sub { white-space:normal; overflow:visible; }
+body #landing .status-bar > .status-duty { grid-column:1 / -1; display:flex; flex-direction:row; align-items:baseline; gap:12px 20px; margin:0; padding:13px 22px; border-top:1px solid var(--border); background:var(--surface-2); }
+body #landing .status-duty-label { flex:none; font-size:.7rem; }
+body #landing ol.status-duty-names { display:flex; flex-wrap:wrap; column-gap:28px; row-gap:4px; margin:0; padding-left:1.2em; }
+body #landing .status-duty-names li + li { margin:0; }
+@media(max-width:900px) { body #landing .status-bar { grid-template-columns:repeat(2,minmax(0,1fr)); } body #landing .status-bar .status-cell:nth-child(3) { border-left:0; } body #landing .status-bar .status-cell:nth-child(-n+2) { border-bottom:1px solid var(--border); } }
+@media(max-width:600px) { body #landing .status-bar .status-cell { min-height:72px; padding:14px 16px; } body #landing .status-bar .status-main > div { display:block; } body #landing .status-main .status-title { text-align:left; } body #landing .status-bar .status-cell:not(.status-main) { flex-direction:column-reverse; align-items:flex-start; justify-content:center; gap:6px; } body #landing .status-bar .status-num { text-align:left; } body #landing .status-bar > .status-duty { flex-direction:column; align-items:flex-start; padding:13px 16px; gap:7px; } }

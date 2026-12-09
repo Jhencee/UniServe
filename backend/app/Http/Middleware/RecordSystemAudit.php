@@ -77,11 +77,13 @@ class RecordSystemAudit
         $read = in_array($request->method(), ['GET','HEAD','OPTIONS']);
         // Authentication checks and background transport are not user actions.
         // A 401 proves authentication is required, not that a visitor attempted access.
-        if ($status === 401 && ($read || $request->is('api/session/activity','api/realtime/*'))) return;
+        $confidentialFileRead=$request->is('api/confidential/file-permissions/*/content/*');
+        if ($status === 401 && (($read&&!$confidentialFileRead) || $request->is('api/session/activity','api/realtime/*'))) return;
         if (!in_array($status,[401,403]) && $read) return;
         $action = match (true) {
             $request->is('api/login') => 'Sign-in failed',
             $request->is('api/history/verify') => 'Visitor verification failed',
+            $confidentialFileRead => 'Unauthorized confidential file access attempt',
             $request->is('api/confidential/cases/*/unlock') => 'Confidential unlock failed',
             $status === 401 => 'Request authentication required',
             $status === 403 => 'Access denied',
@@ -90,7 +92,7 @@ class RecordSystemAudit
         $category=match(true){$request->is('api/confidential*')=>'Confidential',$request->is('api/login','api/history/*','api/password','api/profile')=>'Authentication',$request->is('api/appointments*')=>'Appointments',$request->is('api/queue*','api/visits*')=>'Queue',$request->is('api/admins*')=>'Accounts',default=>'System'};
         // Never infer an identity from an invalid token or an unverified request.
         $failedActor=$actor??(object)['id'=>null,'full_name'=>$request->is('api/login')?'Unknown staff':'Unauthenticated request'];
-        SystemAudit::record($failedActor,$category,$action,$request->is('api/confidential/cases/*')?$request->route('id'):null,[
+        SystemAudit::record($failedActor,$category,$action,($request->is('api/confidential/cases/*')||$confidentialFileRead)?$request->route('id'):null,[
             ['field'=>'Area','from'=>'','to'=>$this->area($request)],
             ['field'=>'Request method','from'=>'','to'=>$request->method()],
             ['field'=>'HTTP status','from'=>'','to'=>(string)$status],
@@ -117,7 +119,7 @@ class RecordSystemAudit
         if($r->is('api/chats/*/messages'))return 'Message sent';if($r->is('api/chats*'))return $r->isMethod('delete')?'Conversation deleted':($r->isMethod('post')?'Conversation started':'Conversation status changed');
         if($r->is('api/confidential/*/unlock','api/confidential/cases/*/unlock'))return 'Confidential record unlocked';
         if($r->is('api/confidential/requests*'))return 'Confidential access request updated';if($r->is('api/confidential*'))return 'Confidential case updated';
-        if($r->is('api/history/code'))return 'Verification code requested';if($r->is('api/history/verify'))return 'Visitor Gmail verified';
+        if($r->is('api/history/code'))return 'Verification code requested';if($r->is('api/history/verify'))return 'Visitor email verified';
         if($r->is('api/notifications*'))return $r->isMethod('delete')||$r->is('api/notifications/cancel-token')?'Pending appointment emails cancelled':'Appointment email queued';
         if($r->is('api/import-browser'))return 'Legacy records imported';return 'System activity recorded';
     }

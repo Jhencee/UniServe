@@ -1,6 +1,18 @@
 <?php
 
 return [
+    'uniserve' => [
+        'login_url' => env('UNISERVE_LOGIN_URL', 'https://oss.uniserve.vercel.app/Landing/landing.html'),
+    ],
+    // Default-off deployment flag retained for future authorized activation.
+    'appointment_lifecycle_integration' => filter_var(env('APPOINTMENT_LIFECYCLE_INTEGRATION', false), FILTER_VALIDATE_BOOLEAN),
+    // Test-only institutional records; the backend enforces APP_ENV=local.
+    'arta_local_mock_data' => filter_var(env('ARTA_LOCAL_MOCK_DATA', false), FILTER_VALIDATE_BOOLEAN),
+    // Select only a code-registered, officially confirmed policy version.
+    // Local test conventions are selected only by the server-side local mock guard.
+    'arta_counting_policy_version' => env('ARTA_COUNTING_POLICY_VERSION'),
+    // Operational reminder threshold in working minutes; not an ARTA policy.
+    'arta_reminder_working_minutes' => (int) env('ARTA_REMINDER_WORKING_MINUTES', 480),
     'turnstile' => [
         'enabled' => env('TURNSTILE_ENABLED', false),
         'site_key' => env('TURNSTILE_SITE_KEY'),

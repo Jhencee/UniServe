@@ -57,26 +57,43 @@ body #content .staff-overview .admin-insight-card:nth-child(3n) .card-head h3::b
 .admin-analytics-periods button[aria-pressed="true"] { color:var(--accent-strong); border-bottom-color:var(--accent); font-weight:600; }
 .admin-analytics-periods button:hover { color:var(--accent-strong); }
 .admin-analytics-periods button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.admin-arrival-matrix { width:100%; max-width:560px; margin:0 auto; }
-.admin-arrival-matrix text { fill:var(--text-soft); font-family:var(--font-body); font-size:10px; }
+.admin-arrival-matrix { width:100%; min-width:0; }
+.arrival-matrix-grid { display:grid; grid-template-columns:42px repeat(24,minmax(0,1fr)); grid-template-rows:repeat(7,16px) 16px; align-items:center; column-gap:0; row-gap:1px; width:100%; }
+.arrival-matrix-weekday,.arrival-matrix-time { min-width:0; color:var(--text-soft); font-family:var(--font-body); font-size:10px; line-height:1; white-space:nowrap; }
+.arrival-matrix-weekday { justify-self:end; padding-right:6px; }
+.arrival-matrix-time { justify-self:center; }
+.arrival-matrix-grid .arrival-dot { justify-self:center; width:8px; height:8px; border-radius:50%; }
 .arrival-dot.level-0 { fill:var(--border); background:var(--border); }
 .arrival-dot.level-1 { fill:color-mix(in srgb,var(--dashboard-chart-1) 35%,var(--surface)); background:color-mix(in srgb,var(--dashboard-chart-1) 35%,var(--surface)); }
 .arrival-dot.level-2 { fill:color-mix(in srgb,var(--dashboard-chart-1) 65%,var(--surface)); background:color-mix(in srgb,var(--dashboard-chart-1) 65%,var(--surface)); }
 .arrival-dot.level-3 { fill:var(--dashboard-chart-1); background:var(--dashboard-chart-1); }
-.arrival-matrix-legend { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:8px 14px; color:var(--text-soft); font-size:.68rem; margin-top:8px; }
+.arrival-matrix-legend { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:6px 12px; color:var(--text-soft); font-size:.68rem; margin-top:5px; line-height:1.2; }
 .arrival-matrix-legend > span { display:inline-flex; align-items:center; gap:5px; }
-.arrival-matrix-legend i { width:8px; height:8px; border-radius:50%; }
-.admin-office-insights { margin-top:28px; }
+.arrival-matrix-legend i { display:inline-block; width:8px; height:8px; flex:none; border-radius:50%; }
+.admin-office-insights { margin-top:12px; }
+.admin-office-insights { scroll-margin-top:76px; }
+.admin-office-insights .service-performance-group + .service-performance-group { margin-top:18px; }
+.admin-office-insights .service-performance-group-title { margin:0 0 10px; color:var(--text); font-size:.78rem; line-height:1.45; font-weight:500; }
 .admin-insights-heading { margin-bottom:16px; }
 .admin-insights-heading h2 { margin:0 0 6px; font-size:1rem; }
 .admin-insights-heading p { margin:0; color:var(--text-soft); font-size:.76rem; line-height:1.7; }
-.admin-insights-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
-body #content .admin-service-dashboard .admin-insight-card { display:flex; flex-direction:column; }
-body #content .admin-service-dashboard .admin-insight-card .card-pad { flex:1; padding-top:20px; padding-bottom:20px; }
+.admin-insights-grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:18px; }
+.admin-insights-grid { align-items:stretch; gap:16px; }
+.admin-insights-grid > .admin-insight-card { grid-column:span 6; min-width:0; overflow:hidden; }
+.admin-insights-grid > .admin-demand-card,.admin-insights-grid > .admin-outcomes-card,.admin-insights-grid > .admin-timing-card,.admin-insights-grid > .admin-appointments-card { grid-column:span 6; }
+.admin-insights-grid > .admin-arrival-card,.admin-insights-grid > .admin-feedback-card { grid-column:span 6; }
+body #content .staff-overview .admin-insight-card .card-head h3::before { content:none; }
+body #content .admin-service-dashboard .admin-insight-card { display:flex; flex-direction:column; height:100%; }
+body #content .admin-service-dashboard .admin-insight-card .card-head { min-height:50px; padding:16px 18px 8px; }
+body #content .admin-service-dashboard .admin-insight-card .card-pad { display:flex; flex:1; align-items:center; padding:12px 18px 16px; }
 body #content .admin-service-dashboard .admin-insight-card .analytics-footer { line-height:1.7; }
 .admin-insight-card .card-pad > :not(.helper-empty) svg { display:block; width:100%; height:auto; }
 .admin-insight-card .card-pad .appointment-outcomes-chart .dashboard-donut { gap:18px; }
 .admin-insight-card .card-pad .appointment-outcomes-chart .dashboard-donut > svg { width:124px; height:124px; flex:0 0 124px; }
+.admin-insight-card :is(.dashboard-bars,.admin-satisfaction,.admin-timing-columns,.admin-arrival-matrix,.appointment-outcomes-chart) { width:100%; }
+.admin-insight-card .dashboard-bars { max-width:100%; }
+.admin-insight-card .admin-arrival-matrix { max-width:600px; }
+.admin-insight-card .feedback-trend { max-width:440px; }
 @media(max-width:420px) {
   .admin-insight-card .card-pad .appointment-outcomes-chart .dashboard-donut { gap:12px; }
   .admin-insight-card .card-pad .appointment-outcomes-chart .dashboard-donut > svg { width:108px; height:108px; flex-basis:108px; }
@@ -87,6 +104,9 @@ body #content .admin-service-dashboard .admin-insight-card .analytics-footer { l
 .admin-satisfaction-heading span, .admin-satisfaction p, .admin-satisfaction-average { font-size:.74rem; color:var(--text-soft); }
 .feedback-columns { max-width:360px; margin:10px auto; }
 .feedback-columns text { fill:var(--text-soft); font-family:inherit; font-size:10px; }
+.feedback-trend-title { margin:16px 0 4px; font-size:.73rem; font-weight:500; }
+.feedback-trend { display:block; width:100%; max-width:480px; margin:0 auto; }
+.feedback-trend text { fill:var(--text-soft); font-family:inherit; font-size:10px; }
 .feedback-distribution { display:grid; gap:10px; margin:18px 0 14px; }
 .feedback-distribution-row { display:grid; grid-template-columns:48px minmax(0,1fr) 24px; align-items:center; gap:10px; font-size:.72rem; color:var(--text-soft); }
 .feedback-distribution-track { height:6px; overflow:hidden; border-radius:999px; background:var(--border); }
@@ -102,7 +122,49 @@ body #content .admin-service-dashboard .admin-insight-card .analytics-footer { l
 .admin-outcome-list li { display:flex; justify-content:space-between; gap:16px; padding:9px 0; border-bottom:1px solid var(--border); font-size:.78rem; }
 .admin-outcome-list li:last-child { border-bottom:0; }
 .admin-outcome-list strong { font-weight:500; font-variant-numeric:tabular-nums; }
-@media(max-width:800px) { .admin-insights-grid { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:800px) { .admin-insights-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .admin-insights-grid > .admin-insight-card { grid-column:span 1; } }
+@media(max-width:600px) { .admin-insights-grid { grid-template-columns:minmax(0,1fr); } .admin-insights-grid > .admin-insight-card,.admin-insights-grid > .admin-arrival-card { grid-column:1; } }
+body #content .admin-service-dashboard .dashboard-today-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
+body #content .admin-service-dashboard .analytics-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+body #content .admin-service-dashboard .dashboard-today-grid .card-head { min-height:0; padding:16px 20px 8px; border-bottom:0; }
+body #content .admin-service-dashboard .dashboard-today-grid .card-head h3 { margin:0; color:var(--text); font-size:.82rem; font-weight:500; line-height:1.4; }
+body #content .admin-service-dashboard .dashboard-today-grid .card-pad { padding:10px 20px 16px; font-size:.72rem; line-height:1.45; }
+body #content .admin-service-dashboard .dashboard-today-grid .card-pad > .field-hint,
+body #content .admin-service-dashboard .dashboard-today-grid .card-pad > p { margin:0; color:var(--text-soft); font-size:.72rem; line-height:1.45; }
+body #content .admin-service-dashboard .arta-current-deadlines .card-pad,
+body #content .admin-service-dashboard .arta-processing-status-card .card-pad { display:flex; align-items:center; min-height:154px; }
+body #content .admin-service-dashboard .arta-deadline-counts { min-width:0; }
+body #content .admin-service-dashboard .arta-deadline-counts { width:100%; }
+body #content .admin-service-dashboard .arta-deadline-legend-row { width:100%; padding:0; border:0; background:transparent; text-align:left; cursor:pointer; font:inherit; }
+body #content .admin-service-dashboard .arta-deadline-legend-row:hover span { color:var(--accent-strong); }
+body #content .admin-service-dashboard .arta-deadline-legend-row:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
+body #content .admin-service-dashboard .arta-processing-status-card #artaProcessingStatusSlot { width:100%; }
+body #content .admin-service-dashboard .arta-status-overview { display:grid; gap:7px; width:100%; }
+body #content .admin-service-dashboard .arta-status-total { display:grid; gap:2px; }
+body #content .admin-service-dashboard .arta-status-total span { color:var(--text-soft); font-size:.65rem; }
+body #content .admin-service-dashboard .arta-status-total strong { font-size:1.12rem; font-weight:600; line-height:1.15; font-variant-numeric:tabular-nums; }
+body #content .admin-service-dashboard .arta-lifecycle-bar { display:flex; width:100%; height:10px; overflow:hidden; border-radius:3px; background:var(--surface-2); }
+body #content .admin-service-dashboard .arta-lifecycle-segment { min-width:0; border-right:2px solid var(--surface); }
+body #content .admin-service-dashboard .arta-lifecycle-segment:last-child { border-right:0; }
+body #content .admin-service-dashboard .arta-lifecycle-empty { margin:0; padding:7px 0; color:var(--text-soft); font-size:.7rem; }
+body #content .admin-service-dashboard .arta-status-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px 10px; margin-top:1px; padding-top:7px; border-top:1px solid var(--border); }
+body #content .admin-service-dashboard .arta-status-totals > span { display:grid; gap:2px; min-width:0; }
+body #content .admin-service-dashboard .arta-status-totals small { overflow-wrap:anywhere; color:var(--text-soft); font-size:.61rem; line-height:1.2; }
+body #content .admin-service-dashboard .arta-status-totals strong { color:var(--text); font-size:.75rem; font-variant-numeric:tabular-nums; font-weight:600; }
+body #content .admin-service-dashboard .admin-transaction-activity .analytics-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin-bottom:8px; }
+body #content .admin-service-dashboard .admin-transaction-activity .overview-section-title { margin:0; }
+body #content .admin-service-dashboard .admin-transaction-activity .admin-analytics-periods { margin:0 0 12px; }
+body #content .admin-service-dashboard .admin-activity-card .card-pad { min-height:210px; padding:14px 20px; }
+body #content .admin-service-dashboard .admin-office-performance { margin-top:20px; }
+body #content .admin-service-dashboard .admin-office-performance > .overview-section-title { margin-bottom:12px; }
+body #content .admin-service-dashboard .admin-office-performance #artaPerformanceSlot > #artaDashboard { margin:0 0 16px; }
+body #content .admin-service-dashboard .admin-office-performance #artaPerformanceHeading { font-size:.88rem; }
+body #content .admin-service-dashboard .admin-office-performance .admin-insight-card .card-head { padding:16px 18px 8px; }
+body #content .admin-service-dashboard .admin-office-performance .admin-insight-card .card-pad { display:flex; flex:1; align-items:center; padding:12px 18px 16px; }
+body #content .admin-service-dashboard .admin-insight-card .helper-empty { width:100%; min-height:64px; padding:10px 0 !important; }
+@media(max-width:1000px) { body #content .admin-service-dashboard .arta-current-deadlines .card-pad, body #content .admin-service-dashboard .arta-processing-status-card .card-pad { min-height:170px; } }
+@media(max-width:760px) { body #content .admin-service-dashboard .analytics-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:600px) { body #content .admin-service-dashboard .dashboard-today-grid { grid-template-columns:minmax(0,1fr); } body #content .admin-service-dashboard :is(.arta-current-deadlines,.arta-processing-status-card) .card-pad { min-height:0; } body #content .admin-service-dashboard .arta-status-totals { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 body #content .admin-service-dashboard .analytics-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; }
 body #content .admin-service-dashboard :is(.analytics-heading,.admin-insights-heading) h2 { font-size:.94rem; font-weight:600; }
 body #content .admin-service-dashboard .card-head h3 { font-size:.82rem; font-weight:500; }
@@ -119,3 +181,47 @@ body #content .admin-service-dashboard .admin-activity-card .card-pad { overflow
 body #content .admin-service-dashboard .admin-activity-card .card-pad > svg { display:block; width:100%; height:auto; max-height:240px; }
 body #content .admin-service-dashboard .helper-empty > svg { width:24px; height:24px; flex:none; }
 body #content .admin-service-dashboard .admin-insight-card .helper-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:80px; }
+
+/* Admin Service Performance uses the shared dashboard filter and grouped chart cards. */
+body #content .admin-service-dashboard .admin-office-performance #artaPerformanceSlot > #artaDashboard { margin-bottom:12px; }
+body #content .admin-service-dashboard #artaDashboard .super-service-head { display:flex; align-items:center; justify-content:space-between; min-height:24px; gap:12px; }
+body #content .admin-service-dashboard #artaDashboard .super-service-head > .overview-section-title { margin:0; color:var(--text); font-size:.82rem; line-height:1.5; font-weight:600; }
+body #content .admin-service-dashboard #artaDashboard .super-service-head .arta-toolbar { flex:1; justify-content:flex-end; gap:8px; border-bottom:0; }
+body #content .admin-service-dashboard .admin-office-insights { margin-top:0; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:16px; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card { min-height:240px; margin:0; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:none; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-insight-card { grid-column:span 1; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-arrival-card { grid-column:1 / -1; }
+body #content .admin-service-dashboard .admin-office-insights .admin-arrival-card { height:auto; min-height:0; border-color:var(--border); border-radius:8px; box-shadow:none; transition:none; }
+body #content .admin-service-dashboard .admin-office-insights .admin-arrival-card:hover { border-color:var(--border); box-shadow:none; }
+body #content .admin-service-dashboard .admin-office-insights .admin-arrival-card .admin-arrival-matrix { max-width:none; margin:0; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .card-head { box-sizing:border-box; min-height:54px; padding:12px 16px 0; border-bottom:0; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .card-head h3 { margin:0; font-size:.8rem; line-height:1.5; font-weight:500; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .card-head .desc { margin-top:2px; font-size:.68rem; line-height:1.4; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .card-pad { box-sizing:border-box; min-height:0; flex:1; padding:12px 16px 16px; justify-content:center; }
+body #content .admin-service-dashboard .admin-office-insights .admin-arrival-card .card-pad { flex:none; justify-content:flex-start; padding:8px 16px 10px; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .helper-empty { box-sizing:border-box; min-height:64px; padding:10px; color:var(--text-soft); font-size:.74rem; line-height:1.5; text-align:center; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .helper-empty svg { width:16px; height:16px; opacity:.65; }
+@media(max-width:680px) {
+ body #content .admin-service-dashboard #artaDashboard .super-service-head { align-items:center; flex-wrap:wrap; }
+ body #content .admin-service-dashboard #artaDashboard .super-service-head .arta-toolbar { flex:1 1 100%; }
+ body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid { grid-template-columns:minmax(0,1fr); }
+ body #content .admin-service-dashboard .admin-office-insights .admin-insight-card { min-height:200px; }
+ body #content .admin-service-dashboard .admin-office-insights .admin-insight-card .card-pad { min-height:0; }
+}
+@media(max-width:520px) {
+ .staff-overview .dashboard-trend-x-labels text:nth-child(odd) { display:none; }
+ .staff-overview .dashboard-bar-row { grid-template-columns:minmax(0,42%) minmax(0,1fr) minmax(24px,auto); }
+ .staff-overview .dashboard-bar-label { white-space:normal; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; line-height:1.25; }
+}
+
+body #content .admin-service-dashboard .admin-office-insights .admin-rating-trend-card .card-pad { align-items:center; }
+body #content .admin-service-dashboard .admin-office-insights .arta-chart-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; width:100%; min-height:72px; padding:8px; color:var(--text-soft); font-size:.74rem; line-height:1.5; text-align:center; }
+body #content .admin-service-dashboard .admin-office-insights .arta-chart-empty svg { display:block; width:16px; height:16px; max-width:16px; flex:none; color:var(--text-soft); fill:currentColor; opacity:.65; }
+body #content .admin-service-dashboard .admin-office-insights .arta-chart-empty span { color:var(--text-soft); }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .arta-admin-processing-card { order:1; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .arta-admin-service-card { order:2; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-timing-card { order:3; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > #artaClientRatings { order:4; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-feedback-card { order:5; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-rating-trend-card { order:6; }

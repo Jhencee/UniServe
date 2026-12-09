@@ -8,10 +8,53 @@ beforeEach(function(){
  DB::table('staff_users')->insert(['id'=>'admin','full_name'=>'Admin','role'=>'ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true]);
  Schema::create('queue_counters',function(Blueprint $t){$t->string('day_key');$t->string('prefix');$t->integer('last_seq')->default(0);$t->primary(['day_key','prefix']);});
  Schema::create('queues',function(Blueprint $t){$t->string('id')->primary();$t->string('queue_number')->nullable();$t->string('prefix')->nullable();$t->integer('seq')->nullable();$t->string('visitor_type');$t->string('visitor_name')->nullable();$t->string('service_label_text');$t->string('contact')->nullable();$t->string('id_number')->nullable();$t->string('source');$t->string('status');$t->json('portal_payload');$t->string('assigned_admin_id')->nullable();$t->string('assigned_admin_name')->nullable();$t->timestamp('called_at')->nullable();$t->timestamp('serving_at')->nullable();$t->timestamp('completed_at')->nullable();$t->timestamps();});
- foreach(['2026_10_12_000003_office_calendar.php','2026_10_12_000004_audit_and_notifications.php','2026_10_13_000005_confidential_access.php','2026_10_14_000006_shared_appointments.php','2026_10_14_000007_appointment_submission_key.php','2026_10_15_000008_remaining_flows.php','2026_10_15_000009_encrypt_queue_details.php'] as $file)(require database_path('migrations/'.$file))->up();
+ foreach(['2026_10_12_000003_office_calendar.php','2026_10_12_000004_audit_and_notifications.php','2026_10_13_000005_confidential_access.php','2026_10_14_000006_shared_appointments.php','2026_10_14_000007_appointment_submission_key.php','2026_10_15_000008_remaining_flows.php','2026_10_15_000009_encrypt_queue_details.php','2026_12_04_000001_personnel_assignments.php','2026_12_04_000002_transaction_lifecycles.php','2026_12_06_000001_arta_authority_records.php','2026_12_06_000002_disapproval_notice_timing.php'] as $file)(require database_path('migrations/'.$file))->up();
+ DB::table('staff_users')->insert(['id'=>'supervisor','full_name'=>'Designated Supervisor','role'=>'ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true,'arta_immediate_supervisor'=>true,'arta_authority_designation'=>'OSS Immediate Supervisor','arta_authority_reference'=>'Official designation ref 123','arta_authority_recorded_by'=>'admin','arta_authority_recorded_at'=>now()]);
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
 });
-afterEach(function(){CarbonImmutable::setTestNow();foreach(['queue_counters','shared_chats','shared_system_settings','shared_transactions','shared_visitor_log','shared_appointments','service_catalog','confidential_requests','confidential_cases','notification_outbox','system_audit','calendar_audit','office_calendar','queues','staff_users'] as $t)Schema::dropIfExists($t);});
+afterEach(function(){CarbonImmutable::setTestNow();foreach(['transaction_lifecycles','personnel_assignments','queue_counters','shared_chats','shared_system_settings','shared_transactions','shared_visitor_log','shared_appointments','service_catalog','confidential_requests','confidential_cases','notification_outbox','system_audit','calendar_audit','office_calendar','queues','staff_users'] as $t)Schema::dropIfExists($t);});
+it('establishes a synthetic appointment deadline from recorded requirements and preserves it after check-in',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();
+ config(['services.appointment_lifecycle_integration'=>true]);
+ $policy=['verified'=>true,'startRule'=>'latest_complete_receipt_and_payment','outsideHours'=>'next_working_interval','workingDayRule'=>'receipt_day_inclusive_end_of_day','timeUnitRule'=>'working_minutes','periodLimitVerified'=>true,'reference'=>'Synthetic fixture policy'];
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['arta']=['classification'=>'Simple','processingTime'=>1,'processingUnit'=>'Working Days','paymentRequirement'=>'not_required','countingPolicy'=>$policy,'standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','effectiveDate'=>'2026-01-01','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $calendar=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$work=['open'=>true,'start'=>'09:00','end'=>'17:00'];$closed=['open'=>false,'start'=>null,'end'=>null];$calendar['artaCalendars']=[['effectiveDate'=>'2026-01-01','verified'=>true,'timezone'=>'Asia/Manila','weekly'=>[$closed,$work,$work,$work,$work,$work,$closed],'breaks'=>[],'days'=>[]]];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=appointmentHeaders();
+ $this->postJson('/api/receipt-evidence/appointment/'.$a['id'],['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Appointment receiving ledger 123','revision'=>0],$h)->assertOk();
+ $this->getJson('/api/personnel-assignments/appointment/'.$a['id'].'/timing',$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk();CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));$h=appointmentHeaders();
+ $q=$this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],$h)->assertOk()->json('queue');
+ $this->getJson('/api/personnel-assignments/queue/'.$q['id'].'/timing',$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
+ $path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);$this->patchJson($path,['status'=>'Completed','serviceOutcome'=>'Completed','fulfillmentConfirmed'=>true],$h)->assertOk();
+ $t=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();$this->getJson('/api/personnel-assignments/transaction/'.$t->id.'/timing',$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
+});
+it('records appointment receipt evidence before a service record and keeps it private',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=appointmentHeaders();$url='/api/receipt-evidence/appointment/'.$a['id'];
+ $input=['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Original receiving log number 123','revision'=>0];
+ expect(DB::table('shared_transactions')->count())->toBe(0);$this->postJson($url,$input,$h)->assertOk();
+ $this->getJson($url,$h)->assertOk()->assertJsonPath('history.0.evidence','Original receiving log number 123');
+ $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertDontSee('Original receiving log number 123');
+ $this->getJson($url,['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertUnauthorized();
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk();
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));
+ $h=appointmentHeaders();
+ $q=$this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],$h)->assertOk()->json('queue');
+ $this->getJson('/api/receipt-evidence/queue/'.$q['id'],$h)->assertOk()->assertJsonPath('history.0.evidence','Original receiving log number 123');
+ $path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);$this->patchJson($path,['status'=>'Completed'],$h)->assertOk();
+ $record=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();expect($record)->not->toBeNull();
+ $this->getJson('/api/receipt-evidence/transaction/'.$record->id,$h)->assertOk()->assertJsonPath('history.0.evidence','Original receiving log number 123');
+});
+it('keeps the official ARTA calendar separate, versioned and restricted',function(){
+ DB::table('staff_users')->insert(['id'=>'head','full_name'=>'Head','role'=>'SUPER_ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true]);$head=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','head')->first())];
+ $weekly=array_fill(0,7,['open'=>false,'start'=>null,'end'=>null]);$data=['revision'=>0,'effectiveDate'=>'2026-11-01','verified'=>false,'weekly'=>$weekly,'breaks'=>[],'days'=>[]];
+ $this->getJson('/api/calendar/arta',appointmentHeaders())->assertForbidden();$this->putJson('/api/calendar/arta',$data,appointmentHeaders())->assertForbidden();$this->getJson('/api/calendar/arta',$head)->assertOk()->assertJsonPath('revision',0)->assertJsonCount(0,'versions');
+ $before=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$this->putJson('/api/calendar/arta',$data,$head)->assertOk()->assertJsonPath('version.timezone','Asia/Manila')->assertJsonPath('version.verified',false);
+ $this->putJson('/api/calendar/arta',$data,$head)->assertConflict();$data['revision']=1;$data['effectiveDate']='2026-12-01';$data['verified']=true;$this->putJson('/api/calendar/arta',$data,$head)->assertUnprocessable();
+ $data['weekly'][1]=['open'=>true,'start'=>'09:00','end'=>'16:00'];$data['breaks']=[['start'=>'12:00','end'=>'13:00']];$data['days']=['2026-12-25'=>['type'=>'holiday','name'=>'Official holiday','start'=>null,'end'=>null]];$this->putJson('/api/calendar/arta',$data,$head)->assertOk()->assertJsonPath('version.verified',true);
+ $saved=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);expect($saved['weekly'])->toBe($before['weekly'])->and($saved['days'])->toBe($before['days'])->and(count($saved['artaCalendars']))->toBe(2)->and(DB::table('system_audit')->where('action','Updated ARTA working calendar')->count())->toBe(2);
+ $this->getJson('/api/calendar')->assertJsonMissingPath('calendar.artaCalendars');$appointmentCalendar=$this->getJson('/api/calendar')->json('calendar');$this->putJson('/api/calendar',['calendar'=>$appointmentCalendar,'effects'=>['affected'=>0,'decision'=>'keep']],appointmentHeaders())->assertOk();$after=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);expect($after['artaCalendars'])->toBe($saved['artaCalendars']);
+});
 it('accepts two files per requirement beyond the old five-file limit and rejects a third',function(){
  $d=appointmentInput();$pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
  DB::table('service_catalog')->where('key',$d['serviceKey'])->update(['payload'=>json_encode(['requirements'=>['A','B','C']])]);
@@ -25,10 +68,8 @@ it('supports verified institutional email without allowing mailbox impersonation
  $this->verifiedPostJson('/api/appointments',$d)->assertCreated();
  $this->postJson('/api/appointments',$d,['X-Visitor-Token'=>VisitorAccess::token('other@university.edu.ph')])->assertForbidden();
 });
-it('requires the student domain while allowing guest email addresses',function(){
+it('allows a student to use a verified personal email',function(){
  $d=appointmentInput();$d['type']='Student';
- $this->verifiedPostJson('/api/appointments',$d)->assertUnprocessable()->assertJsonValidationErrors('email');
- $d['type']='Guest';
  $this->verifiedPostJson('/api/appointments',$d)->assertCreated();
 });
 it('releases an elapsed unconfirmed request once without classifying it as a no-show',function(){
@@ -125,6 +166,16 @@ it('skips a queued follow-up reminder if the visit is cancelled',function(){
  \Illuminate\Support\Facades\Mail::shouldReceive('html')->never();$this->artisan('notifications:send')->assertSuccessful();
  expect(DB::table('notification_outbox')->where('kind','follow-up-reminder')->value('status'))->toBe('superseded');
 });
+it('skips a queued follow-up reminder if the appointment is declined',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/follow-up-task',['text'=>'Bring the original','dueDate'=>'2026-10-20','completed'=>false,'revision'=>0],appointmentHeaders())->assertOk();
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-19 09:00','Asia/Manila'));\App\Support\VisitProcess::queueFollowUpReminders();
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['status'=>'Declined']);
+ DB::table('notification_outbox')->where('kind','!=','follow-up-reminder')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->never();$this->artisan('notifications:send')->assertSuccessful();
+ expect(DB::table('notification_outbox')->where('kind','follow-up-reminder')->value('status'))->toBe('superseded');
+});
 it('keeps multiple follow-up tasks with owners history and mandatory completion notes',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');$path='/api/appointments/'.$a['id'].'/follow-up-task';$h=appointmentHeaders();
  $task=['text'=>'Bring the original','dueDate'=>'2026-10-20','completed'=>false,'ownerId'=>'admin','revision'=>0];
@@ -204,7 +255,7 @@ it('makes a confidential appointment available for Super Admin assignment',funct
 it('delivers document correction notices even when the associated time is past or closed',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
  \App\Support\VisitProcess::notify(DB::table('shared_appointments')->where('id',$a['id'])->first(),'document-correction','A signed document is required.');
- DB::table('notification_outbox')->where('kind','request-received')->update(['status'=>'sent']);
+ DB::table('notification_outbox')->whereIn('kind',['request-received','appointment-ticket'])->update(['status'=>'sent']);
  DB::table('notification_outbox')->update(['scheduled_at'=>'2026-10-11 04:00:00','send_at'=>'2026-10-11 04:00:00']);
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
  \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andReturnNull();
@@ -270,6 +321,13 @@ function readyFlowVisit(string $service='good_moral'):array{
  if(\App\Support\ServicePrivacy::confidential($service))\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:appointment:'.$a['id'].':view',true,300);
  return test()->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk()->json();
 }
+it('preserves the original appointment reference and snapshot for an explicit queue outcome',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$h=appointmentHeaders();
+ DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+ $path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Under Review'],$h)->assertOk();
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();
+ expect($saved['requestStatus'])->toBe('Under Review')->and($life->reference)->toBe($a['requestReference'])->and($saved['artaSnapshot'])->toEqual($a['artaSnapshot'])->and($saved['receivedAt'])->toBe($a['receivedAt']);
+});
 it('returns an unfinished appointment as a walk-in without creating another visit',function(){
  $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];$count=DB::table('queues')->count();
  $this->postJson($path.'/follow-up',['reason'=>'Bring the remaining requirements','returnMode'=>'walkin'],$h)->assertOk()->assertJsonPath('queue.returnPlan','walkin');
@@ -291,6 +349,100 @@ it('does not return a visitor when walk-in intake is closed or the appointment c
  $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
  expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Unfinished');
  \Illuminate\Support\Facades\Cache::forget('walk-in-manual-cutoff:2026-10-13');
+});
+function physicalLifecycleFixture(): array {
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$h=appointmentHeaders();
+ DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);$path='/api/queue/'.$q['id'];
+ test()->patchJson($path,['status'=>'Called'],$h)->assertOk();test()->patchJson($path,['status'=>'Serving','serviceOutcome'=>'In Progress'],$h)->assertOk();test()->checkQueueRequirements($q['id'],$h);
+ $q=test()->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');return ['queue'=>$q,'appointment'=>$a,'headers'=>$h,'visitor'=>['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')]];
+}
+it('runs the synthetic lifecycle fixture through integrated queue and physical release states',function(){
+ $testFixture=require base_path('tests/Fixtures/arta-lifecycle-fixture.php');config(['services.appointment_lifecycle_integration'=>true,'services.arta_test_extension_fixture_enabled'=>true,'services.arta_counting_policy_test_fixture'=>$testFixture['countingPolicy']]);
+ $standard=$testFixture['serviceStandards'][0];$standard['key']='good_moral';$standard['label']='[TEST] Sample Clearance';$standard['requirements']=['Valid School ID','Duly accomplished request form'];DB::table('service_catalog')->where('key','good_moral')->update(['label'=>$standard['label'],'payload'=>json_encode($standard)]);
+ $calendar=\App\Support\OfficeCalendar::defaults();$calendar['artaCalendars']=$testFixture['countingPolicy']['calendarVersions'];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+ $f=physicalLifecycleFixture();$q=$f['queue'];$pickup='/api/service-records/'.$q['transactionId'].'/pickup';$this->patchJson($pickup,['status'=>'Ready'],$f['headers'])->assertOk();$this->patchJson($pickup,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$f['headers'])->assertOk();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();
+ expect($q['status'])->toBe('Completed')->and($saved['requestStatus'])->toBe('Completed')->and($saved['artaSnapshot']['countingPolicy']['version'])->toBe('arta-counting-test-synthetic-v1')->and($saved['artaSnapshot']['countingPolicy']['verified'])->toBeTrue()->and($life->reference)->toBe($f['appointment']['requestReference'])->and($life->status)->toBe('Completed')->and(array_column(json_decode($life->history,true),'to'))->toBe(['In Progress','For Release','Completed'])->and($saved['documentReleasedAt'])->not->toBeEmpty();
+});
+it('uses the lifecycle for document readiness and direct physical release',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$path='/api/service-records/'.$q['transactionId'].'/pickup';
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertConflict();
+ DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->update(['staff_id'=>'other']);
+ $this->patchJson($path,['status'=>'Ready'],$h)->assertOk();$raw=fn()=>json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);$ready=$raw();
+ expect(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('staff_id'))->toBe('other');
+ expect($ready['requestStatus'])->toBe('For Release')->and($ready['documentReadyAt'])->not->toBeEmpty()->and($ready['documentReleasedAt']??null)->toBeNull();
+ $this->patchJson($path,['status'=>'Ready'],$h)->assertOk();expect($raw()['documentReadyAt'])->toBe($ready['documentReadyAt']);
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();$saved=$raw();$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();$queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ expect($saved['requestStatus'])->toBe('Completed')->and($life->status)->toBe('Completed')->and($queue['requestStatus'])->toBe('Completed')->and($saved['documentReleasedBy'])->toBe('admin')->and($saved['documentReleasedAt'])->not->toBeEmpty()->and($saved['receivedAt'])->toBe($q['receivedAt'])->and($saved['artaSnapshot'])->toEqual($q['artaSnapshot'])->and(count(json_decode($life->history,true)))->toBe(3);
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertConflict();
+});
+it('records physical release evidence with the lifecycle disabled',function(){
+ $f=physicalLifecycleFixture();config(['services.appointment_lifecycle_integration'=>false]);$q=$f['queue'];$path='/api/service-records/'.$q['transactionId'].'/pickup';
+ $this->patchJson($path,['status'=>'Ready'],$f['headers'])->assertOk();$this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$f['headers'])->assertOk();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);$original=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ expect($saved['documentReleasedAt'])->not->toBeEmpty()->and($saved['documentReleasedAt'])->toBe($original['documentReleasedAt'])->and($saved['serviceFulfilledAt'])->toBe($saved['documentReleasedAt'])->and($saved['documentReleasedBy'])->toBe('admin')->and($saved['receivedAt'])->toBe($q['receivedAt']);
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$f['headers'])->assertConflict();
+});
+it('does not overwrite existing release evidence when records need review',function($integrated){
+ $f=physicalLifecycleFixture();config(['services.appointment_lifecycle_integration'=>$integrated]);$q=$f['queue'];$path='/api/service-records/'.$q['transactionId'].'/pickup';$this->patchJson($path,['status'=>'Ready'],$f['headers'])->assertOk();
+ $row=DB::table('shared_transactions')->where('id',$q['transactionId'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$saved['documentReleasedAt']='2026-10-13T02:01:00+00:00';DB::table('shared_transactions')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($saved))]);
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$f['headers'])->assertConflict();$after=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$row->id)->value('payload')),true);expect($after['documentReleasedAt'])->toBe($saved['documentReleasedAt'])->and($after['pickupStatus'])->toBe('Ready');
+})->with([false,true]);
+it('allows actual readiness directly from pending without inventing preparation',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$h=appointmentHeaders();DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);$q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');
+ $path='/api/service-records/'.$q['transactionId'].'/pickup';$this->patchJson($path,['status'=>'Ready'],$h)->assertOk();$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();expect($life->status)->toBe('For Release')->and(array_column(json_decode($life->history,true),'from'))->toBe(['Pending']);
+ expect(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+});
+it('retains pickup identity through a claiming appointment and releases only after identity confirmation',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$path='/api/service-records/'.$q['transactionId'].'/pickup';$this->patchJson($path,['status'=>'Ready'],$h)->assertOk();
+ $pickup=$this->postJson('/api/visits/'.$q['visitId'].'/pickup',[],$f['visitor'])->assertCreated()->json('queue');$follow=$this->postJson('/api/queue/'.$pickup['id'].'/follow-up',['reason'=>'Schedule document pickup','returnMode'=>'appointment'],$h)->assertOk()->json('appointment');
+ expect($follow['requestReference'])->toBe($q['visitId'])->and($follow['assignmentKey'])->toBe($q['assignmentKey'])->and($follow['pickupTransactionId'])->toBe($q['transactionId']);
+ $follow=$this->patchJson('/api/appointments/'.$follow['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>$follow['revision']],$h)->assertOk()->json('appointment');
+ $this->postJson('/api/visits/'.$q['visitId'].'/pickup',[],$f['visitor'])->assertOk()->assertJsonPath('queue.id',$pickup['id']);
+ $this->patchJson('/api/appointments/'.$follow['id'],['date'=>'2026-10-13','time'=>'11:30','revision'=>$follow['revision']],$h)->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 11:30','Asia/Manila'));$h=appointmentHeaders();
+ $this->postJson('/api/appointments/'.$follow['id'].'/check-in',[],$h)->assertOk()->assertJsonPath('queue.pickupTransactionId',$q['transactionId']);
+ expect(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+ $path='/api/queue/'.$pickup['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$checks=$path.'/requirements';
+ $d=['serviceKey'=>$pickup['serviceKey'],'requirement'=>'Document claimed','checked'=>true,'identityCheck'=>'Student ID checked'];$this->patchJson($checks,$d,$h)->assertConflict();
+ $this->patchJson($checks,['serviceKey'=>$pickup['serviceKey'],'requirement'=>'Identity verified','checked'=>true],$h)->assertOk();
+ DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->update(['staff_id'=>'other']);
+ $this->patchJson($checks,$d,$h)->assertOk();$this->patchJson($checks,$d,$h)->assertOk();
+ $life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);
+ $claimAppointment=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$follow['id'])->value('payload')),true);$pickupQueue=\App\Support\QueueData::read(DB::table('queues')->where('id',$pickup['id'])->value('portal_payload'));
+ expect($life->status)->toBe('Completed')->and(count(json_decode($life->history,true)))->toBe(3)->and($saved['documentReleasedBy'])->toBe('admin')->and($claimAppointment['requestStatus'])->toBe('Completed')->and($pickupQueue['requestStatus'])->toBe('Completed')->and(DB::table('shared_transactions')->count())->toBe(1);
+});
+it('rolls back readiness after a failed original queue write',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];DB::statement("CREATE TRIGGER fail_ready_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->patchJson('/api/service-records/'.$q['transactionId'].'/pickup',['status'=>'Ready'],$f['headers'])->assertStatus(500);
+ $record=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);
+ $appointment=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$f['appointment']['id'])->value('payload')),true);
+ expect($record['pickupStatus'])->toBe('Preparing')->and($record['requestStatus'])->toBe('In Progress')->and($appointment['requestStatus'])->toBe('In Progress')->and(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('In Progress');
+});
+it('does not change the transaction when a claiming appointment is cancelled or missed',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$this->patchJson('/api/service-records/'.$q['transactionId'].'/pickup',['status'=>'Ready'],$h)->assertOk();
+ $pickup=$this->postJson('/api/visits/'.$q['visitId'].'/pickup',[],$f['visitor'])->assertCreated()->json('queue');$a=$this->postJson('/api/queue/'.$pickup['id'].'/follow-up',['reason'=>'Schedule document pickup','returnMode'=>'appointment'],$h)->assertOk()->json('appointment');
+ $a=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>$a['revision']],$h)->assertOk()->json('appointment');
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 12:30','Asia/Manila'));$this->artisan('appointments:no-shows')->assertSuccessful();
+ expect(DB::table('shared_appointments')->where('id',$a['id'])->value('status'))->toBe('No-show')->and(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+ $h=appointmentHeaders();$this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'appointment'],$h)->assertOk();
+ expect(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+});
+it('protects confidential pickup release and rolls back failed releases',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$path='/api/service-records/'.$q['transactionId'].'/pickup';$this->patchJson($path,['status'=>'Ready'],$h)->assertOk();
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['confidential']=true;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);$this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>$q['transactionId'],'code'=>$q['visitId'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$q['transactionId'].':view',true,300);
+ DB::statement("CREATE TRIGGER fail_release_record BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");$this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertStatus(500);
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);
+ expect($saved['requestStatus'])->toBe('For Release')->and($saved['pickupStatus'])->toBe('Ready')->and($saved['documentReleasedAt']??null)->toBeNull()->and(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+});
+it('rolls back pickup checklist release when a linked record write fails',function(){
+ $f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$this->patchJson('/api/service-records/'.$q['transactionId'].'/pickup',['status'=>'Ready'],$h)->assertOk();
+ $pickup=$this->postJson('/api/visits/'.$q['visitId'].'/pickup',[],$f['visitor'])->assertCreated()->json('queue');$path='/api/queue/'.$pickup['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ $checks=$path.'/requirements';$this->patchJson($checks,['serviceKey'=>$pickup['serviceKey'],'requirement'=>'Identity verified','checked'=>true],$h)->assertOk();
+ DB::statement("CREATE TRIGGER fail_pickup_record BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");$this->patchJson($checks,['serviceKey'=>$pickup['serviceKey'],'requirement'=>'Document claimed','checked'=>true,'identityCheck'=>'Student ID checked'],$h)->assertStatus(500);
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);$queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$pickup['id'])->value('portal_payload'));
+ expect($saved['pickupStatus'])->toBe('Ready')->and($saved['requestStatus'])->toBe('For Release')->and($queue['pickupClaimed']??false)->toBeFalse()->and(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
 });
 it('handles a verified document pickup without creating a second transaction',function(){
  Schema::table('queues',fn(Blueprint $table)=>$table->dropColumn('updated_at'));
@@ -324,8 +476,8 @@ it('handles a verified document pickup without creating a second transaction',fu
  $this->getJson('/api/visits/'.$pickup['visitId'],$visitor)->assertOk()->assertJsonPath('queue.pickupStatus','Claimed');
  $this->patchJson($checks,['serviceKey'=>$pickup['serviceKey'],'requirement'=>'Document claimed','checked'=>false],$staff)->assertConflict();
  $this->patchJson('/api/queue/'.$pickup['id'],['status'=>'Completed'],$staff)->assertOk();
- $this->postJson('/api/queue/'.$q['id'].'/feedback',['rating'=>5],$visitor)->assertOk();
- $this->postJson('/api/queue/'.$pickup['id'].'/feedback',['rating'=>5],$visitor)->assertConflict();
+ $this->postJson('/api/queue/'.$q['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],$visitor)->assertOk();
+ $this->postJson('/api/queue/'.$pickup['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],$visitor)->assertConflict();
  $this->getJson('/api/visits/'.$q['visitId'],$visitor)->assertOk()->assertJsonPath('queue.feedback.rating',5);
  $this->getJson('/api/service-records',$staff)->assertOk()->assertJsonPath('transactions.0.pickupVisit.status','Completed')->assertJsonPath('transactions.0.pickupStatus','Claimed');
  expect(DB::table('shared_transactions')->count())->toBe(1);
@@ -395,6 +547,115 @@ it('allows staff to retry a failed soft copy and clears failure after a delivery
  $jobs=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class);$jobs->last()->failed(new \RuntimeException('Fixture failure'));
  $this->patchJson($delivery,['format'=>'hard'],$visitor)->assertOk()->assertJsonMissingPath('queue.digitalDeliveryStatus');
  $this->patchJson($delivery,['format'=>'digital'],$visitor)->assertOk()->assertJsonMissingPath('queue.digitalDeliveryStatus');
+});
+function digitalDeliveryFixture(bool $integrated): array {
+ \Illuminate\Support\Facades\Queue::fake();
+ if($integrated){$f=physicalLifecycleFixture();$q=$f['queue'];$h=$f['headers'];$visitor=$f['visitor'];}
+ else {config(['services.appointment_lifecycle_integration'=>false]);$q=readyFlowVisit()['queue'];$h=appointmentHeaders();$visitor=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];$path='/api/queue/'.$q['id'];test()->patchJson($path,['status'=>'Called'],$h)->assertOk();test()->patchJson($path,['status'=>'Serving'],$h)->assertOk();test()->checkQueueRequirements($q['id'],$h);$q=test()->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');}
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
+ $record='/api/service-records/'.$q['transactionId'];test()->patchJson('/api/visits/'.$q['visitId'].'/delivery',['format'=>'digital'],$visitor)->assertOk();test()->patchJson($record.'/pickup',['status'=>'Ready'],$h)->assertOk();
+ $doc=['name'=>'document.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF")];
+ return compact('q','h','visitor','record','doc');
+}
+it('records digital sending without inferring service fulfillment in either switch setting',function($integrated){
+  $f=digitalDeliveryFixture($integrated);$q=$f['q'];$raw=fn()=>json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);$before=$raw();
+  $this->postJson($f['record'].'/digital-document',$f['doc'])->assertUnauthorized();$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertConflict();
+  $queued=$raw();expect($queued['requestStatus'])->toBe('For Release')->and($queued['digitalDeliveryStatus'])->toBe('Queued')->and($queued['digitalDeliveryInitiatedBy'])->toBe('admin')->and($queued['documentReadyAt'])->not->toBeEmpty();
+  $job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();\Illuminate\Support\Facades\Mail::shouldReceive('html')->once();$job->handle();$job->handle();$sent=$raw();
+  expect($sent['digitalDeliveryStatus'])->toBe('Sent')->and($sent['digitalDeliverySentAt'])->not->toBeEmpty()->and($sent['digitalDeliveryProcessingAt'])->not->toBeEmpty()->and($sent['requestStatus'])->toBe('For Release')->and($sent['serviceFulfilledAt']??null)->toBeNull()->and($sent['receivedAt'])->toBe($before['receivedAt'])->and($sent['artaSnapshot'])->toEqual($before['artaSnapshot'])->and($sent['assignmentKey'])->toBe($before['assignmentKey']);
+  if($integrated)expect(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('status'))->toBe('For Release');
+})->with([false,true]);
+it('marks an ambiguous digital send for review and blocks duplicate attempts',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('transport outcome unknown'));$job->handle();$job->handle();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ expect($saved['digitalDeliveryStatus'])->toBe('Uncertain')->and($saved['digitalDeliveryFailedAt'])->not->toBeEmpty()->and($saved['requestStatus'])->toBe('For Release')->and($saved['digitalDeliverySentAt']??null)->toBeNull();
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertConflict();$this->patchJson('/api/visits/'.$f['q']['visitId'].'/delivery',['format'=>'hard'],$f['visitor'])->assertConflict();
+});
+it('does not resend when delivery succeeded but its database update fails',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andReturnUsing(function(){DB::statement("CREATE TRIGGER fail_digital_finish BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");});
+ try{$job->handle();$this->fail('Expected a database failure');}catch(\Illuminate\Database\QueryException $e){}
+ DB::statement('DROP TRIGGER fail_digital_finish');$job->handle();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ expect($saved['digitalDeliveryStatus'])->toBe('Processing')->and($saved['digitalDeliverySentAt']??null)->toBeNull()->and($saved['requestStatus'])->toBe('For Release');
+});
+it('rejects an old delivery job after a safe pre-send failure and retry',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$old=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();$old->failed(new \RuntimeException('Worker failed before sending'));
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$new=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once();$old->failed(new \RuntimeException('Late failure'));$old->handle();$new->handle();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ expect($saved['digitalDeliveryStatus'])->toBe('Sent')->and($saved['digitalDeliveryAttemptId'])->toBe($new->attemptId)->and($saved['requestStatus'])->toBe('For Release')->and(array_column($saved['digitalDeliveryHistory'],'status'))->toBe(['Queued','Failed','Queued','Processing','Sent']);
+});
+it('does not send if the authoritative lifecycle changes before delivery',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ DB::table('transaction_lifecycles')->where('assignment_key',$f['q']['assignmentKey'])->update(['status'=>'Cancelled']);\Illuminate\Support\Facades\Mail::shouldReceive('html')->never();$job->handle();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);expect($saved['digitalDeliveryStatus'])->toBe('Uncertain')->and($saved['digitalDeliverySentAt']??null)->toBeNull();
+});
+it('flags conflicting delivery records without sending or overwriting either status',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ $row=DB::table('queues')->where('id',$f['q']['id'])->first();$queue=\App\Support\QueueData::read($row->portal_payload);$queue['digitalDeliveryStatus']='Sent';DB::table('queues')->where('id',$row->id)->update(['portal_payload'=>\App\Support\QueueData::write($queue)]);
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->never();$job->handle();$record=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ expect($record['digitalDeliveryStatus'])->toBe('Queued')->and(\App\Support\QueueData::read(DB::table('queues')->where('id',$row->id)->value('portal_payload'))['digitalDeliveryStatus'])->toBe('Sent')->and(DB::table('system_audit')->where('action','Digital document delivery needs review')->count())->toBe(1);
+});
+it('keeps confidential digital documents restricted to authorized staff',function(){
+ $f=digitalDeliveryFixture(true);$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['confidential']=true;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertForbidden();\Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendDigitalDocument::class);
+});
+it('records the initiating Admin without changing the assigned personnel',function(){
+ $f=digitalDeliveryFixture(true);DB::table('personnel_assignments')->where('id',$f['q']['assignmentKey'])->update(['staff_id'=>'other']);
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ $reference=DB::table('transaction_lifecycles')->where('assignment_key',$f['q']['assignmentKey'])->value('reference');
+ expect($saved['digitalDeliveryInitiatedBy'])->toBe('admin')->and($saved['digitalDeliveryReference'])->toBe($reference)->and(DB::table('personnel_assignments')->where('id',$f['q']['assignmentKey'])->value('staff_id'))->toBe('other')->and(DB::table('system_audit')->where('action','Queued digital document delivery')->where('target',$reference)->count())->toBe(1);
+});
+it('rolls back digital delivery initiation when the linked queue write fails',function(){
+ $f=digitalDeliveryFixture(true);DB::statement("CREATE TRIGGER fail_digital_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertStatus(500);$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);
+ expect($saved['digitalDeliveryStatus']??null)->toBeNull()->and($saved['requestStatus'])->toBe('For Release');\Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendDigitalDocument::class);
+});
+function digitalReviewInput(array $record,string $action): array {return ['action'=>$action,'status'=>$record['digitalDeliveryStatus'],'attempt'=>$record['digitalDeliveryAttemptId']??null,'reason'=>'Verified office records','evidence'=>'Mail log reference 12345','confirmed'=>true,'eventAt'=>now()->toIso8601String()];}
+function digitalReviewRecord(array $f): array {return json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$f['q']['transactionId'])->value('payload')),true);}
+it('records evidenced digital service fulfillment without assuming receipt in either lifecycle setting',function($integrated){
+ $f=digitalDeliveryFixture($integrated);$original=digitalReviewRecord($f);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();\Illuminate\Support\Facades\Mail::shouldReceive('html')->once();$job->handle();$sent=digitalReviewRecord($f);$path=$f['record'].'/digital-reconciliation';$data=digitalReviewInput($sent,'fulfill');
+ $this->postJson($path,$data)->assertUnauthorized();$bad=$data;$bad['evidence']='';$this->postJson($path,$bad,$f['h'])->assertUnprocessable();$this->postJson($path,$data,$f['h'])->assertOk();$this->postJson($path,$data,$f['h'])->assertConflict();$saved=digitalReviewRecord($f);
+ expect($saved['requestStatus'])->toBe('Completed')->and($saved['serviceFulfilledAt'])->not->toBeEmpty()->and($saved['digitalDeliveryReceivedAt']??null)->toBeNull()->and($saved['receivedAt'])->toBe($original['receivedAt'])->and($saved['artaSnapshot'])->toEqual($original['artaSnapshot'])->and($saved['assignmentKey'])->toBe($original['assignmentKey'])->and(end($saved['digitalDeliveryHistory'])['actorId'])->toBe('admin');
+ if($integrated)expect(DB::table('transaction_lifecycles')->where('assignment_key',$saved['assignmentKey'])->value('status'))->toBe('Completed');
+})->with([false,true]);
+it('rejects digital fulfillment earlier than the verified transmission timestamp',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::now()->addMinutes(5));\Illuminate\Support\Facades\Mail::shouldReceive('html')->once();$job->handle();$sent=digitalReviewRecord($f);$sentAt=\Carbon\CarbonImmutable::parse($sent['digitalDeliverySentAt']);
+ \Carbon\CarbonImmutable::setTestNow($sentAt->addMinutes(5));$path=$f['record'].'/digital-reconciliation';$data=digitalReviewInput($sent,'fulfill');$data['eventAt']=$sentAt->subMinute()->toIso8601String();
+ $this->postJson($path,$data,$f['h'])->assertUnprocessable();
+ $unchanged=digitalReviewRecord($f);expect($unchanged['requestStatus'])->toBe('For Release')->and($unchanged['serviceFulfilledAt']??null)->toBeNull()->and($unchanged['digitalDeliverySentAt'])->toBe($sent['digitalDeliverySentAt']);
+ $data['eventAt']=$sentAt->addSecond()->toIso8601String();$this->postJson($path,$data,$f['h'])->assertOk();$saved=digitalReviewRecord($f);
+ expect($saved['requestStatus'])->toBe('Completed')->and($saved['serviceFulfilledAt'])->toBe($data['eventAt']);
+});
+it('reconciles an uncertain send using evidence without inventing its transmission time',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();\Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('Ambiguous'));$job->handle();
+ $record=digitalReviewRecord($f);$data=digitalReviewInput($record,'sent');$data['eventAt']=null;$path=$f['record'].'/digital-reconciliation';$this->postJson($path,$data,$f['h'])->assertOk();$this->postJson($path,$data,$f['h'])->assertConflict();$saved=digitalReviewRecord($f);
+ expect($saved['digitalDeliveryStatus'])->toBe('Sent')->and($saved['digitalDeliverySentAt']??null)->toBeNull()->and($saved['digitalDeliverySentVerifiedAt'])->not->toBeEmpty()->and($saved['requestStatus'])->toBe('For Release');
+ $this->getJson('/api/visits/'.$f['q']['visitId'],$f['visitor'])->assertOk()->assertJsonMissing(['evidence'=>'Mail log reference 12345'])->assertJsonMissing(['reason'=>'Verified office records']);
+ $receipt=digitalReviewInput($saved,'receipt');$this->postJson($path,$receipt,$f['h'])->assertOk();expect(digitalReviewRecord($f)['digitalDeliveryReceivedAt'])->not->toBeEmpty();
+});
+it('invalidates an undispatched or delayed queued job before preparing a retry',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$old=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();$record=digitalReviewRecord($f);$this->postJson($f['record'].'/digital-reconciliation',digitalReviewInput($record,'retry'),$f['h'])->assertOk();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->never();$old->handle();$saved=digitalReviewRecord($f);expect($saved['digitalDeliveryStatus'])->toBe('Failed')->and($saved['digitalDeliveryAttemptId'])->not->toBe($old->attemptId)->and($saved['requestStatus'])->toBe('For Release');
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();
+ $this->getJson('/api/visits/'.$f['q']['visitId'],$f['visitor'])->assertOk()->assertJsonMissing(['evidence'=>'Mail log reference 12345']);
+});
+it('requires an interrupted worker to stop before evidence-based review and retry',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andReturnUsing(function(){DB::statement("CREATE TRIGGER fail_reconcile_finish BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");});try{$job->handle();}catch(\Illuminate\Database\QueryException $e){}DB::statement('DROP TRIGGER fail_reconcile_finish');
+ $data=digitalReviewInput(digitalReviewRecord($f),'retry');$path=$f['record'].'/digital-reconciliation';$this->postJson($path,$data,$f['h'])->assertConflict();CarbonImmutable::setTestNow(CarbonImmutable::now()->addMinutes(11));$this->postJson($path,$data,$f['h'])->assertOk();expect(digitalReviewRecord($f)['digitalDeliveryStatus'])->toBe('Failed');
+});
+it('protects confidential delivery reconciliation and rolls back failed updates',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$data=digitalReviewInput(digitalReviewRecord($f),'retry');$path=$f['record'].'/digital-reconciliation';$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['confidential']=true;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $this->postJson($path,$data,$f['h'])->assertForbidden();DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>$f['q']['transactionId'],'code'=>$f['q']['visitId'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$f['q']['transactionId'].':view',true,300);
+ DB::statement("CREATE TRIGGER fail_reconcile_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");$this->postJson($path,$data,$f['h'])->assertStatus(500);expect(digitalReviewRecord($f)['digitalDeliveryStatus'])->toBe('Queued')->and(DB::table('system_audit')->where('action','Digital delivery reconciled')->count())->toBe(0);
+});
+it('restricts digital reconciliation to authenticated active Admin accounts',function(){
+ $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$data=digitalReviewInput(digitalReviewRecord($f),'retry');$path=$f['record'].'/digital-reconciliation';
+ $this->postJson($path,$data)->assertUnauthorized();DB::table('staff_users')->insert(['id'=>'super-test','full_name'=>'Super','role'=>'SUPER_ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true,'confidential_access'=>false]);$super=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','super-test')->first())];$this->postJson($path,$data,$super)->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['is_active'=>false]);$this->postJson($path,$data,$f['h'])->assertUnauthorized();expect(digitalReviewRecord($f)['digitalDeliveryStatus'])->toBe('Queued');
 });
 it('keeps check-in, service and completion times consistent across visitor log and reports',function(){
  $q=readyFlowVisit()['queue'];$staff=appointmentHeaders();$path='/api/queue/'.$q['id'];
@@ -519,7 +780,7 @@ it('records transfer stages and keeps the appointment service aligned',function(
  $r=readyFlowVisit();$q=$r['queue'];$path='/api/queue/'.$q['id'];$h=appointmentHeaders();
  $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:40','Asia/Manila'));
- $this->patchJson($path,['status'=>'Waiting','serviceKey'=>'student_id'],$h)->assertOk()->assertJsonPath('queue.serviceHistory.0.serviceKey','good_moral')->assertJsonPath('queue.serviceHistory.0.outcome','Transferred')->assertJsonPath('queue.servingAt',null);
+ $this->patchJson($path,['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Visitor requested correction','transferRevision'=>0],$h)->assertOk()->assertJsonPath('queue.serviceHistory.0.serviceKey','good_moral')->assertJsonPath('queue.serviceHistory.0.outcome','Transferred')->assertJsonPath('queue.servingAt',null);
  $this->getJson('/api/appointments', $h)->assertJsonPath('appointments.0.service','Student ID-Related Requests');
  $log=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_visitor_log')->value('payload')),true);
  expect($log['timeOut'])->toBeNull();expect($log['serviceHistory'][0]['serviceKey'])->toBe('good_moral');
@@ -612,7 +873,7 @@ it('marks a recovered but missed booking as no-show and allows another reschedul
 });
 it('records why a visit was not served without creating a completed transaction',function(){
  $q=readyFlowVisit()['queue'];
- $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','closureReason'=>'Visitor left before service.'],appointmentHeaders())->assertOk()->assertJsonPath('queue.closureReason','Visitor left before service.');
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','closureReason'=>'Visitor left before service.'],appointmentHeaders())->assertOk()->assertJsonPath('queue.closureReason','Visitor left before service.')->assertJsonPath('queue.requestStatus','Pending')->assertJsonPath('queue.cancelledBy','Admin')->assertJsonPath('queue.cancelledByName','Admin');
  expect(DB::table('shared_transactions')->count())->toBe(0);expect(DB::table('shared_visitor_log')->count())->toBe(1);
  $log=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_visitor_log')->value('payload')),true);expect($log['timeOut'])->not->toBeNull();
 });
@@ -678,14 +939,31 @@ it('checks in once and completes log and transaction together',function(){
 });
 it('cancels requests and prevents check-in after cancellation',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');$v=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
- $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],$v)->assertOk();
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],$v)->assertOk()->assertJsonPath('status','Cancelled');
  $this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertConflict();
 });
 it('reuses submission keys instead of creating duplicate requests on retry',function(){
  $d=appointmentInput();$d['submissionKey']=(string)\Illuminate\Support\Str::uuid();
  $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
- $this->verifiedPostJson('/api/appointments',$d)->assertCreated()->assertJsonPath('appointment.id',$a['id']);
- expect(DB::table('shared_appointments')->count())->toBe(1);
+ $this->verifiedPostJson('/api/appointments',$d)->assertCreated()->assertJsonPath('appointment.id',$a['id'])->assertJsonPath('ticketEmailStatus','queued');
+ expect(DB::table('shared_appointments')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->count())->toBe(1);
+});
+it('sends a queued appointment pass as an attachment and records delivery',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ expect(DB::table('notification_outbox')->where('kind','appointment-ticket')->value('status'))->toBe('sent');
+ $messages=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages();
+ $message=$messages->last()->getOriginalMessage();
+ $attachment=$message->getAttachments()[0];expect(array_values($message->getTo())[0]->getAddress())->toBe('student@gmail.com')->and($message->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-'.$a['requestReference'].'-ticket.pdf')->and($attachment->getContentType())->toBe('application/pdf')->and($attachment->getBody())->toStartWith('%PDF-1.4')->toContain($a['requestReference'],'Pending approval','AWAITING SCHEDULE CONFIRMATION');
+});
+it('keeps a saved appointment when ticket email delivery fails',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ DB::table('notification_outbox')->where('kind','request-received')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('Synthetic mail transport failure'));
+ $this->artisan('notifications:send')->assertSuccessful();
+ expect(DB::table('shared_appointments')->where('id',$a['id'])->exists())->toBeTrue()->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->value('status'))->toBe('pending');
 });
 it('protects chat ownership and rejects forged chat tokens',function(){
  \Illuminate\Support\Facades\Queue::fake();
@@ -740,11 +1018,11 @@ it('allows feedback once only after completion and for the correct visitor',func
  $q=['id'=>'feedback-q','visitId'=>'VIS-FEEDBACK','email'=>'student@gmail.com','name'=>'Student','status'=>'Completed'];
  DB::table('queues')->insert(['id'=>$q['id'],'queue_number'=>'G-001','visitor_type'=>'Student','service_label_text'=>'Good Moral','source'=>'Walk-in','status'=>'Completed','visit_id'=>$q['visitId'],'email_hash'=>\App\Support\EmailIndex::key($q['email']),'portal_payload'=>\App\Support\QueueData::write($q)]);
  $path='/api/queue/'.$q['id'].'/feedback';
- $this->postJson($path,['rating'=>5])->assertUnauthorized();
- $this->postJson($path,['rating'=>5],['X-Visitor-Token'=>VisitorAccess::token('wrong@gmail.com')])->assertForbidden();
+ $this->postJson($path,['quality'=>5,'timeliness'=>5,'courtesy'=>5])->assertUnauthorized();
+ $this->postJson($path,['quality'=>5,'timeliness'=>5,'courtesy'=>5],['X-Visitor-Token'=>VisitorAccess::token('wrong@gmail.com')])->assertForbidden();
  $v=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
- $this->postJson($path,['rating'=>5,'comment'=>'Helpful office'],$v)->assertOk();
- $this->postJson($path,['rating'=>1],$v)->assertConflict();
+ $this->postJson($path,['quality'=>5,'timeliness'=>5,'courtesy'=>5,'comment'=>'Helpful office'],$v)->assertOk();
+ $this->postJson($path,['quality'=>1,'timeliness'=>1,'courtesy'=>1],$v)->assertConflict();
 });
 it('allows a new visit while feedback remains available',function(){
  $q=['id'=>'feedback-gate','visitId'=>'VIS-GATE','email'=>'student@gmail.com','status'=>'Completed'];
@@ -753,7 +1031,7 @@ it('allows a new visit while feedback remains available',function(){
  $this->getJson('/api/feedback-required')->assertUnauthorized();
  $this->getJson('/api/feedback-required',$headers)->assertOk()->assertJsonPath('pending.visitId',$q['visitId']);
  $this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated();
- $this->postJson('/api/queue/'.$q['id'].'/feedback',['rating'=>5],$headers)->assertOk();
+ $this->postJson('/api/queue/'.$q['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],$headers)->assertOk();
  $this->getJson('/api/feedback-required',$headers)->assertOk()->assertJsonPath('pending',null);
 });
 it('imports legacy records without overwriting existing records and refuses unsafe files',function(){
@@ -775,7 +1053,7 @@ it('accepts feedback from a scoped visit token without requiring another Gmail v
  DB::table('queues')->where('id',$q['id'])->update(['status'=>'Completed','portal_payload'=>\App\Support\QueueData::write($q)]);
  $visitor=VisitorAccess::token($q['email']);$session=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($visitor),true)['session'];
  $token=\Illuminate\Support\Facades\Crypt::encryptString(json_encode(['purpose'=>'visit','visitId'=>$q['visitId'],'expires'=>time()+3600,'session'=>$session]));
- $this->postJson('/api/queue/'.$q['id'].'/feedback',['rating'=>5],['X-Visit-Token'=>$token])->assertOk();
+ $this->postJson('/api/queue/'.$q['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],['X-Visit-Token'=>$token])->assertOk();
 });
 it('protects private WebSocket subscriptions and excludes personal records from socket messages',function(){
  config(['reverb.public.host'=>'updates.example.com','reverb.public.port'=>443,'reverb.public.scheme'=>'wss']);
@@ -799,7 +1077,7 @@ it('audits the appointment lifecycle once per change and records rejected visito
  expect(DB::table('system_audit')->where('action','Appointment checked in')->count())->toBe(1);
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 11:00','Asia/Manila'));
  foreach(['Called','Serving','Completed','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],appointmentHeaders());$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],appointmentHeaders())->assertOk();}
- expect(DB::table('system_audit')->where('action','Service completed')->count())->toBe(1);
+ expect(DB::table('system_audit')->where('action','Visit completed')->count())->toBe(1);
  expect(DB::table('system_audit')->where('action','Service started')->count())->toBe(1);
  $count=DB::table('system_audit')->count();$this->getJson('/api/queue',appointmentHeaders())->assertOk();expect(DB::table('system_audit')->count())->toBe($count);
 });
@@ -975,7 +1253,7 @@ it('cancels a pending feedback reminder after feedback is submitted',function(){
  $result=readyFlowVisit('good_moral');$q=$result['queue'];$headers=appointmentHeaders();
  foreach(['Called','Serving','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],$headers);$q=$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],$headers)->assertOk()->json('queue');}
  expect(DB::table('notification_outbox')->where('visit_id',$q['visitId'])->where('kind','feedback-required')->count())->toBe(1);
- $this->postJson('/api/queue/'.$q['id'].'/feedback',['rating'=>5],['X-Visitor-Token'=>VisitorAccess::token($q['email'])])->assertOk();
+ $this->postJson('/api/queue/'.$q['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],['X-Visitor-Token'=>VisitorAccess::token($q['email'])])->assertOk();
  DB::table('notification_outbox')->where('kind','feedback-required')->update(['send_at'=>now()->subMinute()]);
  DB::table('notification_outbox')->where('kind','!=','feedback-required')->where('status','pending')->update(['status'=>'sent']);
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
@@ -1043,9 +1321,9 @@ it('issues the Visit ID only on scheduling and preserves the request reference',
  $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.visitId',$booked['visitId']);
  $rescheduled=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>1],appointmentHeaders())->assertOk()->json('appointment');
  expect($rescheduled['visitId'])->toBe($booked['visitId']);
- $email=\App\Support\OfficeMail::html('Appointment confirmation','');
- expect($email)->not->toContain('ticket-v2','ticket-number');
- \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendVisitTicket::class);
+ $ticketMail=DB::table('notification_outbox')->where('kind','appointment-ticket')->first();
+ $decrypted=\App\Support\PrivateNotification::read($ticketMail);
+ expect($decrypted['recipient'])->toBe('student@gmail.com')->and($decrypted['body'])->toContain('This is not a confirmed appointment')->and($decrypted['attachment']['name'])->toBe('UniServe-'.$a['requestReference'].'-ticket.pdf')->and($decrypted['attachment']['mime'])->toBe('application/pdf')->and($decrypted['attachment']['content'])->toStartWith('%PDF-1.4')->toContain($a['requestReference'],'AWAITING SCHEDULE CONFIRMATION','Pending approval');
 });
 
 it('still finds existing eight-character appointment references',function(){
@@ -1141,4 +1419,641 @@ it('matches document reviews only to requirements listed for the appointment ser
  $this->patchJson($path,['status'=>'Accepted','requirement'=>'Invented requirement','revision'=>0],appointmentHeaders())->assertUnprocessable();
  $this->patchJson($path,['status'=>'Accepted','requirement'=>'Valid School ID','revision'=>0],appointmentHeaders())->assertOk()->assertJsonPath('appointment.attachments.0.review.requirement','Valid School ID');
  $this->patchJson($path,['status'=>'Needs correction','reason'=>'Bring a readable copy.','revision'=>1],appointmentHeaders())->assertOk()->assertJsonPath('appointment.attachments.0.review.requirement','Valid School ID');
+});
+it('applies student ID appointment times and protects existing bookings', function () {
+ $cfg=\App\Support\OfficeCalendar::get();$cfg['officersOnDuty']=['Maria Santos'];$cfg['studentIdSlots']=['11:00'];
+ $payload=['calendar'=>$cfg,'effects'=>['affected'=>0,'decision'=>'keep']];
+ $this->putJson('/api/calendar',$payload)->assertUnauthorized();
+ $this->putJson('/api/calendar',$payload,appointmentHeaders())->assertOk()->assertJsonPath('calendar.officersOnDuty.0','Maria Santos');
+ $d=appointmentInput();$query=['date'=>$d['date'],'office'=>$d['office']];
+ $idSlots=$this->getJson('/api/appointment-slots?'.http_build_query($query+['serviceKey'=>'student_id']))->assertOk()->json('slots');
+ expect($idSlots)->toBe(['11:00']);
+ expect($this->getJson('/api/appointment-slots?'.http_build_query($query+['serviceKey'=>'good_moral']))->assertOk()->json('slots'))->toContain('11:30');
+ DB::table('service_catalog')->where('key','student_id')->update(['payload'=>json_encode(['appointmentRequirements'=>[]])]);
+ $d['serviceKey']='student_id';$d['attachments']=[];$d['time']='11:30';
+ $this->verifiedPostJson('/api/appointments',$d)->assertConflict();
+ $d['time']='11:00';$this->verifiedPostJson('/api/appointments',$d)->assertCreated();
+ $cfg['revision']=1;$cfg['studentIdSlots']=['11:30'];
+ $this->putJson('/api/calendar',['calendar'=>$cfg,'effects'=>['affected'=>0,'decision'=>'keep']],appointmentHeaders())->assertConflict();
+});
+it('verifies and queues appointment notifications for Gmail, Outlook and student email',function(){
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ \Illuminate\Support\Facades\Queue::fake();
+ foreach(['person@gmail.com','person@outlook.com','person@iskolarngbayan.pup.edu.ph'] as $email){
+  $challenge=$this->postJson('/api/history/code',['email'=>$email])->assertOk()->json('challengeId');
+  $jobs=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendVerificationCode::class,fn($job)=>$job->challengeId===$challenge);
+  expect($jobs)->toHaveCount(1);
+  $token=$this->postJson('/api/history/verify',['challengeId'=>$challenge,'code'=>$jobs->first()->code])->assertOk()->json('visitorToken');
+  $input=appointmentInput();$input['type']='Student';$input['email']=$email;
+  $this->postJson('/api/appointments',$input,['X-Visitor-Token'=>$token])->assertCreated();
+  $notice=DB::table('notification_outbox')->where('kind','request-received')->orderByDesc('id')->first();
+  expect(\App\Support\PrivateNotification::read($notice)['recipient'])->toBe($email);
+ }
+});
+it('declines a pending appointment with a reason, releases its slot and notifies the visitor',function(){
+ $input=appointmentInput();$appointment=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $path='/api/appointments/'.$appointment['id'].'/decline';
+ $this->postJson($path,['reason'=>'Schedule unavailable','revision'=>0])->assertUnauthorized();
+ $this->postJson($path,['reason'=>'Schedule unavailable','revision'=>0],appointmentHeaders())->assertOk()->assertJsonPath('appointment.status','Declined');
+ $this->postJson($path,['reason'=>'Schedule unavailable','revision'=>0],appointmentHeaders())->assertConflict();
+ $slots=$this->getJson('/api/appointment-slots?'.http_build_query(['date'=>$input['date'],'office'=>$input['office']]))->assertOk()->json('slots');expect($slots)->toContain($input['time']);
+ expect(DB::table('notification_outbox')->where('kind','appointment-declined')->count())->toBe(1);
+});
+it('sends decline and compliance updates outside office hours and recovers previously paused messages',function(){
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-19 22:00','Asia/Manila'));
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ foreach(['appointment-declined'=>'paused','request-compliance'=>'pending'] as $kind=>$status){
+  DB::table('notification_outbox')->insert(\App\Support\PrivateNotification::fields('student@gmail.com','Original subject','Please check your request.')+['visit_id'=>'APT-'.$kind,'scheduled_at'=>now()->subMinute(),'send_at'=>now()->subMinute(),'kind'=>$kind,'status'=>$status,'dedup_key'=>hash('sha256',$kind),'actor_id'=>'system','created_at'=>now(),'updated_at'=>now()]);
+ }
+ $subjects=[];
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->twice()->andReturnUsing(function($html,$callback)use(&$subjects){
+  $message=new class($subjects){public function __construct(private array &$subjects){} public function to($recipient){return $this;} public function subject($subject){$this->subjects[]=$subject;return $this;}};
+  $callback($message);
+ });
+ $this->artisan('notifications:send')->assertSuccessful();
+ expect($subjects)->toContain('Appointment declined','Action required: request awaiting compliance');
+ expect(DB::table('notification_outbox')->whereIn('kind',['appointment-declined','request-compliance'])->where('status','sent')->count())->toBe(2);
+});
+it('allows an invalid document to be replaced after staff review',function(){
+ $input=appointmentInput();$appointment=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $path='/api/appointments/'.$appointment['id'].'/documents/0';
+ $this->patchJson($path,['status'=>'Invalid','reason'=>'Upload a valid document','revision'=>0],appointmentHeaders())->assertOk()->assertJsonPath('appointment.attachments.0.review.status','Invalid');
+ $replacement=['name'=>'replacement.pdf','dataUrl'=>$input['attachments'][0]['dataUrl'],'revision'=>1];
+ $this->putJson($path,$replacement,['X-Visitor-Token'=>VisitorAccess::token($input['email'])])->assertOk()->assertJsonPath('appointment.attachments.0.review.status','Pending review');
+});
+it('marks a missing requirement and clears it when the verified visitor submits that file',function(){
+ $input=appointmentInput();$appointment=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$appointment['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['attachments']=[];
+ DB::table('shared_appointments')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $path='/api/appointments/'.$row->id.'/missing-requirement';$data=['requirement'=>'Valid School ID','revision'=>0];
+ $this->postJson($path,$data)->assertUnauthorized();$this->postJson($path,$data,appointmentHeaders())->assertOk()->assertJsonPath('appointment.missingRequirements.0','Valid School ID');
+ $this->postJson('/api/appointments/'.$row->id.'/documents',['name'=>'id.pdf','dataUrl'=>$input['attachments'][0]['dataUrl'],'requirement'=>'Valid School ID','revision'=>1],['X-Visitor-Token'=>VisitorAccess::token($input['email'])])->assertOk()->assertJsonCount(0,'appointment.missingRequirements')->assertJsonPath('appointment.attachments.0.review.status','Pending review');
+});
+function requirementsLifecycleAppointment(): array {
+ config(['services.appointment_lifecycle_integration'=>true]);
+ $a=test()->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ DB::table('personnel_assignments')->insert(['id'=>$a['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+ return $a;
+}
+it('routes missing and partial soft-copy submissions through the original lifecycle',function(){
+ $a=requirementsLifecycleAppointment();$row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['attachments']=[];DB::table('shared_appointments')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $path='/api/appointments/'.$a['id'];$h=appointmentHeaders();$visitor=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
+ $this->postJson($path.'/missing-requirement',['requirement'=>'Valid School ID','revision'=>0],$h)->assertOk()->assertJsonPath('appointment.requestStatus','Awaiting Compliance');
+ $this->postJson($path.'/missing-requirement',['requirement'=>'Duly accomplished request form','revision'=>1],$h)->assertOk();
+ $pdf=appointmentInput()['attachments'][0]['dataUrl'];$d=['name'=>'id.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID','revision'=>2];
+ $this->postJson($path.'/documents',$d,$visitor)->assertOk()->assertJsonPath('appointment.requestStatus','Awaiting Compliance')->assertJsonPath('appointment.attachments.0.review.status','Pending review');
+ $this->postJson($path.'/documents',$d,$visitor)->assertConflict();
+ $d=['name'=>'form.pdf','dataUrl'=>$pdf,'requirement'=>'Duly accomplished request form','revision'=>3];$this->postJson($path.'/documents',$d,$visitor)->assertOk()->assertJsonPath('appointment.requestStatus','Under Review')->assertJsonPath('appointment.attachments.1.review.status','Pending review');
+ $life=DB::table('transaction_lifecycles')->where('assignment_key',$a['assignmentKey'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);
+ expect($life->reference)->toBe($a['requestReference'])->and(count(json_decode($life->history,true)))->toBe(2)->and($saved['receivedAt'])->toBe($a['receivedAt'])->and($saved['artaSnapshot'])->toEqual($a['artaSnapshot'])->and($saved['assignmentKey'])->toBe($a['assignmentKey']);
+ $this->patchJson($path.'/documents/0',['status'=>'Accepted','revision'=>4],$h)->assertOk();$this->patchJson($path.'/documents/1',['status'=>'Accepted','revision'=>5],$h)->assertOk()->assertJsonPath('appointment.requirementsVerification.complete',true)->assertJsonPath('appointment.requestStatus','Under Review');
+});
+it('allows authorized staff to assess documents without changing their assignment',function(){
+ $a=requirementsLifecycleAppointment();$path='/api/appointments/'.$a['id'].'/documents/0';$h=appointmentHeaders();$d=['status'=>'Invalid','reason'=>'Please submit a clear scan','revision'=>0];
+ DB::table('personnel_assignments')->where('id',$a['assignmentKey'])->update(['staff_id'=>'other']);
+ $this->patchJson($path,$d,$h)->assertOk()->assertJsonPath('appointment.requestStatus','Awaiting Compliance');
+ expect(DB::table('personnel_assignments')->where('id',$a['assignmentKey'])->value('staff_id'))->toBe('other');
+ $replacement=['name'=>'clear.pdf','dataUrl'=>appointmentInput()['attachments'][0]['dataUrl'],'revision'=>1];$this->putJson($path,$replacement,['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.requestStatus','Under Review')->assertJsonPath('appointment.attachments.0.review.status','Pending review');
+});
+it('enforces confidential access for requirements review',function(){
+ $a=requirementsLifecycleAppointment();$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['confidential']=true;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $path='/api/appointments/'.$a['id'].'/documents/0';$data=['status'=>'Accepted','revision'=>0];$this->patchJson($path,$data,appointmentHeaders())->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>'appointment:'.$a['id'],'code'=>$a['requestReference'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:appointment:'.$a['id'].':view',true,300);
+ $this->patchJson($path,$data,appointmentHeaders())->assertOk();
+});
+it('rolls back a missing requirement transition if the encrypted appointment write fails',function(){
+ $a=requirementsLifecycleAppointment();$row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['attachments']=[];DB::table('shared_appointments')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ DB::statement("CREATE TRIGGER fail_missing_requirement BEFORE UPDATE ON shared_appointments BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->postJson('/api/appointments/'.$a['id'].'/missing-requirement',['requirement'=>'Valid School ID','revision'=>0],appointmentHeaders())->assertStatus(500);
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);expect($saved['requestStatus'])->toBe('Pending')->and($saved['missingRequirements']??[])->toBe([]);
+});
+it('synchronizes requirements status with the linked queue and service record',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['attachments']=[];DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+ $record=['id'=>'T-requirements','code'=>'REC','requestStatus'=>'Pending','assignmentKey'=>$q['assignmentKey'],'receivedAt'=>$q['receivedAt'],'artaSnapshot'=>$q['artaSnapshot']];DB::table('shared_transactions')->insert(['id'=>$record['id'],'queue_id'=>$q['id'],'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($record)),'created_at'=>now(),'updated_at'=>now()]);
+ $this->postJson('/api/appointments/'.$a['id'].'/missing-requirement',['requirement'=>'Valid School ID','revision'=>$row->revision],appointmentHeaders())->assertOk();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$record['id'])->value('payload')),true);$queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();
+ expect($saved['requestStatus'])->toBe('Awaiting Compliance')->and($queue['requestStatus'])->toBe($saved['requestStatus'])->and($life->status)->toBe($saved['requestStatus'])->and($saved['receivedAt'])->toBe($record['receivedAt'])->and($saved['artaSnapshot'])->toEqual($record['artaSnapshot']);
+});
+
+it('tracks service request progress separately from a completed queue visit',function(){
+ $record=['id'=>'T-status','code'=>'TEST','service'=>'good_moral','status'=>'Completed','pickupStatus'=>'Preparing','visitId'=>'VIS-TEST'];
+ DB::table('shared_transactions')->insert(['id'=>'T-status','queue_id'=>'q-status','payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($record)),'created_at'=>now(),'updated_at'=>now()]);
+ $path='/api/service-records/T-status/request-status';$headers=appointmentHeaders();
+ $this->patchJson($path,['status'=>'Awaiting Compliance','revision'=>0],$headers)->assertUnprocessable();
+ $this->patchJson($path,['status'=>'Awaiting Compliance','reason'=>'Provide the signed form','revision'=>0],$headers)->assertOk();
+ $this->patchJson($path,['status'=>'In Progress','revision'=>0],$headers)->assertConflict();
+ $this->patchJson($path,['status'=>'Completed','revision'=>1],$headers)->assertConflict();
+ $this->patchJson($path,['status'=>'In Progress','revision'=>1],$headers)->assertOk();
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id','T-status')->value('payload')),true);
+ expect($saved['status'])->toBe('Completed')->and($saved['requestStatus'])->toBe('In Progress')->and($saved['requestStatusRevision'])->toBe(2);
+});
+
+function lifecycleRecordFixture(array $extra=[]): array {
+ $record=array_replace(['id'=>'T-life','code'=>'RECORD-1','service'=>'good_moral','status'=>'Completed','requestStatus'=>'Pending','requestStatusRevision'=>0,'assignmentKey'=>'queue:Q-life','visitId'=>'VIS-ORIGINAL','receivedAt'=>'2026-01-01T00:00:00Z','artaSnapshot'=>['type'=>'Simple'],'caseHistory'=>[['notes'=>'Earlier case note']]],$extra);
+ DB::table('shared_transactions')->insert(['id'=>'T-life','queue_id'=>'Q-life','payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($record)),'created_at'=>now(),'updated_at'=>now()]);
+ DB::table('personnel_assignments')->insert(['id'=>'queue:Q-life','staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+ return $record;
+}
+function lifecycleRecordSaved(): array {return json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id','T-life')->value('payload')),true);}
+it('records requirements and payment evidence with actual event times and rejects stale or duplicate writes',function($integrated){
+ config(['services.appointment_lifecycle_integration'=>$integrated]);$snapshot=['serviceKey'=>'good_moral','classification'=>'Simple','processingTime'=>3,'processingUnit'=>'Working Days','paymentRequirement'=>'required'];$original=lifecycleRecordFixture(['artaSnapshot'=>$snapshot]);$path='/api/service-records/T-life/arta-evidence';$d=['kind'=>'requirements','eventAt'=>'2026-10-13T01:00:00Z','evidence'=>'Received documents at counter','revision'=>0];
+ $this->postJson($path,$d)->assertUnauthorized();$this->postJson($path,$d,appointmentHeaders())->assertOk();$this->postJson($path,$d,appointmentHeaders())->assertConflict();$d['revision']=1;$this->postJson($path,$d,appointmentHeaders())->assertConflict();
+ $d['kind']='payment';$d['evidence']='Official receipt 123456';$this->postJson($path,$d,appointmentHeaders())->assertOk();$saved=lifecycleRecordSaved();expect($saved['artaEvidenceHistory'][0]['eventAt'])->toBe('2026-10-13T01:00:00+00:00')->and($saved['artaEvidenceHistory'][1]['kind'])->toBe('payment')->and($saved['artaEvidenceHistory'][1]['recordedBy'])->toBe('admin')->and($saved['receivedAt'])->toBe($original['receivedAt'])->and($saved['artaSnapshot'])->toBe($snapshot)->and($saved['assignmentKey'])->toBe($original['assignmentKey']);
+})->with([false,true]);
+it('rejects payment evidence for unverified and no-payment snapshots and protects confidential records',function($policy){
+ lifecycleRecordFixture(['service'=>'concern','artaSnapshot'=>['serviceKey'=>'concern','paymentRequirement'=>$policy]]);$d=['kind'=>'payment','eventAt'=>'2026-10-13T01:00:00Z','evidence'=>'Official receipt 123456','revision'=>0];$path='/api/service-records/T-life/arta-evidence';$this->postJson($path,$d,appointmentHeaders())->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>'T-life','code'=>'VIS-ORIGINAL','assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:T-life:view',true,300);
+ $this->postJson($path,$d,appointmentHeaders())->assertConflict();expect(lifecycleRecordSaved()['artaEvidenceHistory']??[])->toBe([]);
+})->with(['unverified','not_required']);
+it('rejects impossible evidence times and rolls back a failed evidence write',function(){
+ lifecycleRecordFixture(['artaSnapshot'=>null]);$path='/api/service-records/T-life/arta-evidence';$d=['kind'=>'requirements','eventAt'=>'2025-01-01T00:00:00Z','evidence'=>'Counter receipt log entry','revision'=>0];$this->postJson($path,$d,appointmentHeaders())->assertUnprocessable();
+ $d['eventAt']='2026-10-13T01:00:00Z';DB::statement("CREATE TRIGGER fail_arta_evidence BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");$this->postJson($path,$d,appointmentHeaders())->assertStatus(500);expect(lifecycleRecordSaved()['artaEvidenceHistory']??[])->toBe([])->and(DB::table('system_audit')->where('action','Recorded complete requirements receipt')->count())->toBe(0);
+});
+
+it('integrates service record status transitions and preserves identity and history',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$original=lifecycleRecordFixture();$path='/api/service-records/T-life/request-status';
+ $this->patchJson($path,['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertOk();
+ $life=DB::table('transaction_lifecycles')->where('assignment_key','queue:Q-life')->first();$saved=lifecycleRecordSaved();
+ expect($life->status)->toBe('Under Review')->and($life->reference)->toBe('VIS-ORIGINAL')->and(json_decode($life->history,true)[0]['from'])->toBe('Pending')->and($saved['requestStatus'])->toBe($life->status)->and($saved['code'])->toBe($original['code'])->and($saved['receivedAt'])->toBe($original['receivedAt'])->and($saved['artaSnapshot'])->toBe($original['artaSnapshot'])->and($saved['caseHistory'])->toBe($original['caseHistory']);
+ expect(DB::table('system_audit')->where('action','Transaction status changed')->count())->toBe(1);
+ $this->patchJson($path,['status'=>'Awaiting Requirements','reason'=>'Please provide the form','revision'=>1],appointmentHeaders())->assertOk();
+ expect(lifecycleRecordSaved()['requestStatus'])->toBe('Awaiting Compliance');
+});
+it('keeps the original appointment and service record status synchronized',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $key=$a['assignmentKey'];$record=['id'=>'T-appointment-life','code'=>'RECORD-APPT','service'=>'good_moral','requestStatus'=>'Pending','assignmentKey'=>$key,'appointmentId'=>$a['id'],'visitId'=>$a['visitId']??$a['requestReference']];
+ DB::table('shared_transactions')->insert(['id'=>$record['id'],'queue_id'=>'absent-queue','payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($record)),'created_at'=>now(),'updated_at'=>now()]);
+ DB::table('personnel_assignments')->insert(['id'=>$key,'staff_id'=>'admin','staff_name'=>'Admin','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+ $this->patchJson('/api/service-records/'.$record['id'].'/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertOk();
+ $appointment=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);
+ expect($appointment['requestStatus'])->toBe('Under Review')->and(DB::table('transaction_lifecycles')->where('assignment_key',$key)->value('reference'))->toBe($a['requestReference']);
+});
+it('rejects invalid service record transitions and requires a formal disapproval reason',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture();$path='/api/service-records/T-life/request-status';$h=appointmentHeaders();
+ $this->patchJson($path,['status'=>'Approved','revision'=>0],$h)->assertConflict();
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+ $this->patchJson($path,['status'=>'Disapproved','revision'=>0],$h)->assertUnprocessable();
+ $this->patchJson($path,['status'=>'Disapproved','reason'=>'Request is ineligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],$h)->assertOk();
+ expect(lifecycleRecordSaved()['requestStatus'])->toBe('Declined')->and(DB::table('transaction_lifecycles')->value('status'))->toBe('Declined');
+});
+it('requires recorded document readiness before a service record can be marked for release',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture();
+ $this->patchJson('/api/service-records/T-life/request-status',['status'=>'Ready for Release','revision'=>0],appointmentHeaders())->assertConflict();
+ expect(lifecycleRecordSaved()['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('does not complete a service when an administrative case is closed',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture(['caseStatus'=>'Open','caseRevision'=>0]);
+ $this->patchJson('/api/service-records/T-life',['escalation'=>'Resolved','caseStatus'=>'Closed','ownerId'=>'admin','notes'=>'Case administration closed','revision'=>0],appointmentHeaders())->assertOk();
+ expect(lifecycleRecordSaved()['caseStatus'])->toBe('Closed')->and(lifecycleRecordSaved()['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('requires confidential access for service record status changes',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture(['service'=>'concern']);$path='/api/service-records/T-life/request-status';$data=['status'=>'Under Review','revision'=>0];
+ $this->patchJson($path,$data)->assertUnauthorized();$this->patchJson($path,$data,appointmentHeaders())->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>'T-life','code'=>'VIS-ORIGINAL','assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);
+ \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:T-life:view',true,300);
+ DB::table('personnel_assignments')->where('id','queue:Q-life')->update(['staff_id'=>'other']);$this->patchJson($path,$data,appointmentHeaders())->assertOk();
+ expect(DB::table('personnel_assignments')->where('id','queue:Q-life')->value('staff_id'))->toBe('other');
+});
+it('rolls back lifecycle and service record when an encrypted record write fails',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture();
+ DB::statement("CREATE TRIGGER fail_service_lifecycle BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
+ $this->patchJson('/api/service-records/T-life/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertStatus(500);
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0)->and(lifecycleRecordSaved()['requestStatus'])->toBe('Pending')->and(DB::table('system_audit')->where('action','Transaction status changed')->count())->toBe(0);
+});
+it('requires service fulfillment confirmation before an explicit completion',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture(['requestStatus'=>'In Progress']);$path='/api/service-records/T-life/request-status';
+ $this->patchJson($path,['status'=>'Completed','revision'=>0],appointmentHeaders())->assertUnprocessable();
+ $this->patchJson($path,['status'=>'Completed','revision'=>0,'fulfillmentConfirmed'=>true],appointmentHeaders())->assertOk();
+ expect(DB::table('transaction_lifecycles')->value('status'))->toBe('Completed')->and(lifecycleRecordSaved()['serviceFulfilledAt'])->not->toBeEmpty()->and(lifecycleRecordSaved()['serviceFulfilledBy'])->toBe('admin');
+});
+
+it('records only explicitly confirmed fulfillment when the lifecycle is disabled',function($confirmed){
+ config(['services.appointment_lifecycle_integration'=>false]);lifecycleRecordFixture(['requestStatus'=>'In Progress']);
+ $this->patchJson('/api/service-records/T-life/request-status',['status'=>'Completed','revision'=>0,'fulfillmentConfirmed'=>$confirmed],appointmentHeaders())->assertOk();
+ $saved=lifecycleRecordSaved();expect(isset($saved['serviceFulfilledAt']))->toBe($confirmed);if($confirmed)expect($saved['serviceFulfilledBy'])->toBe('admin');
+})->with([false,true]);
+
+it('records initial upload receipt without treating it as verification',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);
+ expect($saved['attachments'][0]['uploadedAt'])->toBe($saved['receivedAt'])->and($saved['requirementsVerification']??null)->toBeNull()->and($saved['completeRequirementsReceivedAt']??null)->toBeNull();
+});
+it('keeps the original requirements snapshot through appointment check-in and follow-up',function(){
+ $flow=readyFlowVisit();$a=$flow['appointment'];$q=$flow['queue'];$snapshot=$a['requirementsSnapshot'];expect($snapshot)->toBeArray()->and($q['requirementsSnapshot'])->toBe($snapshot);
+ $result=$this->postJson('/api/queue/'.$q['id'].'/follow-up',['reason'=>'Submit outstanding requirements','returnMode'=>'appointment'],appointmentHeaders())->assertOk()->json('appointment');expect($result['requirementsSnapshot'])->toBe($snapshot)->and($result['assignmentKey'])->toBe($q['assignmentKey']);
+});
+it('derives complete receipt from valid individual receipt times rather than review time',function(){
+ $snapshot=['serviceKey'=>'good_moral','visitType'=>'appointment','requirements'=>['ID','Form']];$files=[['uploadedAt'=>'2026-10-13T01:00:00Z','review'=>['status'=>'Accepted','serviceKey'=>'good_moral','requirement'=>'ID','reviewedAt'=>'2026-10-13T03:00:00Z']]];$checks=[['serviceKey'=>'good_moral','requirement'=>'Form','checked'=>true,'physicalReceivedAt'=>'2026-10-13T02:00:00Z']];
+ expect(\App\Support\ServiceRequirements::completeReceipt($snapshot,'good_moral',$checks,$files))->toBe('2026-10-13T02:00:00+00:00');
+ $files[0]['review']['status']='Pending review';expect(\App\Support\ServiceRequirements::completeReceipt($snapshot,'good_moral',$checks,$files))->toBeNull();$files[0]['review']['status']='Invalid';expect(\App\Support\ServiceRequirements::completeReceipt($snapshot,'good_moral',$checks,$files))->toBeNull();$files[0]['review']['status']='Accepted';unset($checks[0]['physicalReceivedAt']);expect(\App\Support\ServiceRequirements::completeReceipt($snapshot,'good_moral',$checks,$files))->toBeNull();
+ expect(\App\Support\ServiceRequirements::completeReceipt($snapshot,'different',[],$files))->toBeNull();
+});
+
+it('records whether an appointment was cancelled by staff or the visitor',function(){
+ $input=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],appointmentHeaders())->assertOk()->assertJsonPath('status','Cancelled');
+ expect(DB::table('shared_appointments')->where('id',$a['id'])->value('status'))->toBe('Cancelled');
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);
+ expect($saved['cancelledBy'])->toBe('Admin')->and($saved['cancelledByName'])->toBe('Admin')->and($saved['requestStatus'])->toBe('Pending');
+});
+
+it('tracks service request status before appointment check-in independently of its schedule',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->assertJsonPath('appointment.requestStatus','Pending')->json('appointment');$path='/api/appointments/'.$a['id'].'/request-status';$h=appointmentHeaders();
+ $this->patchJson($path,['status'=>'Under Review','revision'=>0],$h)->assertOk()->assertJsonPath('appointment.requestStatus','Under Review')->assertJsonPath('appointment.status','Requested');
+ $this->patchJson($path,['status'=>'Awaiting Compliance','revision'=>1],$h)->assertUnprocessable();
+ $this->patchJson($path,['status'=>'Awaiting Compliance','reason'=>'Submit a signed form','revision'=>1],$h)->assertOk()->assertJsonPath('appointment.requestStatus','Awaiting Compliance');
+ $this->patchJson($path,['status'=>'Approved','revision'=>1],$h)->assertConflict();
+ $this->patchJson($path,['status'=>'Approved','revision'=>2],$h)->assertOk()->assertJsonPath('appointment.status','Requested')->assertJsonPath('appointment.requestStatus','Approved');
+ expect(DB::table('notification_outbox')->where('kind','request-compliance')->count())->toBe(1);
+});
+it('declines a pending service request and its linked appointment',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $path='/api/appointments/'.$a['id'].'/request-status';$this->patchJson($path,['status'=>'Declined','reason'=>'Not eligible for this service','revision'=>0],appointmentHeaders())->assertUnprocessable();
+ $result=$this->patchJson($path,['status'=>'Declined','reason'=>'Not eligible for this service','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertOk()->assertJsonPath('appointment.status','Declined')->assertJsonPath('appointment.requestStatus','Declined');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);expect($payload['disapprovalApprovalHistory'][0]['immediateSupervisorId'])->toBe('supervisor')->and($payload['disapprovalApprovalHistory'][0]['approvalEvidenceReference'])->toBe('Written approval record 123');
+});
+it('queues a private formal disapproval notice for appointment decisions with either lifecycle setting',function(){
+ foreach([false,true] as $enabled){
+  config(['services.appointment_lifecycle_integration'=>$enabled]);$input=appointmentInput();$input['email']=$enabled?'notice2@gmail.com':'notice1@gmail.com';
+  $a=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');$path='/api/appointments/'.$a['id'].'/request-status';$data=['status'=>'Declined','reason'=>'Service eligibility not met','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'];
+  $this->patchJson($path,$data)->assertUnauthorized();$this->patchJson($path,$data,appointmentHeaders())->assertOk();$this->patchJson($path,$data,appointmentHeaders())->assertConflict();
+  $row=DB::table('notification_outbox')->where('visit_id',$a['requestReference'])->where('kind','service-disapproved')->first();expect($row)->not->toBeNull()->and($row->status)->toBe('pending')->and($row->actor_id)->toBe('admin');
+  $message=\App\Support\PrivateNotification::read($row);foreach([$a['requestReference'],$a['service'],'Disapproved','Service eligibility not met','Decision date and time:','Admin (Admin)'] as $expected)expect($message['body'])->toContain($expected);
+  expect($row->body)->not->toContain('Service eligibility not met')->and(DB::table('notification_outbox')->where('visit_id',$a['requestReference'])->where('kind','service-disapproved')->count())->toBe(1);
+ }
+});
+it('queues a service record disapproval notice for the original transaction and preserves private data',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$original=lifecycleRecordFixture(['email'=>'student@gmail.com','notes'=>'Private internal case note']);
+ $path='/api/service-records/T-life/request-status';$h=appointmentHeaders();
+ $this->patchJson($path,['status'=>'Disapproved','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],$h)->assertOk();
+ $this->patchJson($path,['status'=>'Disapproved','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],$h)->assertConflict();
+ $row=DB::table('notification_outbox')->where('kind','service-disapproved')->first();$message=\App\Support\PrivateNotification::read($row);
+ expect($message['body'])->toContain($original['visitId'])->toContain('Not eligible')->toContain('Admin (Admin)')->not->toContain('Private internal case note')->and($row->actor_id)->toBe('admin')->and(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(1);
+ expect(lifecycleRecordSaved()['receivedAt'])->toBe($original['receivedAt'])->and(lifecycleRecordSaved()['artaSnapshot'])->toBe($original['artaSnapshot']);
+});
+it('requires confidential case access for a formal service record decision',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture(['service'=>'concern','email'=>'student@gmail.com','notes'=>'Internal confidential note']);$h=appointmentHeaders();$path='/api/service-records/T-life/request-status';$d=['status'=>'Disapproved','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'];
+ $this->patchJson($path,$d,$h)->assertForbidden();expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0);
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);DB::table('confidential_cases')->insert(['id'=>'T-life','code'=>'VIS-ORIGINAL','assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:admin:T-life:view',true,300);
+ $this->patchJson($path,$d,$h)->assertOk();$notice=\App\Support\PrivateNotification::read(DB::table('notification_outbox')->where('kind','service-disapproved')->first());expect($notice['body'])->not->toContain('Internal confidential note');
+});
+it('rolls back service record disapproval when notice storage fails',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture(['email'=>'student@gmail.com']);
+ DB::statement("CREATE TRIGGER fail_record_notice BEFORE INSERT ON notification_outbox WHEN NEW.kind = 'service-disapproved' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->patchJson('/api/service-records/T-life/request-status',['status'=>'Disapproved','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertStatus(500);
+ expect(lifecycleRecordSaved()['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0)->and(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0);
+});
+it('rolls back formal appointment disapproval if notice storage fails',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ DB::statement("CREATE TRIGGER fail_disapproval_notice BEFORE INSERT ON notification_outbox WHEN NEW.kind = 'service-disapproved' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Declined','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertStatus(500);
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($row->status)->toBe('Requested')->and($saved['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0)->and(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0);
+});
+it('records failed and successful transport separately from applicant receipt',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Declined','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertOk();
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('transport down'));
+ $this->artisan('notifications:send')->assertSuccessful();$row=DB::table('notification_outbox')->where('kind','service-disapproved')->first();
+ expect($row->status)->toBe('pending')->and($row->attempts)->toBe(1)->and($row->last_error)->toBe('Mail transport failed. Check SMTP configuration.')->and($row->sent_at)->toBeNull();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->withArgs(fn($html,$callback)=>str_contains($html,'Service request disapproved')&&str_contains($html,'Not eligible')&&str_contains($html,$a['requestReference'])&&is_callable($callback))->andReturnNull();
+ $this->artisan('notifications:send')->assertSuccessful();$row=DB::table('notification_outbox')->where('id',$row->id)->first();expect($row->status)->toBe('sent')->and($row->attempts)->toBe(2)->and($row->sent_at)->not->toBeNull()->and($row->compliance_deadline)->toBeNull()->and($row->compliance_timing_status)->toBe('deadline_unavailable');
+});
+it('audits a missing applicant email without inventing a notification',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);lifecycleRecordFixture();
+ $this->patchJson('/api/service-records/T-life/request-status',['status'=>'Disapproved','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertOk();
+ expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0)->and(DB::table('system_audit')->where('action','Disapproval notice unavailable')->count())->toBe(1);
+});
+it('does not treat an appointment scheduling decline as a formal service decision',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->postJson('/api/appointments/'.$a['id'].'/decline',['reason'=>'Scheduling unavailable','revision'=>0],appointmentHeaders())->assertOk();
+ expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0)->and(DB::table('notification_outbox')->where('kind','appointment-declined')->count())->toBe(1);
+});
+
+it('preserves visit types for service forms and examples including older clients',function(){
+ $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+ $service=['label'=>'Good Moral','icon'=>'home','requirements'=>[],'templates'=>[['name'=>'Walk-in.pdf','dataUrl'=>$pdf,'visitType'=>'walkin'],['name'=>'Shared.pdf','dataUrl'=>$pdf]],'examples'=>[['name'=>'Appointment.pdf','dataUrl'=>$pdf,'visitType'=>'appointment']]];
+ $path='/api/services/good_moral';$this->putJson($path,$service,appointmentHeaders())->assertOk();
+ $saved=collect($this->getJson('/api/services')->json('services'))->firstWhere('key','good_moral');
+ expect($saved['templates'][0]['visitType'])->toBe('walkin')->and($saved['templates'][1]['visitType'])->toBe('both')->and($saved['examples'][0]['visitType'])->toBe('appointment');
+ unset($service['templates'][0]['visitType'],$service['examples'][0]['visitType']);$this->putJson($path,$service,appointmentHeaders())->assertOk();
+ $saved=collect($this->getJson('/api/services')->json('services'))->firstWhere('key','good_moral');expect($saved['templates'][0]['visitType'])->toBe('walkin')->and($saved['examples'][0]['visitType'])->toBe('appointment');
+ $service['templates'][0]['visitType']='wrong';$this->putJson($path,$service,appointmentHeaders())->assertUnprocessable();
+});
+it('preserves the ARTA configuration captured when an appointment request is received',function(){
+ $d=appointmentInput();$row=DB::table('service_catalog')->where('key',$d['serviceKey'])->first();$service=json_decode($row->payload,true);
+ $service['arta']=['classification'=>'Complex','processingTime'=>5,'processingUnit'=>'Working Days','effectiveDate'=>'2026-01-01','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];
+ DB::table('service_catalog')->where('key',$d['serviceKey'])->update(['payload'=>json_encode($service)]);
+ $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
+ $stored=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$a['id'])->value('payload')),true);expect($stored['artaSnapshot']['classification'])->toBe('Complex')->and($stored['receivedAt'])->toBe($stored['createdAt']);
+ $service['arta']['classification']='Simple';$service['arta']['processingTime']=1;
+ DB::table('service_catalog')->where('key',$d['serviceKey'])->update(['payload'=>json_encode($service)]);
+ $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>VisitorAccess::token($d['email'])])->assertOk()->assertJsonMissingPath('appointment.artaSnapshot')->assertJsonMissingPath('appointment.receivedAt');
+});
+it('retains both ARTA snapshots and receipt time when an appointment service is transferred',function(){
+ foreach(['good_moral'=>['Simple',2],'student_id'=>['Complex',5]] as $key=>$config){
+  $payload=json_decode(DB::table('service_catalog')->where('key',$key)->value('payload'),true);
+  $payload['arta']=['classification'=>$config[0],'processingTime'=>$config[1],'processingUnit'=>'Working Days','effectiveDate'=>'2026-01-01','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];
+  DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);
+ }
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];$received=$q['receivedAt'];
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ $result=$this->patchJson($path,['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Correct requested service','transferRevision'=>0],$h)->assertOk();
+ $result->assertJsonPath('queue.serviceHistory.0.artaSnapshot.classification','Simple')->assertJsonPath('queue.artaSnapshot.classification','Complex')->assertJsonPath('queue.artaTransferHistory.0.fromSnapshot.classification','Simple')->assertJsonPath('queue.artaTransferHistory.0.toSnapshot.classification','Complex')->assertJsonPath('queue.receivedAt',$received);
+ $this->getJson('/api/appointments',$h)->assertJsonPath('appointments.0.artaSnapshot.classification','Complex')->assertJsonPath('appointments.0.artaTransferHistory.0.fromSnapshot.classification','Simple')->assertJsonPath('appointments.0.receivedAt',$received);
+ $event=DB::table('system_audit')->where('action','Visit transferred')->first();
+ expect(collect(json_decode($event->changes,true))->firstWhere('field','ARTA configuration'))->toMatchArray(['from'=>'Simple / 2 Working Days','to'=>'Complex / 5 Working Days']);
+});
+it('transfers an existing transaction without resetting its lifecycle, assignment or evidence',function($integrated){
+ config(['services.appointment_lifecycle_integration'=>$integrated]);foreach(['good_moral'=>['Simple',2],'student_id'=>['Complex',5]] as $key=>$config){$payload=json_decode(DB::table('service_catalog')->where('key',$key)->value('payload'),true);$payload['arta']=['classification'=>$config[0],'processingTime'=>$config[1],'processingUnit'=>'Working Days','effectiveDate'=>'2026-01-01','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];if($key==='student_id')$payload['appointmentRequirements']=['Valid School ID'];DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);}
+ $flow=readyFlowVisit();$q=$flow['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'admin','staff_name'=>'Admin','history'=>json_encode([['note'=>'Earlier assignment']]),'created_at'=>now(),'updated_at'=>now()]);
+ if($integrated)$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Under Review'],$h)->assertOk();
+ $row=DB::table('queues')->where('id',$q['id'])->first();$stored=\App\Support\QueueData::read($row->portal_payload);$stored['requirementsVerification']=['complete'=>true,'verifiedAt'=>'2026-10-13T01:00:00Z'];$stored['requirementChecks']=[['serviceKey'=>'good_moral','requirement'=>'Valid School ID','checked'=>true]];$stored['requirementsHistory']=[['requirement'=>'Valid School ID','checked'=>true]];DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($stored)]);
+ $t=['id'=>'T-transfer','code'=>'REC-ORIGINAL','service'=>'good_moral','requestStatus'=>$stored['requestStatus'],'assignmentKey'=>$stored['assignmentKey'],'visitId'=>$stored['visitId'],'receivedAt'=>$stored['receivedAt'],'artaSnapshot'=>$stored['artaSnapshot'],'requirementsVerification'=>['complete'=>true],'requirementsHistory'=>$stored['requirementsHistory'],'digitalDeliveryHistory'=>[['status'=>'Earlier evidence']],'serviceHistory'=>[]];DB::table('shared_transactions')->insert(['id'=>$t['id'],'queue_id'=>$q['id'],'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t)),'created_at'=>now(),'updated_at'=>now()]);
+ $life=$integrated?DB::table('transaction_lifecycles')->where('assignment_key',$stored['assignmentKey'])->first():null;$data=['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Correct the requested service','transferType'=>'correction','transferRevision'=>0];
+ $this->patchJson($path,$data)->assertUnauthorized();$result=$this->patchJson($path,$data,$h)->assertOk()->json('queue');$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$t['id'])->value('payload')),true);$a=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_appointments')->where('id',$flow['appointment']['id'])->value('payload')),true);
+ expect($result['requestStatus'])->toBe($stored['requestStatus'])->and($result['receivedAt'])->toBe($stored['receivedAt'])->and($result['artaTransferHistory'][0]['reason'])->toBe('Correct the requested service')->and($result['artaTransferHistory'][0]['actorId'])->toBe('admin')->and($result['artaTransferHistory'][0]['type'])->toBe('correction')->and($result['artaTransferHistory'][0]['periodPolicy'])->toBe('requires_policy_confirmation')->and($result['artaTransferHistory'][0]['fromSnapshot']['classification'])->toBe('Simple')->and($result['artaSnapshot']['classification'])->toBe('Complex')->and($result['requirementReadiness']['checked'])->toBe(0);
+ expect($saved['code'])->toBe($t['code'])->and($saved['receivedAt'])->toBe($t['receivedAt'])->and($saved['service'])->toBe('student_id')->and($saved['artaTransferHistory'][0]['previousRequirementsVerification'])->toEqual($t['requirementsVerification'])->and($saved['requirementsHistory'])->toEqual($t['requirementsHistory'])->and($saved['digitalDeliveryHistory'])->toEqual($t['digitalDeliveryHistory'])->and($saved['requestStatus'])->toBe($stored['requestStatus'])->and($a['serviceKey'])->toBe('student_id')->and(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('history'))->toBe(json_encode([['note'=>'Earlier assignment']]));
+ if($integrated){$after=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();expect($after->status)->toBe($life->status)->and($after->revision)->toBe($life->revision)->and($after->history)->toBe($life->history)->and($after->reference)->toBe($life->reference);}
+ $this->patchJson($path,$data,$h)->assertOk();expect(count(\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'))['artaTransferHistory']))->toBe(1);
+ $this->patchJson($path,['status'=>'Waiting','serviceKey'=>'other','transferReason'=>'Another service requested','transferRevision'=>0],$h)->assertConflict();
+})->with([false,true]);
+it('rolls back transfer changes to linked appointment and service record when the queue write fails',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$h=appointmentHeaders();$row=DB::table('queues')->where('id',$q['id'])->first();$stored=\App\Support\QueueData::read($row->portal_payload);
+ $t=['id'=>'T-transfer-fail','code'=>'REC','service'=>'good_moral','requestStatus'=>$stored['requestStatus'],'assignmentKey'=>$stored['assignmentKey'],'receivedAt'=>$stored['receivedAt'],'artaSnapshot'=>$stored['artaSnapshot']];DB::table('shared_transactions')->insert(['id'=>$t['id'],'queue_id'=>$q['id'],'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t)),'created_at'=>now(),'updated_at'=>now()]);
+ DB::statement("CREATE TRIGGER fail_transfer_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");$this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Correct requested service','transferRevision'=>0],$h)->assertStatus(500);
+ $saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$t['id'])->value('payload')),true);expect($saved)->toEqual($t)->and(DB::table('shared_appointments')->where('id',$flow['appointment']['id'])->value('service_key'))->toBe('good_moral')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('retains transfer history and revision through a follow-up appointment',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Correct requested service','transferRevision'=>0],$h)->assertOk();
+ $a=$this->postJson($path.'/follow-up',['reason'=>'Bring remaining requirements','returnMode'=>'appointment'],$h)->assertOk()->json('appointment');
+ expect($a['assignmentKey'])->toBe($q['assignmentKey'])->and($a['transferRevision'])->toBe(1)->and($a['artaTransferHistory'][0]['reason'])->toBe('Correct requested service');
+ $a=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>$a['revision']],$h)->assertOk()->json('appointment');CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 11:00','Asia/Manila'));
+ $this->postJson('/api/appointments/'.$a['id'].'/check-in',[],appointmentHeaders())->assertOk()->assertJsonPath('queue.id',$q['id'])->assertJsonPath('queue.transferRevision',1)->assertJsonPath('queue.artaTransferHistory.0.reason','Correct requested service')->assertJsonPath('queue.receivedAt',$q['receivedAt']);
+});
+it('rejects a transfer with conflicting historical service snapshots',function(){
+ $flow=readyFlowVisit();$q=$flow['queue'];$row=DB::table('queues')->where('id',$q['id'])->first();$stored=\App\Support\QueueData::read($row->portal_payload);$t=['id'=>'T-conflict','code'=>'REC','service'=>'good_moral','assignmentKey'=>$q['assignmentKey'],'artaSnapshot'=>['serviceKey'=>'good_moral','classification'=>'Complex'],'requestStatus'=>$stored['requestStatus']];
+ DB::table('shared_transactions')->insert(['id'=>$t['id'],'queue_id'=>$q['id'],'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t)),'created_at'=>now(),'updated_at'=>now()]);$this->patchJson('/api/queue/'.$q['id'],['status'=>'Waiting','serviceKey'=>'student_id','transferReason'=>'Correct requested service','transferRevision'=>0],appointmentHeaders())->assertConflict();
+ expect(DB::table('shared_appointments')->where('id',$flow['appointment']['id'])->value('service_key'))->toBe('good_moral')->and(\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'))['serviceKey'])->toBe('good_moral');
+});
+it('keeps the ARTA snapshot and receipt time when an appointment returns as a walk-in',function(){
+ $service=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);
+ $service['arta']=['classification'=>'Simple','processingTime'=>2,'processingUnit'=>'Working Days','effectiveDate'=>'2026-01-01','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];
+ DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $this->postJson($path.'/follow-up',['reason'=>'Bring the remaining requirements','returnMode'=>'walkin'],$h)->assertOk();
+ $response=$this->postJson($path.'/return-walkin',[],$h)->assertOk();
+ $response->assertJsonPath('queue.visitId',$q['visitId'])->assertJsonPath('queue.artaSnapshot.classification','Simple')->assertJsonPath('queue.receivedAt',$q['receivedAt']);
+});
+it('retains personnel assignment through a follow-up visit and service completion',function(){
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$url='/api/personnel-assignments/queue/'.$q['id'];
+ $this->postJson($url,['revision'=>0],$h)->assertOk()->assertJsonPath('transaction.assignedId','admin');
+ $path='/api/queue/'.$q['id'];$this->postJson($path.'/follow-up',['reason'=>'Bring the remaining requirements','returnMode'=>'walkin'],$h)->assertOk();
+ $this->postJson($path.'/return-walkin',[],$h)->assertOk();
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);
+ $this->patchJson($path,['status'=>'Completed'],$h)->assertOk();
+ $this->getJson('/api/personnel-assignments',$h)->assertOk()->assertJsonCount(1,'transactions')->assertJsonPath('transactions.0.assignedId','admin')->assertJsonPath('transactions.0.history.0.assignedById','admin')->assertJsonPath('transactions.0.kind','transaction');
+});
+it('keeps the service request pending when an appointment queue session ends',function(){
+ $q=readyFlowVisit()['queue'];$h=appointmentHeaders();$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();$this->checkQueueRequirements($q['id'],$h);
+ $result=$this->patchJson($path,['status'=>'Completed'],$h)->assertOk()->json('queue');
+ $record=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$result['transactionId'])->value('payload')),true);
+ expect($record['requestStatus'])->toBe('Pending')->and($record['visitId'])->toBe($q['visitId'])->and($record['artaSnapshot'])->toEqual($q['artaSnapshot']);
+});
+it('keeps an ongoing request status when a scheduled appointment becomes no-show',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],appointmentHeaders())->assertOk();
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['requestStatus']='In Progress';
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 11:31','Asia/Manila'));
+ $this->artisan('appointments:no-shows')->assertSuccessful();$row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($row->status)->toBe('No-show')->and($payload['requestStatus'])->toBe('In Progress');
+});
+it('atomically records actual service review with the existing assignment identity and original reference',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$key='appointment:'.$a['id'];
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertOk()->assertJsonPath('appointment.requestStatus','Under Review');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$life=DB::table('transaction_lifecycles')->where('assignment_key',$key)->first();
+ expect($life->status)->toBe($data['requestStatus'])->and($life->reference)->toBe($a['requestReference'])->and($data['receivedAt'])->toBe($a['receivedAt'])->and($data['artaSnapshot'])->toEqual($a['artaSnapshot'])->and($data['assignmentKey'])->toBe($key);
+ $history=json_decode($life->history,true);expect($history)->toHaveCount(1)->and($history[0]['from'])->toBe('Pending')->and($history[0]['to'])->toBe('Under Review')->and($history[0]['actorId'])->toBe('admin');
+});
+it('keeps appointment scheduling and appointment decline independent of service status',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$h=appointmentHeaders();
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'15:00','revision'=>0],$h)->assertOk()->assertJsonPath('appointment.status','Booked')->assertJsonPath('appointment.requestStatus','Pending');
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+ $input=appointmentInput();$input['email']='different@gmail.com';$b=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $this->postJson('/api/appointments/'.$b['id'].'/decline',['reason'=>'Schedule unavailable','revision'=>0],$h)->assertOk()->assertJsonPath('appointment.status','Declined')->assertJsonPath('appointment.requestStatus','Pending');
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('rejects invalid service transitions and rolls back both records on a failed appointment update',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=appointmentHeaders();$path='/api/appointments/'.$a['id'].'/request-status';
+ $this->patchJson($path,['status'=>'Approved','revision'=>0],$h)->assertConflict();
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+ DB::statement("CREATE TRIGGER fail_appointment_update BEFORE UPDATE ON shared_appointments BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
+ $this->patchJson($path,['status'=>'Under Review','revision'=>0],$h)->assertStatus(500);
+ DB::statement('DROP TRIGGER fail_appointment_update');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($payload['requestStatus'])->toBe('Pending')->and($row->revision)->toBe(0)->and(DB::table('transaction_lifecycles')->count())->toBe(0)->and(DB::table('system_audit')->where('action','Transaction status changed')->count())->toBe(0);
+});
+it('does not invent a previous service status for an older appointment',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);unset($data['requestStatus']);
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertConflict();
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('records actual service disapproval separately from appointment scheduling',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Declined','reason'=>'Not eligible for service','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertOk()->assertJsonPath('appointment.requestStatus','Declined');
+ $life=DB::table('transaction_lifecycles')->where('assignment_key','appointment:'.$a['id'])->first();
+ expect($life->status)->toBe('Declined')->and(json_decode($life->history,true)[0]['reason'])->toBe('Not eligible for service');
+});
+it('uses the stored assignment identity of an appointment linked to an earlier visit',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$data['assignmentKey']='queue:earlier';$data['requestReference']='VIS-ORIGINAL';
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertOk();
+ $life=DB::table('transaction_lifecycles')->where('assignment_key','queue:earlier')->first();expect($life->reference)->toBe('VIS-ORIGINAL')->and($life->status)->toBe('Under Review');
+ expect(DB::table('transaction_lifecycles')->where('assignment_key','appointment:'.$a['id'])->exists())->toBeFalse();
+});
+it('leaves lifecycle integration inactive by default',function(){
+ expect(config('services.appointment_lifecycle_integration'))->toBeFalse();$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Under Review','revision'=>0],appointmentHeaders())->assertOk();
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('records service approval without booking the appointment',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=appointmentHeaders();$path='/api/appointments/'.$a['id'].'/request-status';
+ $this->patchJson($path,['status'=>'Under Review','revision'=>0],$h)->assertOk();
+ $this->patchJson($path,['status'=>'Approved','revision'=>1],$h)->assertOk()->assertJsonPath('appointment.status','Requested')->assertJsonPath('appointment.requestStatus','Approved');
+ $life=DB::table('transaction_lifecycles')->where('assignment_key','appointment:'.$a['id'])->first();expect($life->status)->toBe('Approved')->and(json_decode($life->history,true))->toHaveCount(2);
+});
+it('cancels an appointment without cancelling its service request',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $h=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'appointment'],$h)->assertOk()->assertJsonPath('status','Cancelled');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($data['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('allows the verified client to explicitly cancel the service request with consistent history',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'transaction','reason'=>'No longer needed'],$h)->assertOk();
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$life=DB::table('transaction_lifecycles')->where('assignment_key',$data['assignmentKey'])->first();$history=json_decode($life->history,true);
+ expect($life->status)->toBe('Cancelled')->and($life->reference)->toBe($a['requestReference'])->and($history[0]['from'])->toBe('Pending')->and($history[0]['reason'])->toBe('No longer needed')->and($history[0]['actor'])->toBe('Visitor')->and($data['requestStatus'])->toBe('Cancelled')->and($data['receivedAt'])->toBe($a['receivedAt'])->and($data['artaSnapshot'])->toEqual($a['artaSnapshot']);
+});
+it('allows authorized staff to cancel the entire appointment service request',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'transaction','reason'=>'Requested by client'],appointmentHeaders())->assertOk();
+ $life=DB::table('transaction_lifecycles')->where('assignment_key',$a['assignmentKey'])->first();$history=json_decode($life->history,true);
+ expect($life->status)->toBe('Cancelled')->and($history[0]['actorId'])->toBe('admin');
+});
+it('cancels the linked follow-up visit without cancelling the lifecycle',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$q=readyFlowVisit()['queue'];$h=appointmentHeaders();
+ $a=$this->postJson('/api/queue/'.$q['id'].'/follow-up',['reason'=>'Bring missing documents'],$h)->assertOk()->json('appointment');
+ \App\Support\TransactionLifecycleService::create($a['assignmentKey'],$a['requestReference']??$a['code']);
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'appointment'],$h)->assertOk();
+ expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Cancelled')->and(DB::table('transaction_lifecycles')->where('assignment_key',$a['assignmentKey'])->value('status'))->toBe('Pending');
+});
+it('rejects unauthorized and terminal service cancellation without modifying records',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$path='/api/appointments/'.$a['id'].'/cancel';
+ $this->postJson($path,['scope'=>'transaction'])->assertUnauthorized();
+ $this->postJson($path,['scope'=>'transaction'],['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertForbidden();
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$data['requestStatus']='Completed';DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);
+ $this->postJson($path,['scope'=>'transaction'],appointmentHeaders())->assertConflict();expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('rolls back lifecycle cancellation if the appointment cannot be written',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ DB::statement("CREATE TRIGGER fail_cancel_update BEFORE UPDATE ON shared_appointments BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'transaction'],appointmentHeaders())->assertStatus(500);DB::statement('DROP TRIGGER fail_cancel_update');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($row->status)->toBe('Requested')->and($data['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('cancels the linked checked-in appointment without cancelling the service request',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$q=readyFlowVisit()['queue'];$h=appointmentHeaders();
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','scope'=>'queue','closureReason'=>'Visitor cannot stay'],$h)->assertOk()->assertJsonPath('queue.requestStatus','Pending');
+ $appointment=DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($appointment->payload),true);
+ expect($appointment->status)->toBe('Cancelled')->and($data['requestStatus'])->toBe('Pending')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('cancels a checked-in appointment service through its existing lifecycle key and original reference',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$h=appointmentHeaders();
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','scope'=>'transaction','closureReason'=>'Client requested cancellation'],$h)->assertOk()->assertJsonPath('queue.requestStatus','Cancelled');
+ $appointment=DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($appointment->payload),true);$life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();
+ expect($data['requestStatus'])->toBe('Cancelled')->and($life->status)->toBe('Cancelled')->and($life->reference)->toBe($a['requestReference'])->and($data['receivedAt'])->toBe($a['receivedAt'])->and($data['artaSnapshot'])->toEqual($a['artaSnapshot']);
+});
+it('rolls back queue and lifecycle if the linked appointment status conflicts',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$row=DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();$a=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$a['requestStatus']='Under Review';DB::table('shared_appointments')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($a))]);
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','scope'=>'transaction','closureReason'=>'Client requested cancellation'],appointmentHeaders())->assertConflict();
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0)->and(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting');
+});
+it('updates the existing service record when cancelling its checked-in queue transaction',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];
+ $t=['id'=>'T-cancel-sync','code'=>'TR-CANCEL','assignmentKey'=>$q['assignmentKey'],'requestStatus'=>'Pending','receivedAt'=>$q['receivedAt'],'artaSnapshot'=>$q['artaSnapshot'],'status'=>'Completed'];
+ DB::table('shared_transactions')->insert(['id'=>$t['id'],'queue_id'=>$q['id'],'payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t)),'created_at'=>now(),'updated_at'=>now()]);
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','scope'=>'transaction','closureReason'=>'Client requested cancellation'],appointmentHeaders())->assertOk();
+ $record=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$t['id'])->value('payload')),true);
+ expect($record['requestStatus'])->toBe('Cancelled')->and($record['code'])->toBe($t['code'])->and($record['receivedAt'])->toBe($t['receivedAt'])->and($record['artaSnapshot'])->toEqual($t['artaSnapshot'])->and(DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->value('reference'))->toBe($a['requestReference']);
+});
+it('allows explicit transaction cancellation while lifecycle integration is disabled',function(){
+ config(['services.appointment_lifecycle_integration'=>false]);$a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['scope'=>'transaction'],appointmentHeaders())->assertOk();
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($row->status)->toBe('Cancelled')->and($data['requestStatus'])->toBe('Cancelled')->and(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('preserves linked appointment and notification when staff cancel a queue visit with lifecycle disabled',function(){
+ expect(config('services.appointment_lifecycle_integration'))->toBeFalse();$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','closureReason'=>'Visitor cannot stay'],appointmentHeaders())->assertOk()->assertJsonPath('queue.requestStatus','Pending');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$notice=DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind','cancelled')->first();
+ expect($row->status)->toBe('Cancelled')->and($saved['requestStatus'])->toBe('Pending')->and($saved['assignmentKey'])->toBe($q['assignmentKey'])->and($saved['receivedAt'])->toBe($a['receivedAt'])->and($saved['artaSnapshot'])->toEqual($a['artaSnapshot'])->and(\App\Support\PrivateNotification::read($notice)['subject'])->toBe('Appointment cancelled');
+});
+it('preserves the request when a visitor cancels a linked queue visit',function(){
+ $flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$visitor=['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')];
+ $this->postJson('/api/visits/'.$q['visitId'].'/cancel',[],$visitor)->assertOk()->assertJsonPath('queue.requestStatus','Pending');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ expect($row->status)->toBe('Cancelled')->and($saved['requestStatus'])->toBe('Pending')->and($saved['cancelledBy'])->toBe('Visitor')->and(DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind','cancelled')->count())->toBe(1);
+});
+it('cancels a linked unfinished follow-up without completing or cancelling the request',function(){
+ $flow=readyFlowVisit();$q=$flow['queue'];$h=appointmentHeaders();$a=$this->postJson('/api/queue/'.$q['id'].'/follow-up',['reason'=>'Bring missing documents'],$h)->assertOk()->json('appointment');
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],$h)->assertOk()->assertJsonPath('status','Cancelled');$queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ expect($queue['status'])->toBe('Cancelled')->and($queue['requestStatus'])->toBe('Pending')->and($queue['assignmentKey'])->toBe($q['assignmentKey'])->and($queue['receivedAt'])->toBe($q['receivedAt']);
+});
+it('rolls back linked cancellation and its notification if the queue write fails',function(){
+ $flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];DB::statement("CREATE TRIGGER fail_linked_cancellation BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','closureReason'=>'Visitor cannot stay'],appointmentHeaders())->assertStatus(500);
+ expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting')->and(DB::table('shared_appointments')->where('id',$a['id'])->value('status'))->toBe('Checked-in')->and(DB::table('notification_outbox')->where('kind','cancelled')->count())->toBe(0);
+});
+it('allows an authorized visitor to explicitly cancel a walk-in transaction with the switch disabled',function(){
+ $d=['visitorType'=>'Guest','serviceKey'=>'good_moral','serviceLabel'=>'Good Moral','name'=>'Walk In','contact'=>'09123456789','email'=>'walkin@example.com'];
+ $q=$this->verifiedPostJson('/api/visits',$d)->assertCreated()->json('queue');$token=['X-Visitor-Token'=>VisitorAccess::token($d['email'])];
+ $this->postJson('/api/visits/'.$q['visitId'].'/cancel',['scope'=>'transaction','reason'=>'No longer needed'],$token)->assertOk()->assertJsonPath('queue.requestStatus','Cancelled')->assertJsonPath('queue.status','Cancelled');
+ expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+it('does not infer transaction completion from legacy case or queue completion',function(){
+ expect(config('services.appointment_lifecycle_integration'))->toBeFalse();lifecycleRecordFixture(['requestStatus'=>null,'status'=>'Completed','caseStatus'=>'Closed']);
+ $this->getJson('/api/service-records',appointmentHeaders())->assertOk()->assertJsonPath('transactions.0.requestStatus',null)->assertJsonPath('transactions.0.transactionStatus',null)->assertJsonPath('transactions.0.status','Completed');
+ expect(\App\Http\Controllers\ServiceRecordController::requestStatus(['status'=>'Completed']))->toBeNull()->and(\App\Http\Controllers\ServiceRecordController::requestStatus(['requestStatus'=>'Resolved','caseStatus'=>'Closed']))->toBeNull()->and(\App\Http\Controllers\ServiceRecordController::requestStatus(['pickupStatus'=>'Claimed']))->toBe('Released');
+});
+it('reports the recorded status of a restricted service record without exposing confidential details',function(){
+ lifecycleRecordFixture(['service'=>'concern','requestStatus'=>'Awaiting Compliance','name'=>'Private client','notes'=>'Private case details']);
+ $this->getJson('/api/service-records',appointmentHeaders())->assertOk()->assertJsonPath('transactions.0.restricted',true)->assertJsonPath('transactions.0.name','Restricted record')->assertJsonPath('transactions.0.requestStatus','Awaiting Compliance')->assertJsonPath('transactions.0.transactionStatus','Awaiting Requirements')->assertJsonMissing(['notes'=>'Private case details']);
+});
+it('exposes transaction status separately from the operational status in assignment views',function(){
+ $flow=readyFlowVisit();$q=$flow['queue'];$items=$this->getJson('/api/personnel-assignments',appointmentHeaders())->assertOk()->json('transactions');
+ $entry=collect($items)->firstWhere('key',$q['assignmentKey']);
+ expect($entry['status'])->toBe('Waiting')->and($entry['transactionStatus'])->toBe('Pending');
+});
+it('allows an authorized explicit fulfillment for a legacy service record without inventing prior status',function(){
+ lifecycleRecordFixture(['requestStatus'=>null,'status'=>'Completed']);$path='/api/service-records/T-life/request-status';
+ $this->patchJson($path,['status'=>'Completed','revision'=>0],appointmentHeaders())->assertOk();$saved=lifecycleRecordSaved();
+ expect($saved['requestStatus'])->toBe('Completed')->and($saved['requestStatusHistory'][0]['from'])->toBeNull()->and($saved['receivedAt'])->toBe('2026-01-01T00:00:00Z');
+});
+it('projects only applicant-needed appointment data and denies another verified email',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$a['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ $payload['requestStatusHistory']=[['by'=>'Internal Admin','actorId'=>'admin','reason'=>'Private administrative note']];
+ $payload['documentVersions']=[['dataUrl'=>'protected-evidence','review'=>['internalNote'=>'internal']]];
+ $payload['internalAudit']=['secret'=>'internal'];
+ $payload['attachments'][0]['review']['internalNote']='private reviewer metadata';
+ DB::table('shared_appointments')->where('id',$a['id'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $token=VisitorAccess::token('student@gmail.com');
+ $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>$token])->assertOk()
+  ->assertJsonPath('appointment.requestReference',$a['requestReference'])
+  ->assertJsonPath('appointment.attachments.0.dataUrl',$payload['attachments'][0]['dataUrl'])
+  ->assertJsonMissingPath('appointment.requestStatusHistory')->assertJsonMissingPath('appointment.documentVersions')
+  ->assertJsonMissingPath('appointment.internalAudit')->assertJsonMissingPath('appointment.attachments.0.review.internalNote')
+  ->assertJsonPath('appointment.processingDeadline.status','unavailable');
+ $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertForbidden();
+});
+it('returns the same appointment identity and references before and after schedule confirmation',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');$h=appointmentHeaders();
+ $confirmed=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk()->json('appointment');
+ $visitId=DB::table('shared_appointments')->where('id',$a['id'])->value('visit_id');
+ expect($visitId)->toStartWith('VIS-')->and($confirmed['id'])->toBe($a['id'])->and($confirmed['requestReference'])->toBe($a['requestReference'])->and($confirmed['visitId'])->toBe($visitId);
+ $token=VisitorAccess::token('student@gmail.com');
+ foreach([$a['requestReference'],$visitId] as $reference)$this->getJson('/api/appointments/visit/'.$reference,['X-Visitor-Token'=>$token])->assertOk()->assertJsonPath('appointment.id',$a['id'])->assertJsonPath('appointment.requestReference',$a['requestReference'])->assertJsonPath('appointment.visitId',$visitId);
+});
+it('returns only visitor tracking fields for walk-in queue creation and lookup',function(){
+ $token=VisitorAccess::token('student@gmail.com');
+ $data=['visitorType'=>'Student','serviceKey'=>'good_moral','serviceLabel'=>'Good Moral Character','name'=>'Sample Visitor','idNumber'=>'20260001','contact'=>'09123456789','email'=>'student@gmail.com'];
+ $response=$this->postJson('/api/visits',$data,['X-Visitor-Token'=>$token])->assertCreated()->assertJsonPath('ticketEmailStatus','queued')->assertJsonMissingPath('queue.email')->assertJsonMissingPath('queue.idNumber')->assertJsonMissingPath('queue.assignmentKey');$created=$response->json('queue');
+ expect($created['visitId'])->not->toBeEmpty()->and($created['number'])->not->toBeEmpty();
+ $this->postJson('/api/visits',$data,['X-Visitor-Token'=>$token])->assertOk()->assertJsonPath('existing',true);
+ $walkInMail=DB::table('notification_outbox')->where('kind','walkin-ticket')->first();$walkInMessage=\App\Support\PrivateNotification::read($walkInMail);
+ expect(DB::table('notification_outbox')->where('kind','walkin-ticket')->count())->toBe(1)->and($walkInMessage['recipient'])->toBe('student@gmail.com')->and($walkInMessage['body'])->toContain($created['number'],$created['visitId'])->and($walkInMessage['attachment']['name'])->toBe('UniServe-'.$created['visitId'].'-ticket.pdf')->and($walkInMessage['attachment']['mime'])->toBe('application/pdf')->and($walkInMessage['attachment']['content'])->toStartWith('%PDF-1.4')->toContain($created['number'],$created['visitId'],'QUEUE NUMBER','SERVICE','Show this pass');
+ $stored=\App\Support\QueueData::read(DB::table('queues')->where('id',$created['id'])->value('portal_payload'));$stored['requestStatusHistory']=[['by'=>'Admin','reason'=>'Private audit']];$stored['missingRequirements']=['Signed application'];$stored['requirementsSnapshot']=['serviceKey'=>'good_moral','visitType'=>'walkin','requirements'=>['ID'],'privateMemo'=>'internal'];$stored['serviceHistory']=[['serviceLabel'=>'Good Moral','outcome'=>'Visited','adminName'=>'Private Admin']];DB::table('queues')->where('id',$created['id'])->update(['portal_payload'=>\App\Support\QueueData::write($stored)]);
+ $this->getJson('/api/visits/'.$created['visitId'],['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertForbidden();
+ $this->getJson('/api/visits/'.$created['visitId'],['X-Visitor-Token'=>$token])->assertOk()->assertJsonPath('queue.visitId',$created['visitId'])->assertJsonPath('queue.missingRequirements.0','Signed application')->assertJsonPath('queue.requirementsSnapshot.requirements.0','ID')->assertJsonMissingPath('queue.requirementsSnapshot.privateMemo')->assertJsonMissingPath('queue.requestStatusHistory')->assertJsonMissingPath('queue.serviceHistory.0.adminName')->assertJsonMissingPath('queue.email')->assertJsonMissingPath('queue.idNumber')->assertJsonMissingPath('queue.assignmentKey')->assertJsonPath('queue.processingDeadline.status','unavailable');
+});
+it('publishes only verified Citizen Charter service information',function(){
+ $row=DB::table('service_catalog')->where('key','good_moral')->first();$service=json_decode($row->payload,true);
+ $service['arta']=['standardsVerified'=>true,'standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00','classification'=>'Simple','processingTime'=>2,'processingUnit'=>'Working Days','charterReference'=>'Citizen Charter, page 4','effectiveDate'=>'2026-01-01','procedures'=>"Apply at OSS\nReceive the certificate",'fees'=>'No fee recorded','extensionRules'=>['evidence'=>'protected'],'personnel'=>'Internal staff metadata'];
+ DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
+ $services=$this->getJson('/api/services')->assertOk()->json('services');$published=collect($services)->firstWhere('key','good_moral');
+ expect($published['arta']['processingTime'])->toBe(2)->and($published['arta']['procedures'])->toBe("Apply at OSS\nReceive the certificate")->and(array_key_exists('extensionRules',$published['arta']))->toBeFalse()->and(array_key_exists('personnel',$published['arta']))->toBeFalse();
+ $service['arta']['standardsVerified']=false;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
+ $services=$this->getJson('/api/services')->assertOk()->json('services');$published=collect($services)->firstWhere('key','good_moral');expect(array_key_exists('arta',$published))->toBeFalse();
 });

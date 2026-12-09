@@ -24,10 +24,11 @@ async function renderUsers() {
     <div class="card-head"><div><h3>Admin Accounts</h3><div class="desc">Create and manage OSS Admin accounts</div><div class="desc" id="confSummary"></div></div>
     <div class="admin-management-header-actions"><button class="btn btn-primary btn-sm" onclick="openUserForm()">${icon('plus', 14)} Add Admin</button></div></div>
     <div id="adminLoadError" class="err-box" hidden></div>
-    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Confidential Access</th><th>Status</th><th>Action</th></tr></thead><tbody id="userBody"><tr><td colspan="7">Loading accounts...</td></tr></tbody></table></div></div>`;
+    <div class="table-wrap"><table aria-busy="true"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Confidential Access</th><th>Status</th><th>Action</th></tr></thead><tbody id="userBody">${UniServeUX.tableSkeleton(7,5)}</tbody></table></div></div>`;
   try { await refreshAdmins(); }
   catch (_) {
     if (state_view !== 'users') return;
+    document.querySelector('#userBody')?.closest('table')?.removeAttribute('aria-busy');
     document.getElementById('userBody').innerHTML = '<tr><td colspan="7">Unable to load accounts.</td></tr>';
     const error = document.getElementById('adminLoadError');
     error.hidden = false;
@@ -36,6 +37,7 @@ async function renderUsers() {
 }
 function renderUserTable() {
   const users = loadDB().users;
+  document.querySelector('#userBody')?.closest('table')?.removeAttribute('aria-busy');
   document.getElementById('userBody').innerHTML = users.map(user => `<tr>
     <td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.username)}</td><td>${escapeHtml(user.email || '—')}</td>
     <td>${user.role === 'ADMIN' ? 'Admin' : (ROLES[user.role]?.label || 'Admin')}</td><td>${user.role === 'ADMIN' ? (user.confidentialAccess ? 'Authorized' : 'No access') : 'Not applicable'}</td>
@@ -48,27 +50,45 @@ function renderUserTable() {
       <button class="kebab-item" onclick="closeKebabs();deleteUser('${user.id}')">${icon('trash',14)} Remove</button>
     </div>` : `<button class="icon-btn" title="Manage in My Profile" aria-label="Manage in My Profile" onclick="navigate('profile')">${icon('userc', 16)}</button>`}</td></tr>`).join('');
   const admins = users.filter(user => user.role === 'ADMIN');
-  document.getElementById('confSummary').textContent = `${admins.filter(user => user.confidentialAccess).length} of ${admins.length} Admins allowed to handle confidential visits; completed records still require an unlock`;
+  document.getElementById('confSummary').textContent = `${admins.filter(user => user.confidentialAccess).length} of ${admins.length} Admins authorized for confidential case assignments. Confidential files require separate approval.`;
 }
 async function saveAdminAction(id, data, action, remove = false) {
   if(data?.password!==undefined && (data.password.length<12 || data.password.length>72 || !/[A-Z]/.test(data.password) || !/[a-z]/.test(data.password) || !/[0-9]/.test(data.password) || !/[^A-Za-z0-9\s]/.test(data.password))){toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.','err');return;}
   if (adminManagementBusy) return;
   adminManagementBusy = true;
   const modal = document.getElementById('activeModal');
-  modal?.querySelectorAll('.modal-foot button').forEach(button => button.disabled = true);
+  const modalButtons = modal?.querySelectorAll('.modal-foot button') || [];
+  const actionButton = modal?.querySelector('.modal-foot .btn-primary, .modal-foot .btn-danger-o');
+  const actionLabel = !id && !remove ? 'Creating account…' : remove ? 'Removing account…' : 'Saving changes…';
+  const restoreActionButton=actionButton?UniServeUX.setButtonLoading(actionButton,actionLabel):()=>{};
+  modalButtons.forEach(button => button.disabled = true);
   try {
-    await adminRequest(id ? '/' + encodeURIComponent(id) : '', remove ? 'DELETE' : id ? 'PATCH' : 'POST', remove ? undefined : data);
+    const result = await adminRequest(id ? '/' + encodeURIComponent(id) : '', remove ? 'DELETE' : id ? 'PATCH' : 'POST', remove ? undefined : data);
     const db = loadDB();
     logActivity(db, currentUser, action, { category: 'Accounts', target: data?.username || id });
     saveDB(db);
     closeModal();
     try { await refreshAdmins(); }
     catch (_) { if (state_view === 'users') await renderUsers(); }
-    toast('Account updated.', 'ok');
-  } catch (error) { if(error.status===428){confirmSuperAction(()=>saveAdminAction(id,data,action,remove));return;} toast(escapeHtml(error instanceof TypeError ? 'Cannot connect to UniServe. Check your connection and try again.' : error.message), 'err'); }
+    if(!id && !remove){
+      const state=result.credentialsEmailState;
+      toast(state==='sent'?'Admin account created. Credentials email accepted by the mail server.':state==='uncertain'?'Admin account created. Credentials email delivery could not be confirmed.':state==='paused'?'Admin account created. Credentials email is paused and was not sent.':state==='failed'?'Admin account created, but credentials email could not be sent.':state==='unavailable'?'Admin account created, but email status is unavailable.':state==='queued'?'Admin account created. Credentials email queued.':'Admin account created. Credentials email status is pending.',state==='failed'||state==='uncertain'||state==='paused'||state==='unavailable'?'err':'ok');
+    } else toast('Account updated.', 'ok');
+  } catch (error) {
+    if (error.status === 428) {
+      if (typeof confirmStaffAction !== 'function') {
+        toast('Password confirmation is unavailable. Reload the page and try again.', 'err');
+        return;
+      }
+      confirmStaffAction(() => saveAdminAction(id, data, action, remove));
+      return;
+    }
+    toast(escapeHtml(error instanceof TypeError ? 'Cannot connect to UniServe. Check your connection and try again.' : error.message), 'err');
+  }
   finally {
     adminManagementBusy = false;
-    modal?.querySelectorAll('.modal-foot button').forEach(button => button.disabled = false);
+    modalButtons.forEach(button => button.disabled = false);
+    if (actionButton?.isConnected) restoreActionButton();
   }
 }
 function accountById(id) { return loadDB().users.find(user => user.id === id && user.role === 'ADMIN'); }
@@ -88,21 +108,50 @@ async function confidentialRequest(path='',method='GET',data) {
   const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/confidential'+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},...(data?{body:JSON.stringify(data)}:{})});
   const result=await response.json();if(!response.ok)throw Error(result.message||'Unable to process confidential access.');return result;
 }
-async function openConfidentialRequests(adminId=''){
-  try{
-    const data=await confidentialRequest();const requests=data.requests.filter(r=>(!adminId||String(r.requester_id)===String(adminId))&&(r.status==='Pending'||(r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')>new Date())));
-    openModal('Confidential access requests',requests.length?`<div class="conf-requests"><div class="conf-request-options"><div class="field"><label for="confApprovalMinutes">Access duration</label><select id="confApprovalMinutes"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option></select></div></div><div class="conf-requests-list">${requests.map(r=>`<label class="conf-request-row"><input type="checkbox" class="conf-request-choice" data-status="${escapeHtml(r.status)}" value="${escapeHtml(r.id)}"><span class="conf-request-content"><span class="conf-request-heading"><strong>${escapeHtml(r.requester_name)}</strong><span class="conf-request-status" data-status="${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></span><span class="conf-request-meta">${escapeHtml(r.code)} <span aria-hidden="true">&middot;</span> ${r.scope==='edit'?'View and edit':r.scope==='print'?'View and print':'View'}</span><span class="conf-request-reason">${escapeHtml(r.reason)}</span></span></label>`).join('')}</div></div>`:'<p class="conf-requests-empty">No pending or active requests.</p>',[
-      {label:adminId?'Back':'Close',cls:'btn-ghost',action:()=>adminId?openConfidentialManagement(adminId):closeModal()},...(requests.some(r=>r.status==='Pending')?[{label:'Deny',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Denied',adminId)}]:[]),...(requests.some(r=>r.status==='Approved')?[{label:'Revoke',cls:'btn-ghost',action:()=>reviewConfidentialRequests('Revoked',adminId)}]:[]),...(requests.some(r=>r.status==='Pending')?[{label:'Approve',cls:'btn-primary',action:()=>reviewConfidentialRequests('Approved',adminId)}]:[])
-    ]);
-  }catch(error){toast(escapeHtml(error.message),'err');}
+async function confidentialFileRequest(path='',method='GET',data) {
+  return UniServeUX.request('/confidential/file-requests'+path,method,data);
 }
-async function reviewConfidentialRequests(decision,adminId=''){
-  const selected=Array.from(document.querySelectorAll('.conf-request-choice:checked'));if(!selected.length){toast('Select at least one request.','err');return;}
-  const required=decision==='Revoked'?'Approved':'Pending';if(selected.some(el=>el.dataset.status!==required)){toast(`Select only ${required.toLowerCase()} requests for this action.`,'err');return;}
-  const minutes=Number(document.getElementById?.('confApprovalMinutes')?.value||60);if(!Number.isInteger(minutes)||minutes<5||minutes>120){toast('Choose a duration between 5 and 120 minutes.','err');return;}
-  let changed=0;const errors=[];for(const el of selected){try{await confidentialRequest('/requests/'+encodeURIComponent(el.value),'PATCH',{decision,minutes});changed++;}catch(error){errors.push(error.message||'Could not update the request.');}}
-  if(errors.length){const message=errors[0].includes('other existing case assignments')?'Approval needs a review of this Admin’s existing case assignments before access can be restored.':errors[0].includes('other active approvals')?'Approval needs a review of this Admin’s other active approvals before access can be restored.':errors[0];toast(escapeHtml((changed?`${changed} of ${selected.length} requests updated. `:'')+message),'err');if(changed)await openConfidentialRequests(adminId);return;}
-  toast(`${changed} ${changed===1?'request':'requests'} ${decision.toLowerCase()}.`,'ok');await openConfidentialRequests(adminId);
+function confidentialFileError(error,fallback='The confidential file request could not be completed.'){
+  return error?.status>=500||error instanceof TypeError?'The confidential file service is temporarily unavailable. Please try again.':(error?.message||fallback);
+}
+async function openConfidentialRequests(adminId='',requestId=''){
+  try{
+    const query=requestId?'?requestId='+encodeURIComponent(requestId):'';
+    const data=await confidentialFileRequest(query);const requests=(data.requests||[]).filter(r=>(!adminId||String(r.requesterId)===String(adminId))&&(!requestId||String(r.id)===String(requestId))&&(r.requestStatus==='Pending Approval'||r.accessStatus==='Access Granted'));
+    openModal('Confidential file access requests',requests.length?`<div class="conf-requests-list">${requests.map(r=>`<button type="button" class="conf-request-row" onclick="reviewConfidentialFileRequest('${escapeHtml(r.id)}')"><span class="conf-request-content"><span class="conf-request-heading"><strong>${escapeHtml(r.requesterName)}</strong><span class="conf-request-status" data-status="${escapeHtml(r.requestStatus)}">${escapeHtml(r.accessStatus||r.requestStatus)}</span></span><span class="conf-request-meta">${escapeHtml(r.reference||'')}${r.serviceName?' · '+escapeHtml(r.serviceName):''}</span><span class="conf-request-reason">${escapeHtml(r.fileName)}</span></span></button>`).join('')}</div>`:'<p class="conf-requests-empty">No pending requests or active file permissions.</p>',[
+      {label:adminId?'Back':'Close',cls:'btn-ghost',action:()=>adminId?openConfidentialManagement(adminId):closeModal()}
+    ]);
+  }catch(error){toast(escapeHtml(confidentialFileError(error,'Confidential access requests could not be loaded.')),'err');}
+}
+async function reviewConfidentialFileRequest(id){
+  try{
+    const request=(await confidentialFileRequest('?requestId='+encodeURIComponent(id))).requests?.[0];if(!request)throw Error('This request is unavailable.');
+    const details=`<div class="conf-access-form"><div class="kv"><span>Requesting Admin</span><strong>${escapeHtml(request.requesterName)}</strong></div><div class="kv"><span>Transaction</span><span>${escapeHtml(request.reference||'—')}</span></div>${request.serviceName?`<div class="kv"><span>Service</span><span>${escapeHtml(request.serviceName)}</span></div>`:''}<div class="kv"><span>File</span><span>${escapeHtml(request.fileName)}</span></div><div class="kv"><span>Requested</span><span>${escapeHtml(oversightDate(request.createdAt))}</span></div><div class="kv"><span>Status</span><span>${escapeHtml(request.accessStatus||request.requestStatus)}</span></div><div class="field"><label>Reason for access</label><p>${escapeHtml(request.reason)}</p></div>${request.decisionReason?`<p class="field-hint">${escapeHtml(request.decisionReason)}</p>`:''}</div>`;
+    const buttons=[{label:'Close',cls:'btn-ghost',action:()=>openConfidentialRequests('',id)}];
+    if(request.requestStatus==='Pending Approval'){
+      buttons.push({label:'Decline',cls:'btn-ghost',action:()=>declineConfidentialFileRequest(id)});
+      buttons.push({label:'Approve Access',cls:'btn-primary',action:()=>approveConfidentialFileRequest(id)});
+    }else if(request.canRevoke){buttons.push({label:'Revoke Access',cls:'btn-danger-o',action:()=>revokeConfidentialFilePermission(request.permissionId,id)});}
+    openModal('Confidential file access request',details,buttons);
+  }catch(error){toast(escapeHtml(confidentialFileError(error,'This file request could not be loaded.')),'err');}
+}
+function approveConfidentialFileRequest(id){
+  openModal('Approve file access',`<div class="field"><label for="confFileDuration">Access duration</label><select id="confFileDuration"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option></select></div><label class="check-row"><input id="confFileDownload" type="checkbox"><span>Allow file download</span></label>`,[
+    {label:'Cancel',cls:'btn-ghost',action:()=>reviewConfidentialFileRequest(id)},
+    {label:'Approve Access',cls:'btn-primary',action:async()=>{try{const minutes=Number(document.getElementById('confFileDuration').value);const allowDownload=document.getElementById('confFileDownload').checked;await confidentialFileRequest('/'+encodeURIComponent(id),'PATCH',{decision:'Approved',minutes,allowDownload});toast('File access approved.','ok');await openConfidentialRequests();}catch(error){toast(escapeHtml(confidentialFileError(error)),'err');}}}
+  ]);
+}
+function declineConfidentialFileRequest(id){
+  openModal('Decline file access',`<div class="field"><label for="confFileDeclineReason">Reason for declining</label><textarea id="confFileDeclineReason" maxlength="500" required></textarea></div>`,[
+    {label:'Cancel',cls:'btn-ghost',action:()=>reviewConfidentialFileRequest(id)},
+    {label:'Decline',cls:'btn-primary',action:async()=>{try{const reason=document.getElementById('confFileDeclineReason').value.trim();if(reason.length<5)throw Error('Enter a reason with at least 5 characters.');await confidentialFileRequest('/'+encodeURIComponent(id),'PATCH',{decision:'Declined',reason});toast('Request declined.','ok');await openConfidentialRequests();}catch(error){toast(escapeHtml(confidentialFileError(error)),'err');}}}
+  ]);
+}
+function revokeConfidentialFilePermission(permissionId,requestId){
+  openModal('Revoke file access',`<div class="field"><label for="confFileRevokeReason">Reason for revoking access</label><textarea id="confFileRevokeReason" maxlength="500" required></textarea></div>`,[
+    {label:'Cancel',cls:'btn-ghost',action:()=>reviewConfidentialFileRequest(requestId)},
+    {label:'Revoke Access',cls:'btn-danger-o',action:async()=>{try{const reason=document.getElementById('confFileRevokeReason').value.trim();if(reason.length<5)throw Error('Enter a reason with at least 5 characters.');if(!await UniServeUX.confirm('Revoke file access','The Admin will no longer be able to open this file.','Revoke Access'))return;await UniServeUX.request('/confidential/file-permissions/'+encodeURIComponent(permissionId)+'/revoke','PATCH',{reason});toast('File access revoked.','ok');await openConfidentialRequests();}catch(error){toast(escapeHtml(confidentialFileError(error)),'err');}}}
+  ]);
 }
 async function openConfidentialAssignment(adminId=''){
   try{
@@ -111,7 +160,7 @@ async function openConfidentialAssignment(adminId=''){
     if(adminId&&!target){toast('This Admin must be active before a case can be assigned.','err');return;}
     const assignedAdmin=target?adminAccountSummary(target,target.confidentialAccess?'Authorized':'No access',target.confidentialAccess?'is-positive':''):'';
     const adminSelector=target?'':`<div class="field"><label for="confAdminSelect">Admin</label><select id="confAdminSelect">${admins.map(a=>`<option value="${escapeHtml(a.id)}">${escapeHtml(a.fullName)}</option>`).join('')}</select></div>`;
-    openModal('Assign confidential case',`<div class="conf-access-form">${assignedAdmin}<div class="field"><label for="confCaseSelect">Case</label><select id="confCaseSelect"><option value="">Select a case</option>${data.cases.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.code)}</option>`).join('')}</select></div>${adminSelector}<div class="field"><label for="confAssignPassword">Confirm with Super Admin password</label><input id="confAssignPassword" type="password" autocomplete="current-password"><p class="field-hint">The Admin must use their own password to unlock the assigned case.</p></div></div>`,[
+    openModal('Assign confidential case',`<div class="conf-access-form">${assignedAdmin}<div class="field"><label for="confCaseSelect">Case</label><select id="confCaseSelect"><option value="">Select a case</option>${data.cases.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.code)}</option>`).join('')}</select></div>${adminSelector}<div class="field"><label for="confAssignPassword">Confirm with Super Admin password</label><input id="confAssignPassword" type="password" autocomplete="current-password"><p class="field-hint">Case assignment provides case-detail access. Confidential files still require separate approval.</p></div></div>`,[
       {label:'Cancel',cls:'btn-ghost',action:()=>adminId?openConfidentialManagement(adminId):closeModal()},{label:'Assign case',cls:'btn-primary',action:async()=>{try{const caseId=document.getElementById('confCaseSelect').value;if(!caseId)throw Error('Select a case to assign.');await confidentialRequest('/cases/'+encodeURIComponent(caseId),'PATCH',{adminId:target?.id||document.getElementById('confAdminSelect').value,password:document.getElementById('confAssignPassword').value});closeModal();try{await refreshAdmins();}catch(_){}toast('Case assigned.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
     ]);
   }catch(error){toast(escapeHtml(error.message),'err');}
@@ -133,27 +182,55 @@ function openEditUserModal(id) {
 function accountCapital(value) { return value.replace(/(^|[\s-])([\p{L}])/gu, (_,gap,letter)=>gap+letter.toLocaleUpperCase()); }
 function capitalizeAccountInput(input) { const start=input.selectionStart,end=input.selectionEnd; input.value=accountCapital(input.value); if(start!==null)input.setSelectionRange(start,end); }
 function toggleAccountPassword(id,button) { const input=document.getElementById(id),show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',show?'Hide password':'Show password');button.innerHTML=profilePasswordEye(!show); }
+function secureAccountRandomInt(max) { const range=0x100000000,limit=range-(range%max),buffer=new Uint32Array(1);do{crypto.getRandomValues(buffer);}while(buffer[0]>=limit);return buffer[0]%max; }
+function generateAdminTemporaryPassword() {
+  if(!globalThis.crypto?.getRandomValues){toast('Secure password generation is unavailable in this browser. Enter a password manually.','err');return;}
+  const groups=['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnopqrstuvwxyz','23456789','!@#$%^&*()-_=+'];
+  const all=groups.join(''),chars=groups.map(group=>group[secureAccountRandomInt(group.length)]);
+  while(chars.length<16)chars.push(all[secureAccountRandomInt(all.length)]);
+  for(let i=chars.length-1;i>0;i--){const j=secureAccountRandomInt(i+1);[chars[i],chars[j]]=[chars[j],chars[i]];}
+  const input=document.getElementById('mUsPass');if(input){input.value=chars.join('');input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();}
+}
 function openAdminForm(user) {
   const parts=(user?.fullName||'').trim().split(/\s+/),first=parts.shift()||'',last=parts.join(' ');
   openModal(user ? 'Edit Admin Account' : 'Add Admin Account', `
-    ${user ? '<div class="field"><label>Last recorded sign-in</label><p id="accountLastSignIn" class="field-hint" role="status">Loading sign-in history...</p></div>' : ''}
-    <div class="form-row"><div class="field"><label for="mUsFirst">First Name</label><input id="mUsFirst" autocomplete="given-name" maxlength="60" oninput="capitalizeAccountInput(this)" value="${escapeHtml(first)}"></div><div class="field"><label for="mUsLast">Last Name</label><input id="mUsLast" autocomplete="family-name" maxlength="60" oninput="capitalizeAccountInput(this)" value="${escapeHtml(last)}"></div></div>
+    ${user ? '<div class="admin-last-signin-row"><span>Last recorded sign-in</span><span id="accountLastSignIn">'+UniServeUX.loadingStatus('Loading sign-in history')+'</span></div><section class="admin-edit-section"><h4>Account information</h4>' : ''}
+    <div class="admin-create-account ${user?'admin-edit-account':''}">
+    <div class="form-row"><div class="field"><label for="mUsFirst">First name</label><input id="mUsFirst" autocomplete="given-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter first name" value="${escapeHtml(first)}"></div><div class="field"><label for="mUsLast">Last name</label><input id="mUsLast" autocomplete="family-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter last name" value="${escapeHtml(last)}"></div></div>
     <div class="form-row">
-      <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" oninput="capitalizeAccountInput(this)" autocomplete="off" maxlength="50" value="${escapeHtml(user?.username || '')}"></div>
-      <div class="field"><label for="mUsEmail">Email</label><input id="mUsEmail" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(user?.email || '')}"></div>
+      <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" oninput="capitalizeAccountInput(this)" autocomplete="off" maxlength="50" placeholder="Enter username" value="${escapeHtml(user?.username || '')}"></div>
+      <div class="field"><label for="mUsEmail">Email address</label><input id="mUsEmail" type="email" autocomplete="email" maxlength="120" placeholder="Enter email address" ${user?'':'required'} value="${escapeHtml(user?.email || '')}"></div>
     </div>
-    ${user ? '' : `<div class="field"><label for="mUsPass">Temporary Password</label><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="mUsPassHint"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div></div>`}`, [
+    ${user ? `</div></section><div class="admin-edit-divider" role="separator"></div><section class="admin-authority-section"><div class="admin-authority-heading"><h4>Authority Designation</h4></div><div class="admin-authority-options"><label class="check-row"><input id="mArtaSupervisor" type="checkbox" ${user.artaImmediateSupervisor?'checked':''}><span>Immediate supervisor</span></label><label class="check-row"><input id="mArtaHead" type="checkbox" ${user.artaAgencyHead?'checked':''}><span>Agency head</span></label></div><div class="admin-authority-fields" id="mArtaFields" ${user.artaImmediateSupervisor||user.artaAgencyHead?'':'hidden'}><div class="field"><label for="mArtaDesignation">Official designation</label><input id="mArtaDesignation" maxlength="160" value="${escapeHtml(user.artaAuthorityDesignation||'')}" placeholder="As stated in the official appointment or delegation"></div><div class="field"><label for="mArtaReference">Appointment or delegation reference</label><input id="mArtaReference" maxlength="500" value="${escapeHtml(user.artaAuthorityReference||'')}" placeholder="Appointment or delegation reference"></div><p class="field-hint">Use only institutionally verified designations and references.</p></div></section>` : ''}
+    ${user ? '' : `<div class="admin-create-divider" role="separator"></div><div class="field admin-temp-password-field"><div class="admin-temp-password-label"><label for="mUsPass">Temporary password</label><button type="button" class="admin-generate-password" onclick="generateAdminTemporaryPassword()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7.5 7.5 0 0 1 12.8-2L20 12M4 17v-5h5m10.1 3a7.5 7.5 0 0 1-12.8 2L4 12"/></svg>Generate password</button></div><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" required aria-describedby="mUsPassHint" placeholder="Enter temporary password"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div><p class="field-hint admin-credentials-note">Login credentials will be sent to the registered email address.</p></div>`}
+    ${user ? '' : '</div>'}`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-    { label: user ? 'Save changes' : 'Create admin account', cls: 'btn-primary', action: () => {
+    { label: user ? 'Save Changes' : 'Create Account', cls: 'btn-primary', action: () => {
       const firstName=accountCapital(document.getElementById('mUsFirst').value.trim()),lastName=accountCapital(document.getElementById('mUsLast').value.trim());
       if(!firstName||!lastName){toast('First name and last name are required.','err');return;}
       const data = { firstName,lastName,fullName: firstName+' '+lastName, username: accountCapital(document.getElementById('mUsUser').value.trim()), email: document.getElementById('mUsEmail').value.trim() || null };
+      if(user){data.artaImmediateSupervisor=document.getElementById('mArtaSupervisor').checked;data.artaAgencyHead=document.getElementById('mArtaHead').checked;data.artaAuthorityDesignation=document.getElementById('mArtaDesignation').value.trim();data.artaAuthorityReference=document.getElementById('mArtaReference').value.trim();if((data.artaImmediateSupervisor||data.artaAgencyHead)&&(data.artaAuthorityDesignation.length<3||data.artaAuthorityReference.length<8)){toast('Enter the official authority designation and reference.','err');return;}}
       if (!data.fullName || !data.username) { toast('Name and username are required.', 'err'); return; }
       if (!document.getElementById('mUsEmail').checkValidity()) { toast('Enter a valid email.', 'err'); return; }
       if (!user) { data.password = document.getElementById('mUsPass').value; data.confidentialAccess = false; }
       return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.username}`);
     } }
   ]);
+  if(user){
+    const modal=document.getElementById('activeModal'),content=modal?.querySelector('.modal-body'),saveButton=modal?.querySelector('[data-modal-action="1"]');
+    const supervisor=document.getElementById('mArtaSupervisor'),agencyHead=document.getElementById('mArtaHead'),authorityFields=document.getElementById('mArtaFields');
+    if(!content||!saveButton||!supervisor||!agencyHead||!authorityFields)return;
+    const initial={first:accountCapital(first),last:accountCapital(last),username:accountCapital(user.username||''),email:(user.email||'').trim(),supervisor:!!user.artaImmediateSupervisor,agencyHead:!!user.artaAgencyHead,designation:(user.artaAuthorityDesignation||'').trim(),reference:(user.artaAuthorityReference||'').trim()};
+    const current=()=>({first:accountCapital(document.getElementById('mUsFirst').value.trim()),last:accountCapital(document.getElementById('mUsLast').value.trim()),username:accountCapital(document.getElementById('mUsUser').value.trim()),email:document.getElementById('mUsEmail').value.trim(),supervisor:supervisor.checked,agencyHead:agencyHead.checked,designation:document.getElementById('mArtaDesignation').value.trim(),reference:document.getElementById('mArtaReference').value.trim()});
+    const updateAuthorityFields=()=>{authorityFields.hidden=!(supervisor.checked||agencyHead.checked);};
+    const updateSaveState=()=>{
+      updateAuthorityFields();const value=current(),changed=Object.keys(initial).some(key=>value[key]!==initial[key]);
+      const accountValid=Boolean(value.first&&value.last&&value.username)&&document.getElementById('mUsEmail').checkValidity();
+      const authorityValid=!(value.supervisor||value.agencyHead)||(value.designation.length>=3&&value.reference.length>=8);
+      saveButton.disabled=!(changed&&accountValid&&authorityValid);
+    };
+    content.addEventListener('input',updateSaveState);content.addEventListener('change',updateSaveState);updateSaveState();
+  }
 }
 function openConfAccessModal(id) {
   const user = accountById(id); if (!user) return;

@@ -27,15 +27,9 @@ function renderCalendar() {
   const upcoming = Object.entries(cfg.days).filter(([date, day]) => date >= todayKey && day.type !== 'open').sort(([a],[b]) => a.localeCompare(b)).slice(0, 6);
   document.getElementById('content').innerHTML = `
     <div class="calendar-page">
-      <div class="card calendar-hours-card">
-        <div class="card-head"><div><h3>Daily hours</h3><div class="desc">Weekly schedule</div></div><button class="btn btn-ghost btn-sm" onclick="calendarEditHours()">${icon('edit',14)} Edit hours</button></div>
-        <div class="card-pad calendar-schedule"><div class="calendar-week">${cfg.weekly.map((day,i) => `<div class="calendar-weekday${day.open ? '' : ' is-closed'}"><span class="calendar-weekday-name">${names[i]}</span><div class="calendar-weekday-hours">${day.open ? '<div class="calendar-time-range"><time>' + OfficeCalendar.clock(day.start) + '</time><span aria-hidden="true">?</span><time>' + OfficeCalendar.clock(day.end) + '</time></div>' : '<span class="calendar-closed-label">Closed</span>'}</div></div>`).join('')}</div>
-          <div class="calendar-lunch"><span>${icon('clock',14)} Lunch break</span><span>${cfg.lunch.enabled ? OfficeCalendar.clock(cfg.lunch.start) + ' &ndash; ' + OfficeCalendar.clock(cfg.lunch.end) : 'Disabled'}</span></div>
-        </div>
-      </div>
       <div class="calendar-layout">
         <div class="card">
-          <div class="card-head"><div><h3>${first.toLocaleDateString('en-PH',{month:'long',year:'numeric',timeZone:'UTC'})}</h3><div class="desc">Select a day to manage its hours or closure.</div></div><div class="toolbar calendar-month-controls"><button type="button" class="btn btn-ghost btn-sm" title="Previous month" aria-label="Previous month" onclick="calendarMove(-1)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="btn btn-ghost btn-sm" onclick="calendarMonth=OfficeCalendar.parts().date.slice(0,7);renderCalendar()">Today</button><button class="btn btn-ghost btn-sm" aria-label="Next month" onclick="calendarMove(1)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div></div>
+          <div class="card-head"><div><h3>Calendar</h3><div class="desc">Select a day to manage its hours or closure.</div></div></div><div class="calendar-month-heading"><h4>${first.toLocaleDateString('en-PH',{month:'long',year:'numeric',timeZone:'UTC'})}</h4><div class="toolbar calendar-month-controls"><button type="button" class="btn btn-ghost btn-sm" title="Previous month" aria-label="Previous month" onclick="calendarMove(-1)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><button class="btn btn-ghost btn-sm" onclick="calendarMonth=OfficeCalendar.parts().date.slice(0,7);renderCalendar()">Today</button><button class="btn btn-ghost btn-sm" aria-label="Next month" onclick="calendarMove(1)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div></div>
           <div class="calendar-legend">${['open','closed','holiday','special'].map(calendarStatusPill).join('')}</div>
           <div class="calendar-grid">${names.map(n => `<span class="calendar-heading">${n}</span>`).join('')}${'<span class="calendar-empty"></span>'.repeat(first.getUTCDay())}${Array.from({length:count},(_,i) => {
             const date = `${calendarMonth}-${String(i+1).padStart(2,'0')}`, day = OfficeCalendar.day(date,cfg);
@@ -45,16 +39,84 @@ function renderCalendar() {
         </div>
         <div class="card calendar-upcoming"><div class="card-head"><div><h3>Coming up</h3><div class="desc">Upcoming holidays and changes</div></div></div><div class="card-pad">${upcoming.length ? upcoming.map(([date,day]) => `<div class="calendar-upcoming-item"><div class="calendar-upcoming-date">${new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{month:'short',day:'numeric',timeZone:'UTC'})} ${calendarStatusPill(day.type)}</div><div class="calendar-upcoming-name">${escapeHtml(day.name || 'Special hours')}</div>${day.type === 'special' ? `<div class="field-hint">${OfficeCalendar.clock(day.start)} &ndash; ${OfficeCalendar.clock(day.end)}</div>` : ''}</div>`).join('') : '<p class="muted">No upcoming exceptions.</p>'}</div></div>
       </div>
+      <div class="card calendar-hours-card calendar-availability-card">
+        <div class="card-head"><div><h3>Office availability</h3><div class="desc">Office hours and service availability</div></div></div>
+        <div class="card-pad calendar-schedule">
+          <div class="calendar-availability-status"><span class="calendar-availability-label">Office status</span><span class="pill ${OfficeCalendar.status().open?'pill-ok':'pill-danger'}">${OfficeCalendar.status().open?'Open':OfficeCalendar.status().lunch?'On Break':'Closed'}</span><span class="calendar-availability-note">${OfficeCalendar.status().message==='Open now'?'':escapeHtml(OfficeCalendar.status().message)}${OfficeCalendar.status().open?'':' · Next opening: '+escapeHtml(OfficeCalendar.status().nextLabel)}</span></div>
+          <section class="calendar-availability-section" aria-labelledby="calendarWeeklyTitle"><div class="calendar-section-head"><div><h4 id="calendarWeeklyTitle">Weekly office hours</h4><p>Regular opening and closing times</p></div><button class="btn btn-ghost btn-sm calendar-section-action" onclick="calendarEditHours()">${icon('edit',14)} Edit office hours</button></div>
+            <div class="calendar-week">${cfg.weekly.map((day,i) => `<div class="calendar-weekday${day.open ? '' : ' is-closed'}"><span class="calendar-weekday-name">${names[i]}</span><div class="calendar-weekday-hours">${day.open ? '<div class="calendar-time-range"><time>' + OfficeCalendar.clock(day.start) + '</time><span aria-hidden="true">?</span><time>' + OfficeCalendar.clock(day.end) + '</time></div>' : '<span class="calendar-closed-label">Closed</span>'}</div></div>`).join('')}
+            </div><div class="calendar-lunch"><span>${icon('clock',14)} Lunch break</span><span>${cfg.lunch.enabled ? OfficeCalendar.clock(cfg.lunch.start) + ' &ndash; ' + OfficeCalendar.clock(cfg.lunch.end) : 'Disabled'}</span></div>
+          </section>
+          <section class="calendar-availability-section calendar-personnel-section" aria-labelledby="calendarPersonnelTitle"><div class="calendar-section-head"><h4 id="calendarPersonnelTitle">Personnel availability</h4><button class="btn btn-ghost btn-sm calendar-section-action" onclick="calendarEditAvailability()">${icon('edit',14)} Edit details</button></div>
+            ${cfg.officersOnDuty?.length?'<div class="calendar-personnel-list">'+cfg.officersOnDuty.map((name,i)=>{const status=cfg.officerStatuses?.[i]||'On Duty';return '<div class="calendar-personnel-row"><span class="calendar-personnel-name">'+icon('userc',15)+'<span>'+escapeHtml(name)+'</span></span><span class="calendar-personnel-status '+calendarPersonnelStatusClass(status)+'"><i aria-hidden="true"></i>'+escapeHtml(status)+'</span></div>';}).join('')+'</div>':'<p class="calendar-personnel-empty">Not assigned</p>'}
+          </section>
+          <section class="calendar-availability-section calendar-id-hours-section" aria-labelledby="calendarServiceTitle"><div class="calendar-section-head"><h4 id="calendarServiceTitle">Student ID appointment hours</h4></div><p class="calendar-id-hours-summary">${icon('clock',15)}<span>${cfg.studentIdSlots==null?'All available office appointment times':cfg.studentIdSlots.length?calendarStudentIdWindows(cfg.studentIdSlots).join('; '):'No times available'}</span></p></section>
+        </div>
+      </div>
     </div>`;
+}
+function calendarPersonnelStatusClass(status) {
+  return ({'On Duty':'is-on-duty','On Break':'is-on-break','Off Duty':'is-off-duty','Unavailable':'is-unavailable'})[status] || 'is-other-status';
+}
+function calendarStudentIdWindows(slots) {
+  const ranges=[];
+  for(const time of [...new Set(slots||[])].sort()) {
+    const [hour,minute]=time.split(':').map(Number),start=hour*60+minute,last=ranges[ranges.length-1];
+    if(last&&last.end===start)last.end+=30;else ranges.push({start,end:start+30});
+  }
+  const format=minutes=>String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+  return ranges.map(range=>OfficeCalendar.clock(format(range.start))+' to '+OfficeCalendar.clock(format(range.end)));
+}
+function calendarEditAvailability() {
+  const cfg=OfficeCalendar.get(); calendarDisplayedConfig=cfg;
+  const ranges=[];
+  for(const time of (cfg.studentIdSlots||[]).slice().sort()) {
+    const [h,m]=time.split(':').map(Number), minutes=h*60+m, last=ranges[ranges.length-1];
+    if(last && last.end===minutes) last.end+=30; else ranges.push({start:minutes,end:minutes+30});
+  }
+  const choices=ranges.length?ranges.map(range=>calendarIdTimeRow(range.start,range.end)).join(''):calendarIdTimeRow();
+  openModal('Edit availability details', '<section class="calendar-duty-section"><div class="calendar-duty-heading"><h4>Personnel availability</h4></div><div class="calendar-duty-columns" aria-hidden="true"><span>Full name</span><span>Status</span><span></span></div><div id="calOfficers" class="calendar-duty-editor">'+(cfg.officersOnDuty?.length?cfg.officersOnDuty:['']).map((name,i)=>calendarDutyRow(name,cfg.officerStatuses?.[i]||'On Duty')).join('')+'</div><button type="button" class="btn btn-ghost btn-sm calendar-duty-add" onclick="calendarAddDuty()">'+icon('plus',13)+' Add personnel</button></section><section class="calendar-id-editor-section"><h4>Student ID appointment hours</h4><div class="field calendar-id-mode-field"><label for="calIdMode">Availability</label><select id="calIdMode" onchange="document.getElementById(&quot;calIdTimesField&quot;).hidden=this.value!==&quot;specific&quot;"><option value="all" '+(cfg.studentIdSlots==null?'selected':'')+'>All office hours</option><option value="specific" '+(cfg.studentIdSlots!=null?'selected':'')+'>Choose times</option></select></div><fieldset id="calIdTimesField" class="calendar-slot-field" '+(cfg.studentIdSlots==null?'hidden':'')+'><div id="calendarIdTimesList" class="calendar-id-times">'+choices+'</div></fieldset><p class="field-hint calendar-id-hours-note">Appointments are 30 minutes. Office hours and lunch breaks still apply.</p></section>',[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Save changes',cls:'btn-primary',action:()=>{
+    const staff=Array.from(document.querySelectorAll('#calOfficers .calendar-duty-row'),row=>({name:row.querySelector('input').value.trim(),status:row.querySelector('select').value})).filter(row=>row.name); const names=staff.map(row=>row.name);
+    const slots=[];
+    if(document.getElementById('calIdMode').value==='specific') for(const row of document.querySelectorAll('#calendarIdTimesList .calendar-id-time-row')) {
+      const [start,end]=Array.from(row.querySelectorAll('input'),input=>input.value);
+      if(!start||!end||start>=end){toast('Closing time must be after opening time.','err');return;}
+      const [h,m]=start.split(':').map(Number),[eh,em]=end.split(':').map(Number);
+      const from=h*60+m,to=eh*60+em;
+      if((to-from)%30){toast('Choose hours in 30-minute intervals.','err');return;}
+      for(let t=from;t<to;t+=30) slots.push(String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'));
+    }
+    if(names.length>30||names.some(n=>n.length>150)||new Set(names).size!==names.length){toast('Enter up to 30 distinct full names.','err');return;}
+    if(document.getElementById('calIdMode').value==='specific' && (slots.length===0||slots.length>48||slots.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))||new Set(slots).size!==slots.length)){toast('Enter available hours with up to 48 distinct appointment times.','err');return;}
+    cfg.officersOnDuty=names;cfg.officerStatuses=staff.map(row=>row.status);cfg.studentIdSlots=document.getElementById('calIdMode').value==='all'?null:slots.sort();calendarConfirmSave(cfg,'Office availability');
+  }}]);
+}
+function calendarDutyRow(name='',status='On Duty') {
+  return '<div class="calendar-duty-row"><div class="field calendar-duty-name-field"><input type="text" maxlength="150" aria-label="Personnel full name" placeholder="Full name" value="'+escapeHtml(name)+'"></div><div class="field calendar-duty-status-field"><select aria-label="Personnel availability">'+['On Duty','Off Duty','On Break','Unavailable'].map(value=>'<option'+(value===status?' selected':'')+'>'+value+'</option>').join('')+'</select></div><button type="button" class="icon-btn calendar-duty-remove" aria-label="Remove personnel" title="Remove personnel" onclick="this.parentElement.remove()">'+icon('trash',14)+'</button></div>';
+}
+function calendarAddDuty() {
+  const list=document.getElementById('calOfficers');
+  if(list.children.length>=30){toast('You can add up to 30 admins.','err');return;}
+  list.insertAdjacentHTML('beforeend',calendarDutyRow());list.lastElementChild.querySelector('input').focus();
+}
+function calendarIdTimeRow(start=null,end=null) {
+  const value=minutes=>minutes===null?'':String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+  return '<div class="calendar-id-time-row"><div class="form-row calendar-id-time-fields"><div class="field"><label>Opens</label><input type="time" aria-label="Student ID service opens" value="'+value(start)+'"></div><div class="field"><label>Closes</label><input type="time" aria-label="Student ID service closes" value="'+value(end)+'"></div></div><button type="button" class="btn btn-ghost btn-sm calendar-remove-id-hours" aria-label="Remove service hours" onclick="this.parentElement.remove()">Remove</button></div>';
+}
+function calendarAddIdTime() {
+  const list=document.getElementById('calendarIdTimesList');
+  if(list.children.length>=48){toast('You can add up to 48 time ranges.','err');return;}
+  list.insertAdjacentHTML('beforeend',calendarIdTimeRow());list.lastElementChild.querySelector('input').focus();
 }
 function calendarEditHours() {
   const cfg = OfficeCalendar.get(); calendarDisplayedConfig = cfg;
   const names = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-  openModal('Daily hours', `<p class="field-hint calendar-hours-note">Set the weekly schedule and lunch break. Day overrides still apply.</p><div class="calendar-hours-editor">${cfg.weekly.map((day,i) => `<div class="calendar-hours-row"><label class="calendar-check" for="calOpen${i}"><input type="checkbox" id="calOpen${i}" ${day.open ? 'checked' : ''} onchange="calendarToggleHours(${i})">${names[i]}</label><div class="field"><label for="calStart${i}">Opens</label><input type="time" id="calStart${i}" value="${day.start}" ${day.open ? '' : 'disabled'}></div><div class="field"><label for="calEnd${i}">Closes</label><input type="time" id="calEnd${i}" value="${day.end}" ${day.open ? '' : 'disabled'}></div></div>`).join('')}</div><div class="divider"></div><label class="calendar-check" for="calLunchEnabled"><input type="checkbox" id="calLunchEnabled" ${cfg.lunch.enabled ? 'checked' : ''} onchange="calendarToggleLunch()">Lunch break</label><div class="form-row calendar-lunch-fields"><div class="field"><label for="calLunchStart">Starts</label><input type="time" id="calLunchStart" value="${cfg.lunch.start}" ${cfg.lunch.enabled ? '' : 'disabled'}></div><div class="field"><label for="calLunchEnd">Ends</label><input type="time" id="calLunchEnd" value="${cfg.lunch.end}" ${cfg.lunch.enabled ? '' : 'disabled'}></div></div>`, [{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Save schedule',cls:'btn-primary',action:calendarSaveHours}]);
+  openModal('Edit office hours', `<p class="field-hint calendar-hours-note">Set the weekly schedule and lunch break. Day overrides still apply.</p><div class="calendar-hours-editor"><div class="calendar-hours-columns" aria-hidden="true"><span>Day</span><span>Opening time</span><span>Closing time</span></div>${cfg.weekly.map((day,i) => `<div class="calendar-hours-row"><label class="calendar-check" for="calOpen${i}"><input type="checkbox" id="calOpen${i}" ${day.open ? 'checked' : ''} onchange="calendarToggleHours(${i})">${names[i]}</label><span class="calendar-hours-closed" ${day.open?'hidden':''}>Closed</span><div class="field calendar-hours-time-field" ${day.open?'':'hidden'}><input type="time" id="calStart${i}" aria-label="${names[i]} opening time" value="${day.start}" ${day.open ? '' : 'disabled'}></div><div class="field calendar-hours-time-field" ${day.open?'':'hidden'}><input type="time" id="calEnd${i}" aria-label="${names[i]} closing time" value="${day.end}" ${day.open ? '' : 'disabled'}></div></div>`).join('')}</div><div class="calendar-lunch-section"><label class="calendar-check" for="calLunchEnabled"><input type="checkbox" id="calLunchEnabled" ${cfg.lunch.enabled ? 'checked' : ''} onchange="calendarToggleLunch()">Lunch break</label><div class="form-row calendar-lunch-fields"><div class="field"><label for="calLunchStart">Starts</label><input type="time" id="calLunchStart" value="${cfg.lunch.start}" ${cfg.lunch.enabled ? '' : 'disabled'}></div><div class="field"><label for="calLunchEnd">Ends</label><input type="time" id="calLunchEnd" value="${cfg.lunch.end}" ${cfg.lunch.enabled ? '' : 'disabled'}></div></div></div>`, [{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Save schedule',cls:'btn-primary',action:calendarSaveHours}]);
 }
 function calendarToggleHours(i) {
   const disabled = !document.getElementById('calOpen'+i).checked;
-  document.getElementById('calStart'+i).disabled = disabled; document.getElementById('calEnd'+i).disabled = disabled;
+  const start=document.getElementById('calStart'+i),end=document.getElementById('calEnd'+i),row=start.closest('.calendar-hours-row'),closed=row.querySelector('.calendar-hours-closed');
+  start.disabled=disabled;end.disabled=disabled;start.parentElement.hidden=disabled;end.parentElement.hidden=disabled;closed.hidden=!disabled;
 }
 function calendarToggleLunch() {
   const disabled = !document.getElementById('calLunchEnabled').checked;
@@ -102,7 +164,7 @@ function calendarSaveHours() {
   cfg.weekly = cfg.weekly.map((_,i) => ({open:document.getElementById(`calOpen${i}`).checked,start:document.getElementById(`calStart${i}`).value,end:document.getElementById(`calEnd${i}`).value}));
   cfg.lunch = {enabled:document.getElementById('calLunchEnabled').checked,start:document.getElementById('calLunchStart').value,end:document.getElementById('calLunchEnd').value};
   if ([...cfg.weekly,cfg.lunch].some(range => !range.start || !range.end || range.start >= range.end)) {toast('Each closing time must be after its opening time.','err');return;}
-  calendarConfirmSave(cfg,'Daily hours');
+  calendarConfirmSave(cfg,'Office hours');
 }
 function calendarAffected(cfg,target) {
   const singleDay = /^\d{4}-\d{2}-\d{2}$/.test(target);

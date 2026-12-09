@@ -2,31 +2,37 @@ let centralAuditRows = [];
 let centralAuditPage = 1;
 let centralAuditRequest=0;
 let centralAuditFilterTimer;
-function queueCentralAuditFilter(){clearTimeout(centralAuditFilterTimer);centralAuditRequest++;centralAuditPage=1;centralAuditFilterTimer=setTimeout(loadCentralAudit,350);}
-function setCentralAuditDates(mode){const date=mode==='today'?OfficeCalendar.parts().date:'';document.getElementById('centralAuditFrom').value=date;document.getElementById('centralAuditTo').value=date;queueCentralAuditFilter();}
+let centralAuditSearch='';
+let centralAuditAppliedFilters={from:'',to:'',category:''};
+let centralAuditDraftFilters={...centralAuditAppliedFilters};
+function queueCentralAuditFilter(){centralAuditSearch=document.getElementById('centralAuditQ')?.value||'';clearTimeout(centralAuditFilterTimer);centralAuditRequest++;centralAuditPage=1;centralAuditFilterTimer=setTimeout(loadCentralAudit,350);}
+function centralAuditFilterCount(){return Number(Boolean(centralAuditAppliedFilters.from||centralAuditAppliedFilters.to))+Number(Boolean(centralAuditAppliedFilters.category));}
+function updateCentralAuditFilterCount(){const badge=document.querySelector('.central-audit-filter-popover .staff-filter-count'),count=centralAuditFilterCount();if(badge){badge.textContent=count||'';badge.hidden=!count;}}
+function syncCentralAuditFilterDraft(){centralAuditDraftFilters={...centralAuditAppliedFilters};for(const [key,id]of [['from','centralAuditDraftFrom'],['to','centralAuditDraftTo'],['category','centralAuditDraftCategory']]){const field=document.getElementById(id);if(field)field.value=centralAuditDraftFilters[key]||'';}}
+function resetCentralAuditFilterDraft(){centralAuditDraftFilters={from:'',to:'',category:''};for(const id of ['centralAuditDraftFrom','centralAuditDraftTo','centralAuditDraftCategory']){const field=document.getElementById(id);if(field)field.value='';}}
+function applyCentralAuditFilters(){const from=document.getElementById('centralAuditDraftFrom')?.value||'',to=document.getElementById('centralAuditDraftTo')?.value||'',category=document.getElementById('centralAuditDraftCategory')?.value||'';if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}centralAuditAppliedFilters={from,to,category};const popover=document.querySelector('.central-audit-filter-popover');if(popover)popover.open=false;centralAuditPage=1;updateCentralAuditFilterCount();loadCentralAudit();}
+function centralAuditFilterPopoverHtml(){const count=centralAuditFilterCount();return `<details class="staff-filter-popover central-audit-filter-popover" ontoggle="if(this.open)syncCentralAuditFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count"${count?'':' hidden'}>${count||''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="centralAuditDraftFrom" type="date" aria-label="From date"></label><label class="staff-filter-field"><span>To</span><input id="centralAuditDraftTo" type="date" aria-label="To date"></label><label class="staff-filter-field staff-filter-field-full"><span>Category</span><select id="centralAuditDraftCategory" aria-label="Category"><option value="">All categories</option>${['Authentication','Accounts','Queue','Appointments','Transactions','Settings','Confidential','Data','Messages','Feedback','Announcements','System'].map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetCentralAuditFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyCentralAuditFilters()">Apply</button></div></div></details>`;}
 function clearCentralAuditReview(){
-  globalThis.centralAuditReview=null;centralAuditPage=1;
-  for(const id of ['centralAuditQ','centralAuditCategory','centralAuditFrom','centralAuditTo']){const field=document.getElementById(id);if(field)field.value='';}
+  globalThis.centralAuditReview=null;centralAuditPage=1;centralAuditSearch='';centralAuditAppliedFilters={from:'',to:'',category:''};centralAuditDraftFilters={...centralAuditAppliedFilters};
+  for(const id of ['centralAuditQ','centralAuditDraftFrom','centralAuditDraftTo','centralAuditDraftCategory']){const field=document.getElementById(id);if(field)field.value='';}
+  updateCentralAuditFilterCount();
   loadCentralAudit();
 }
 async function renderCentralAudit() {
   const host=document.getElementById('content');
   let panel=document.getElementById('centralAudit');
   if(!panel){panel=document.createElement('div');panel.id='centralAudit';panel.className='card ux-audit';host.appendChild(panel);
-    panel.innerHTML=`<div class="card-head"><div><h3>Audit Trail</h3><div class="desc">Who acted, what happened, and which record changed</div></div><div class="audit-toolbar"><button class="btn btn-primary btn-sm" onclick="exportCentralAudit('print')">${icon('print',14)} Print Report</button><button class="btn btn-ghost btn-sm" onclick="exportCentralAudit('xlsx')">${icon('download',14)} Download Excel</button></div></div>
-      ${auditIntegrityControlHtml()}
-      <div class="filter-bar"><div class="search-box">${icon('search',15)}<input id="centralAuditQ" aria-label="Search staff name, action or Visit ID" placeholder="Search staff name, action or Visit ID" oninput="queueCentralAuditFilter()"></div><div class="date-range" role="group" aria-label="Audit date range"><span class="dr-ic">${icon('calendar',15)}</span><label class="dr-field"><span>From</span><input id="centralAuditFrom" class="date-in" type="date" aria-label="From date" onchange="queueCentralAuditFilter()"></label><span class="dr-sep" aria-hidden="true">–</span><label class="dr-field"><span>To</span><input id="centralAuditTo" class="date-in" type="date" aria-label="To date" onchange="queueCentralAuditFilter()"></label><span class="dr-actions"><button class="dr-btn" onclick="setCentralAuditDates('today')">Today</button><button class="dr-btn" onclick="setCentralAuditDates('all')">All dates</button></span></div><select class="filter-select" id="centralAuditCategory" aria-label="Category" onchange="queueCentralAuditFilter()"><option value="">All categories</option>${['Authentication','Accounts','Queue','Appointments','Transactions','Settings','Confidential','Data','Messages','Feedback','System'].map(c=>`<option>${c}</option>`).join('')}</select></div>
-      <div class="table-wrap"><table><thead><tr><th>When</th><th>Staff member</th><th>Category</th><th>What happened</th><th>Record</th><th>Details</th></tr></thead><tbody id="centralAuditBody"></tbody></table></div><div class="card-pad" id="centralAuditPager"></div>`;
+    panel.innerHTML=`<div class="card-head"><div><h3>Audit Trail</h3><div class="desc">Monitor administrative activities and record changes.</div></div><div class="audit-header-actions"><button class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>exportCentralAudit('print'))">${icon('print',14)} Print Report</button><button class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>exportCentralAudit('xlsx'))">${icon('download',14)} Download Excel</button></div></div>
+      <div class="audit-search-toolbar"><div class="search-box">${icon('search',15)}<input id="centralAuditQ" aria-label="Search staff name, action or Visit ID" placeholder="Search staff name, action or Visit ID" value="${escapeHtml(centralAuditSearch)}" oninput="queueCentralAuditFilter()"></div>${centralAuditFilterPopoverHtml()}</div>
+      <div class="table-wrap"><table class="audit-records-table"><thead><tr><th>When</th><th>Staff member</th><th>Category</th><th>What happened</th><th>Record</th><th>Details</th></tr></thead><tbody id="centralAuditBody"></tbody></table></div><div class="audit-pagination" id="centralAuditPager"></div>`;
   }
   await UniServeUX.syncAudit();
-  const control=panel.isConnected&&panel.querySelector('.audit-integrity-control');
-  if(control)control.outerHTML=auditIntegrityControlHtml();
   await loadCentralAudit();
 }
 async function loadCentralAudit(background=false){
   const requestNumber=++centralAuditRequest;
   const body=document.getElementById('centralAuditBody');if(!body)return;
-  if(!background){centralAuditRows=[];body.innerHTML='<tr><td colspan="6">Loading shared audit records…</td></tr>';}
+  if(!background){centralAuditRows=[];body.closest('table')?.setAttribute('aria-busy','true');body.innerHTML=UniServeUX.tableSkeleton(6,5);}
   try{
     const pending=globalThis.centralAuditReview;
     if(pending?.locate){
@@ -54,11 +60,12 @@ async function loadCentralAudit(background=false){
       if(!body.isConnected||requestNumber!==centralAuditRequest)return;
     }
     centralAuditRows=result.data;
+    body.closest('table')?.removeAttribute('aria-busy');
     body.innerHTML=result.data.length?result.data.map((e,index)=>{
       const date=new Date(e.created_at.includes('T')?e.created_at:e.created_at.replace(' ','T')+'Z');
       return `<tr${matches.has(String(e.id))?' class="audit-notification-match"':''}><td>${escapeHtml(date.toLocaleString('en-PH',{timeZone:'Asia/Manila',hour12:true}))}</td><td>${escapeHtml(e.actor_name)}</td><td>${auditCatPill(e.category)}</td><td>${escapeHtml(auditActionLabel(e.action))}${e.source==='browser'?'<br><small>Browser-reported activity</small>':''}</td><td>${e.target&&!/^\/?api\//.test(e.target)?escapeHtml(e.target):'&mdash;'}</td><td><button type="button" class="audit-details-link" onclick="openCentralAuditDetails(${index})">View details</button></td></tr>`;
     }).join(''):'<tr><td colspan="6">No shared audit records match these filters. Clear the filters or try another date range.</td></tr>';
-    document.getElementById('centralAuditPager').innerHTML=`<div class="audit-pagination"><p class="audit-pagination-info">Page <b>${result.current_page}</b> of ${result.last_page}<span>${result.total} records</span></p><nav class="audit-pagination-buttons" aria-label="Audit pages"><button class="btn btn-ghost btn-sm" ${result.current_page===1?'disabled':''} onclick="centralAuditPage--;loadCentralAudit()">Previous</button><button class="btn btn-ghost btn-sm" ${result.current_page>=result.last_page?'disabled':''} onclick="centralAuditPage++;loadCentralAudit()">Next</button></nav></div>`;
+    document.getElementById('centralAuditPager').innerHTML=`<div class="audit-pagination"><p class="audit-pagination-info"><span>${result.total} records</span></p><nav class="audit-pagination-buttons" aria-label="Audit pages"><button type="button" class="pagination-icon-button" ${result.current_page===1?'disabled':''} onclick="centralAuditPage--;loadCentralAudit()" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${result.current_page} / ${result.last_page}</span><button type="button" class="pagination-icon-button" ${result.current_page>=result.last_page?'disabled':''} onclick="centralAuditPage++;loadCentralAudit()" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></nav></div>`;
     if(review?.scroll){
       review.scroll=false;
       const row=body.querySelector?.('.audit-notification-match');
@@ -66,7 +73,7 @@ async function loadCentralAudit(background=false){
     }
   }catch(error){if(body.isConnected&&requestNumber===centralAuditRequest){if(background){if(typeof toast==='function')toast('Could not refresh the audit trail. Previously loaded records are still shown.','err');}else body.innerHTML=`<tr><td colspan="6" role="alert">${escapeHtml(error.message)} <button class="btn btn-ghost btn-sm" onclick="loadCentralAudit()">Retry</button></td></tr>`;}}
 }
-function centralAuditParams(){const params=new URLSearchParams();for(const [id,key] of [['centralAuditQ','q'],['centralAuditCategory','category'],['centralAuditFrom','from'],['centralAuditTo','to']]){const value=document.getElementById(id)?.value;if(value)params.set(key,value);}return params;}
+function centralAuditParams(){const params=new URLSearchParams();if(centralAuditSearch)params.set('q',centralAuditSearch);for(const [key,value]of Object.entries(centralAuditAppliedFilters))if(value)params.set(key,value);return params;}
 let centralAuditExportBusy=false;
 async function exportCentralAudit(format){
  if(centralAuditExportBusy)return;centralAuditExportBusy=true;

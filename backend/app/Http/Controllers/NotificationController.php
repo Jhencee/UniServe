@@ -34,12 +34,12 @@ class NotificationController extends Controller
             'Arrive on time and bring the required documents and your Visit ID.',
             'Present your Visit ID at the OSS counter. An Admin will check you in; having a booked appointment alone does not add you to the waiting queue.',
             $grace>0&&$grace<$threshold?'If you are more than '.$grace.' minutes late, speak with OSS staff so they can review your arrival.':'If you arrive late, speak with OSS staff so they can review your arrival.',
-            'If you have not been checked in '.$threshold.' minutes after your scheduled time, your appointment may be marked as a no-show. Contact OSS to arrange a new schedule.',
+            'If you have not been checked in '.$threshold.' minutes after your scheduled time, your appointment may be marked as No-Show. Contact OSS to arrange a new schedule.',
             'If you cannot attend, cancel through Check My Visit before check-in, or contact OSS to request rescheduling.',
         ];
         $queued=DB::transaction(function() use($data,$actor,$scheduled,$snapshot,$rules) {
             $count=0;
-            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->whereIn('status',['pending','paused'])->where(fn($q)=>$q->where('scheduled_at','!=',$scheduled->utc())->orWhere('recipient','!=',\App\Support\EmailIndex::key($data['email'])))->update(['status'=>'superseded','updated_at'=>now()]);
+            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused'])->where(fn($q)=>$q->where('scheduled_at','!=',$scheduled->utc())->orWhere('recipient','!=',\App\Support\EmailIndex::key($data['email'])))->update(['status'=>'superseded','updated_at'=>now()]);
             foreach ([$data['kind'], 'reminder'] as $kind) {
                 $now = CarbonImmutable::now();
                 $sendAt = $kind === 'reminder' ? $scheduled->subDay() : $now;
@@ -79,7 +79,7 @@ class NotificationController extends Controller
         $row=DB::table('shared_appointments')->where('visit_id',$data['visitId'])->first();
         abort_unless($row,404,'Appointment not found.');
         (new AppointmentController)->access($request,$row);
-        $count = DB::table('notification_outbox')->where('visit_id',$data['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);
+        $count = DB::table('notification_outbox')->where('visit_id',$data['visitId'])->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);
         return response()->json(['cancelled'=>$count]);
     }
     public function cancelToken(Request $request)
@@ -87,7 +87,7 @@ class NotificationController extends Controller
         $data=$request->validate(['token'=>['required','string','max:5000']]);
         try{$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($data['token']),true,512,JSON_THROW_ON_ERROR);}catch(\Throwable $e){abort(403,'Invalid cancellation token.');}
         abort_unless(($payload['purpose']??'')==='cancel-notifications' && ($payload['expires']??0)>now()->timestamp,403,'Cancellation token expired.');
-        $count=DB::table('notification_outbox')->where('visit_id',$payload['visitId'])->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);
+        $count=DB::table('notification_outbox')->where('visit_id',$payload['visitId'])->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);
         return response()->json(['cancelled'=>$count]);
     }
 }

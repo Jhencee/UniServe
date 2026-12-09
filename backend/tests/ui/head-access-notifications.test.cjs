@@ -15,28 +15,28 @@ test('stale Head Admin flags do not restore the former review action',()=>{
  for(const head of [false,true]){const html=setup(head);assert.ok(!html.includes('Confidential access requested'));assert.ok(!html.includes('openHeadAccessRequest(this.dataset.id)'));}
 });
 
-test('sidebar and header share the unread total without additive drift',()=>{
- let badge={textContent:'999',dataset:{importantUpdates:'99',accessRequests:'99'}};
+test('the notification bell owns the shared unread total without a sidebar counter',()=>{
+ let badge={textContent:'999',hidden:false,dataset:{importantUpdates:'99',accessRequests:'99'}};
+ const header={querySelector:()=>badge,setAttribute:(key,value)=>header[key]=value};
  const storage=new Map();
  const db={appointments:[{id:'a',status:'Requested',earlierSlotOptIn:true,followUpTasks:[{id:'task',dueDate:'2026-10-01',completed:false}]}],transactions:[{id:'case',caseStatus:'Open'}]};
- const c={currentUser:{id:'head',confidentialApprover:true},OfficeCalendar:{parts:()=>({date:'2026-11-08'})},loadDB:()=>db,document:{querySelector:()=>badge},localStorage:{getItem:key=>storage.get(key)||null},sessionStorage:{getItem:()=>null},importantNotifications:[{id:'update',kind:'system',title:'Update'}],approvedAccessNotifications:[{id:'approval'}],headAccessRequestNotifications:[{id:'access'}]};
+ const c={currentUser:{id:'head',confidentialApprover:true},OfficeCalendar:{parts:()=>({date:'2026-11-08'})},loadDB:()=>db,document:{querySelector:selector=>selector==='.staff-notification-button'?header:null,querySelectorAll:()=>[]},localStorage:{getItem:key=>storage.get(key)||null},sessionStorage:{getItem:()=>null},importantNotifications:[{id:'update',kind:'system',title:'Update'}],approvedAccessNotifications:[{id:'approval'}],headAccessRequestNotifications:[{id:'access'}]};
  c.window=c;vm.createContext(c);
  vm.runInContext(source.slice(source.indexOf('let notificationStatusFilter='),source.indexOf('function queueStatusPill(')),c);
  assert.equal(c.staffNotificationItems().length,6);
  c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'6');
- // Navigation replaces the badge element, including all its dataset counters.
- badge={textContent:'4',dataset:{}};c.state_view='calendar';c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'6');
+ // Navigation does not add a sidebar notification counter or change the header total.
+ c.state_view='calendar';c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'6');
  c.state_view='queue';c.refreshSidebarNotificationCount();c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'6');
  const notification=c.staffNotificationItems()[0];
  storage.set('uniserve-notifications:head',JSON.stringify({[c.notificationPreferenceKey(notification)]:{archived:true}}));
  c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'5');
  c.importantNotifications.push({id:'new',kind:'system',title:'New update'});c.refreshSidebarNotificationCount();assert.equal(badge.textContent,'6');
- const headerBadge={textContent:'',hidden:false},header={querySelector:()=>headerBadge,setAttribute:(k,v)=>header[k]=v};
- c.document.querySelector=selector=>selector.includes('staff-notification-button')?header:badge;
+ const headerBadge={textContent:'',hidden:false};header.querySelector=()=>headerBadge;
  const preferences={};c.staffNotificationItems().forEach(n=>preferences[c.notificationPreferenceKey(n)]={read:true});
  storage.set('uniserve-notifications:head',JSON.stringify(preferences));c.refreshSidebarNotificationCount();
- assert.equal(badge.textContent,'0');assert.equal(headerBadge.textContent,'0');assert.equal(badge.hidden,true);assert.equal(headerBadge.hidden,true);assert.match(header['aria-label'],/no unread/);
+ assert.equal(headerBadge.textContent,'0');assert.equal(headerBadge.hidden,true);assert.match(header['aria-label'],/no unread/);
  const first=c.staffNotificationItems()[0];preferences[c.notificationPreferenceKey(first)]={read:false};storage.set('uniserve-notifications:head',JSON.stringify(preferences));c.refreshSidebarNotificationCount();
- assert.equal(badge.textContent,'1');assert.equal(headerBadge.textContent,'1');assert.equal(headerBadge.hidden,false);assert.match(header['aria-label'],/1 unread/);
+ assert.equal(headerBadge.textContent,'1');assert.equal(headerBadge.hidden,false);assert.match(header['aria-label'],/1 unread/);
 
 });

@@ -27,18 +27,24 @@ document.addEventListener('input', event => { if (/^(q|bk)(First|Last|IdNum|IdTy
 document.addEventListener('change', event => { if (/^(q|bk)(First|Last|IdNum|IdType|Contact|Email|PWD|PreferredDate)$/.test(event.target.id || '')) captureVisitorDraft(); });
 let visitorPassActions = [];
 function runVisitorPassAction(index) { return visitorPassActions[index]?.action(); }
-async function refreshVisitorStatus(kind) {
-  const button=document.querySelector('#visitorContent [data-refresh-status]');
-  if(button?.disabled)return;
-  if(button){button.disabled=true;button.textContent='Refreshing...';}
-  try {
-    const refreshed=await (kind==='queue'?renderQueueTicket():refreshAppointmentPass());
-    if(refreshed)toast('Status refreshed.','ok');
-  } finally {
-    if(button?.isConnected){button.disabled=false;button.textContent='Refresh status';}
-  }
+let appointmentPassPollTimer=null,appointmentPassRefreshBusy=false;
+async function refreshAppointmentPass(silent=false) {
+  const id=sessionStorage.getItem('oss_activeAppointmentId'),appt=loadDB().appointments.find(a=>a.id===id);
+  if(!appt){if(!silent)navigateVisitor('checkvisit');return false;}
+  const reference=appt.visitId||appt.requestReference||appt.code;
+  if(!reference||!appt.shared)return false;
+  if(appointmentPassRefreshBusy)return false;
+  appointmentPassRefreshBusy=true;
+  try{
+    const result=await SharedAppointments.visitorRequest('/appointments/visit/'+encodeURIComponent(reference));
+    const updated=result?.appointment;
+    if(!updated)return false;
+    const before=[appt.status,appt.date,appt.time,appt.revision,appt.visitId,appt.requestStatus].join('|');
+    const after=[updated.status,updated.date,updated.time,updated.revision,updated.visitId,updated.requestStatus].join('|');
+    if(before!==after&&sessionStorage.getItem('oss_activeAppointmentId')===id)showPassModalReadonly(updated,true);
+    return before!==after;
+  }catch(_){return false;
+  }finally{appointmentPassRefreshBusy=false;}
 }
-function refreshAppointmentPass() {
-  const id = sessionStorage.getItem('oss_activeAppointmentId'), appt = loadDB().appointments.find(a => a.id === id);
-  if (appt) showPassModalReadonly(appt, true); else navigateVisitor('checkvisit');
-}
+function startAppointmentPassPolling(){stopAppointmentPassPolling();appointmentPassPollTimer=setInterval(()=>{if(document.visibilityState!=='hidden'&&sessionStorage.getItem('oss_activeAppointmentId'))refreshAppointmentPass(true).catch(()=>{});},15000);}
+function stopAppointmentPassPolling(){if(appointmentPassPollTimer){clearInterval(appointmentPassPollTimer);appointmentPassPollTimer=null;}}

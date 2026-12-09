@@ -21,14 +21,26 @@ final class StaffSessions
         $session=Cache::get('staff-session:'.$key);
         // Pre-upgrade tokens must sign in again. Missing cache state cannot reset an idle clock.
         abort_unless($session&&$session['user']===$user->id,401,'Please sign in again.');
-        $settings=\Illuminate\Support\Facades\Schema::hasTable('shared_system_settings')?json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true):[];
-        $minutes=max(5,min(120,(int)($settings['sessionTimeout']??30)));
+        $minutes=Cache::remember('staff-session-timeout-minutes',60,function(){
+            $settings=\Illuminate\Support\Facades\Schema::hasTable('shared_system_settings')?json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true):[];
+            return max(5,min(120,(int)($settings['sessionTimeout']??30)));
+        });
         abort_if(now()->timestamp-$session['last']>=$minutes*60,401,'Your session ended after inactivity. Please sign in again.');
         // Polling does not keep a session alive. Only the activity endpoint records user interaction.
         if($request->is('api/session/activity')){
             $session['last']=now()->timestamp;
             Cache::put('staff-session:'.$key,$session,max(1,$session['expires']-now()->timestamp));
         }
+    }
+
+    public static function isActive(string $key, string $userId): bool
+    {
+        if ($key === '' || Cache::get('revoked-token:'.$key)) return false;
+        $session = Cache::get('staff-session:'.$key);
+        if (!$session || ($session['user'] ?? null) !== $userId || ($session['expires'] ?? 0) <= now()->timestamp) return false;
+        $settings=\Illuminate\Support\Facades\Schema::hasTable('shared_system_settings')?json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true):[];
+        $minutes=max(5,min(120,(int)($settings['sessionTimeout']??30)));
+        return now()->timestamp-(int)($session['last']??0) < $minutes*60;
     }
 
     public static function requireConfirmation(Request $request): void

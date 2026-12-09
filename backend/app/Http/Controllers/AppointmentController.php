@@ -1,19 +1,43 @@
 <?php
 namespace App\Http\Controllers;
-use App\Support\{StaffAuth,VisitorAccess,OfficeCalendar,SystemAudit};
+use App\Support\{StaffAuth,VisitorAccess,OfficeCalendar,SystemAudit,ApplicantResponse};
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Crypt};
 use Illuminate\Support\Str;
 class AppointmentController extends Controller {
+ private function requirementsTransition(object $row,array &$a,string $next,?object $actor,string $reason): void {
+  if(!config('services.appointment_lifecycle_integration',false))return;
+  $key=$a['assignmentKey']??('appointment:'.$row->id);$old=$a['requestStatus']??null;
+  abort_unless($old!==null,409,'The previous transaction status is unknown and needs review.');
+  $queue=$row->queue_id?DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first():null;
+  if($queue){$q=\App\Support\QueueData::read($queue->portal_payload);abort_unless(($q['assignmentKey']??$key)===$key&&($q['requestStatus']??null)===$old,409,'The visit request status changed. Refresh and try again.');}
+  $record=$row->queue_id?DB::table('shared_transactions')->where('queue_id',$row->queue_id)->lockForUpdate()->first():null;
+  if($record){$t=json_decode(Crypt::decryptString($record->payload),true);abort_unless(($t['assignmentKey']??$key)===$key&&($t['requestStatus']??null)===$old,409,'The service record changed. Refresh and try again.');}
+  $reference=str_starts_with($key,'queue:')?($q['visitId']??$row->visit_id):($a['requestReference']??$a['code']??$row->visit_id);
+  $who=$actor??(object)['id'=>null,'full_name'=>'Visitor'];
+  \App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$who,$reason);
+  if($old===$next)return;
+  $entry=['from'=>$old,'to'=>$next,'by'=>$who->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];
+  $a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=$entry;
+  if($queue){$q['requestStatus']=$next;$q['requestStatusReason']=$reason;DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>\App\Support\QueueData::write($q)]);}
+  if($record){$t['requestStatus']=$next;$t['requestStatusReason']=$reason;$t['requestStatusRevision']=(int)($t['requestStatusRevision']??0)+1;$t['requestStatusHistory'][]=$entry;DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>Crypt::encryptString(json_encode($t)),'updated_at'=>now()]);}
+ }
+ private function submissionsReady(array $a): bool {
+  if(!empty($a['missingRequirements']))return false;
+  foreach($a['attachments']??[] as $file)if(in_array($file['review']['status']??null,['Needs correction','Invalid'],true))return false;
+  return true;
+ }
  public static function present(object $row, ?array $settings=null, ?object $staff=null, ?array $queueRows=null): array {
   $a=json_decode(Crypt::decryptString($row->payload),true);
   foreach(['checkedInAt','calledAt','servingAt','completedAt'] as $field)unset($a[$field]);
-  if($row->queue_id&&in_array($row->status,['Checked-in','Completed','Cancelled'])){
+  if($row->queue_id&&in_array($row->status,['Checked-in','Completed','Cancelled','Declined'])){
    $queue=$queueRows!==null?($queueRows[$row->queue_id]??null):DB::table('queues')->where('id',$row->queue_id)->first();
-   if($queue)$a=array_merge($a,array_intersect_key(\App\Support\QueueData::read($queue->portal_payload),array_flip(['checkedInAt','calledAt','servingAt','completedAt'])));
+   if($queue)$a=array_merge($a,array_intersect_key(\App\Support\QueueData::read($queue->portal_payload),array_flip(['checkedInAt','calledAt','servingAt','completedAt','requestStatus','requestStatusReason'])));
   }
-  $record=array_merge($a,['id'=>$row->id,'requestReference'=>$a['code']??$row->visit_id,'visitId'=>str_starts_with($row->visit_id,'VIS-')?$row->visit_id:null,'status'=>$row->status,'date'=>$row->date,'time'=>$row->time,'queueId'=>$row->queue_id,'revision'=>$row->revision,'shared'=>true]);
+  $a['requestStatus']??=null;
+  $record=array_merge($a,['id'=>$row->id,'requestReference'=>$a['requestReference']??$a['code']??$row->visit_id,'visitId'=>str_starts_with($row->visit_id,'VIS-')?$row->visit_id:null,'status'=>$row->status,'date'=>$row->date,'time'=>$row->time,'queueId'=>$row->queue_id,'revision'=>$row->revision,'shared'=>true]);
+  $record['transactionStatus']=\App\Support\TransactionStatus::label($record['requestStatus']??null);
   unset($record['arrivalStatus'],$record['lateMinutes']);
   if($row->date&&$row->time&&in_array($row->status,['Booked','Checked-in','Completed'],true)){
    $scheduled=CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila');
@@ -26,23 +50,37 @@ class AppointmentController extends Controller {
   $record['reviewDueAt']=\App\Support\VisitProcess::reviewDeadline($row)->toIso8601String();
   $record['needsRescheduling']=!empty($a['reviewExpiredAt'])&&$row->status==='Requested'&&!$row->date;
   $record['arrivalPolicy']=['earlyMinutes'=>30,'lateMinutes'=>max(1,(int)(($settings??\App\Support\VisitFlow::settings())['noShowThresholdMinutes']??60))];
+  if(request()->bearerToken()&&\App\Support\ServicePrivacy::confidential($row->service_key)){
+   $files=\App\Support\ConfidentialFileAccess::resolve('appointment',(string)$row->id,'');
+   $record['attachments']=array_map(function($file,$index)use($files){
+    $copy=$file;unset($copy['dataUrl']);$meta=$files?\App\Support\ConfidentialFileAccess::findFile($files,'attachment:'.$index):null;
+    if($meta){$copy['confidentialFile']=true;$copy['confidentialFileId']=$meta['fileId'];}
+    return $copy;
+   },$record['attachments']??[],array_keys($record['attachments']??[]));
+   foreach($record['documentVersions']??[] as $index=>$versions)foreach($versions as $versionIndex=>$file){unset($record['documentVersions'][$index][$versionIndex]['dataUrl']);$meta=$files?\App\Support\ConfidentialFileAccess::findFile($files,'version:'.$index.':'.$versionIndex):null;if($meta){$record['documentVersions'][$index][$versionIndex]['confidentialFile']=true;$record['documentVersions'][$index][$versionIndex]['confidentialFileId']=$meta['fileId'];}}
+  }
   if(!request()->bearerToken())unset($record['documentVersions']);
   $record['ticketHtml']= view('tickets.appointment',['ticket'=>$record,'logoSrc'=>'../Landing/uniserve.png'])->render();
   unset($record['permissions']);
   if(request()->bearerToken()){
    $staff=$staff??StaffAuth::user(request(),'ADMIN');
+   if(\App\Support\ServicePrivacy::confidential($row->service_key))$record['confidentialRecordAuthorized']=\App\Support\CaseAccess::canViewAppointment($staff,$row);
    $canEdit=\App\Support\CaseAccess::canEditAppointment($staff,$row);
-   $record['permissions']=['editAppointment'=>$canEdit,'editFollowUp'=>$row->status!=='Cancelled'&&$canEdit];
+   $record['permissions']=['editAppointment'=>$canEdit,'editFollowUp'=>!in_array($row->status,['Cancelled','Declined'],true)&&$canEdit];
+  } else {
+   $record=ApplicantResponse::appointment($record);
+   $record['processingDeadline']=app(PersonnelAssignmentController::class)->applicantProcessingDeadline('appointment',$row->id);
   }
   return $record;
  }
  public function access(Request $r,object $row): void {
-  if($r->bearerToken()){$u=StaffAuth::user($r,'ADMIN');abort_unless(\App\Support\CaseAccess::canViewAppointment($u,$row),403,'Confidential case access and an active unlock are required.');if(!$r->isMethod('GET')&&\App\Support\ServicePrivacy::confidential($row->service_key))abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'An assigned and unlocked confidential case is required.');return;}
+  if($r->bearerToken()){$u=StaffAuth::user($r,'ADMIN');abort_unless(\App\Support\CaseAccess::canViewAppointment($u,$row),403,'Confidential case assignment is required.');if(!$r->isMethod('GET')&&\App\Support\ServicePrivacy::confidential($row->service_key))abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'An assigned confidential case with edit access is required.');return;}
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
  public function services(Request $request) {return response()->json(['services'=>DB::table('service_catalog')->get()->sortBy([['label', 'asc'], ['key', 'asc']], SORT_NATURAL | SORT_FLAG_CASE)->values()->map(function($s)use($request){
   $service=json_decode($s->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($s->key)];
+  if(!$request->bearerToken())$service=ApplicantResponse::service($service);
   if($request->boolean('metadata'))foreach(['templates','examples'] as $field)if(isset($service[$field])&&is_array($service[$field]))$service[$field]=array_map(function($file){unset($file['dataUrl']);return $file;},$service[$field]);
   return $service;
  })]);}
@@ -52,8 +90,8 @@ class AppointmentController extends Controller {
   return response()->json(['service'=>json_decode($row->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($row->key)]]);
  }
  public function saveService(Request $r,string $key) {
-  $u=StaffAuth::user($r,'ADMIN');abort_unless(preg_match('/^[a-z0-9_\-]{1,50}$/',$key),422,'Invalid service key.');
-  $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','walkinRequirements'=>'sometimes|array|max:30','walkinRequirements.*'=>'string|max:200','appointmentRequirements'=>'sometimes|array|max:30','appointmentRequirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000']);
+  $u=StaffAuth::user($r,'ADMIN');abort_if($r->exists('arta'),403,'Only the Super Admin can change ARTA configuration.');abort_unless(preg_match('/^[a-z0-9_\-]{1,50}$/',$key),422,'Invalid service key.');
+  $d=$r->validate(['confidential'=>'sometimes|boolean','label'=>'required|string|max:150','desc'=>'nullable|string|max:1000','announcement'=>'nullable|string|max:1000','icon'=>'required|string|max:30','requirements'=>'array|max:30','requirements.*'=>'string|max:200','walkinRequirements'=>'sometimes|array|max:30','walkinRequirements.*'=>'string|max:200','appointmentRequirements'=>'sometimes|array|max:30','appointmentRequirements.*'=>'string|max:200','templates'=>'array|max:10','templates.*.name'=>'required|string|max:200','templates.*.dataUrl'=>'required|string|max:3000000','templates.*.visitType'=>'sometimes|in:both,walkin,appointment','examples'=>'sometimes|array|max:10','examples.*.name'=>'required|string|max:200','examples.*.dataUrl'=>'required|string|max:3000000','examples.*.visitType'=>'sometimes|in:both,walkin,appointment']);
   $before=\App\Support\ServicePrivacy::confidential($key);
   if(array_key_exists('confidential',$d)&&$d['confidential']!==$before)abort_unless($u->confidential_access??false,403,'Confidential access is required to change service confidentiality.');
   $d['confidential']=$d['confidential']??$before;
@@ -73,11 +111,13 @@ class AppointmentController extends Controller {
     }finally{fclose($tmp);}
     abort_unless($valid,422,'An example is not a valid DOCX file.');
    }else abort_unless((new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes)===$match[1],422,'An example is invalid or larger than 2 MB.');
-   $file=['name'=>$file['name'],'dataUrl'=>$file['dataUrl'],'type'=>$match[1],'size'=>strlen($bytes)];
+   $file=['name'=>$file['name'],'dataUrl'=>$file['dataUrl'],'type'=>$match[1],'size'=>strlen($bytes)]+(isset($file['visitType'])?['visitType'=>$file['visitType']]:[]);
   }unset($file);
   DB::transaction(function()use($u,$key,$d,$before){
   $existing=DB::table('service_catalog')->where('key',$key)->lockForUpdate()->first();$old=$existing?json_decode($existing->payload,true):[];
+  if(array_key_exists('arta',$old))$d['arta']=$old['arta'];
   if(!array_key_exists('examples',$d))$d['examples']=$old['examples']??[];
+  foreach(['templates','examples'] as $field)foreach($d[$field]??[] as $index=>$file)if(!isset($file['visitType'])){ $previous=collect($old[$field]??[])->first(fn($item)=>($item['name']??null)===($file['name']??null));$d[$field][$index]['visitType']=$previous['visitType']??'both'; }
   foreach(['walkinRequirements','appointmentRequirements'] as $field)if(!array_key_exists($field,$d)&&array_key_exists($field,$old))$d[$field]=$old[$field];
   $changes=[];
   foreach(['label'=>'Name','desc'=>'Description','announcement'=>'Announcement','icon'=>'Icon'] as $field=>$label)if(($old[$field]??'')!==($d[$field]??''))$changes[]=['field'=>$label,'from'=>$field==='label'?($old[$field]??''):'','to'=>$field==='label'?($d[$field]??''):'Updated'];
@@ -85,6 +125,12 @@ class AppointmentController extends Controller {
   DB::table('service_catalog')->updateOrInsert(['key'=>$key],['label'=>$d['label'],'payload'=>json_encode($d+['key'=>$key])]);SystemAudit::record($u,'Settings','Saved service '.$d['label'],$key,$changes);
   if($before!==$d['confidential']){
    if($d['confidential'])foreach(DB::table('shared_transactions')->get() as $row){$t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);if(($t['service']??'')===$key)DB::table('confidential_cases')->insertOrIgnore(['id'=>$t['id'],'code'=>$t['code']??$t['id'],'created_at'=>now(),'updated_at'=>now()]);}
+   if(!$d['confidential']&&\App\Support\ConfidentialFileAccess::ready()){
+    $pending=DB::table('confidential_file_requests')->where('service_key',$key)->where('status','Pending Approval')->lockForUpdate()->get(['id','file_id','reference']);
+    foreach($pending as $accessRequest){$changed=DB::table('confidential_file_requests')->where('id',$accessRequest->id)->where('status','Pending Approval')->update(['status'=>'Cancelled','pending_key'=>null,'decision_at'=>now(),'decision_reason'=>'The service is no longer marked confidential.','updated_at'=>now()]);if($changed)\App\Support\SystemAudit::record($u,'Confidential','Confidential file request cancelled after service authorization changed',$accessRequest->reference,[['field'=>'Access request','from'=>'','to'=>$accessRequest->id],['field'=>'File identifier','from'=>'','to'=>$accessRequest->file_id],['field'=>'Outcome','from'=>'Pending Approval','to'=>'Cancelled']]);}
+    $grants=DB::table('confidential_file_permissions as p')->join('confidential_file_requests as r','r.id','=','p.request_id')->where('r.service_key',$key)->whereNull('p.revoked_at')->where('p.expires_at','>',now())->lockForUpdate()->get(['p.id','p.file_id','r.id as request_id','r.reference']);
+    foreach($grants as $grant){$changed=DB::table('confidential_file_permissions')->where('id',$grant->id)->whereNull('revoked_at')->update(['revoked_at'=>now(),'revocation_reason'=>'The service is no longer marked confidential.','updated_at'=>now()]);if($changed)\App\Support\SystemAudit::record($u,'Confidential','File access revoked after service authorization changed',$grant->reference,[['field'=>'Access request','from'=>'','to'=>$grant->request_id],['field'=>'File identifier','from'=>'','to'=>$grant->file_id],['field'=>'Reason','from'=>'','to'=>'The service is no longer marked confidential.']]);}
+   }
    SystemAudit::record($u,'Confidential',$d['confidential']?'Service marked confidential':'Service confidentiality removed',$key,[['field'=>'Confidential','from'=>$before?'Yes':'No','to'=>$d['confidential']?'Yes':'No']]);
   }
 });return response()->json(['saved'=>true]);
@@ -118,13 +164,16 @@ class AppointmentController extends Controller {
   }
   abort_unless($row,404,'Appointment not found.');$this->access($r,$row);
   $queue=$row->queue_id&&in_array($row->status,['Checked-in','Completed','Cancelled'])?DB::table('queues')->where('id',$row->queue_id)->first():null;
-  return response()->json(['appointment'=>self::present($row),'queue'=>$queue?($r->bearerToken()?\App\Support\QueueData::forStaff(\App\Support\QueueData::read($queue->portal_payload),StaffAuth::user($r,'ADMIN')):\App\Support\QueueData::read($queue->portal_payload)):null]);
+  $queueData=$queue?($r->bearerToken()?\App\Support\QueueData::forStaff(\App\Support\QueueData::read($queue->portal_payload),StaffAuth::user($r,'ADMIN')):\App\Support\QueueData::read($queue->portal_payload)):null;
+  if($queueData&&!$r->bearerToken()){$queueData['processingDeadline']=app(PersonnelAssignmentController::class)->applicantProcessingDeadline('queue',$queue->id);$queueData=ApplicantResponse::queue($queueData);}
+  return response()->json(['appointment'=>self::present($row),'queue'=>$queueData]);
  }
  public function slots(Request $r) {
-  $d=$r->validate(['date'=>'required|date_format:Y-m-d','office'=>'required|string|max:150','exclude'=>'nullable|string|max:80']);
+  $d=$r->validate(['date'=>'required|date_format:Y-m-d','office'=>'required|string|max:150','exclude'=>'nullable|string|max:80','serviceKey'=>'nullable|string|max:100']);
   $except=null;
   if(!empty($d['exclude'])){$row=DB::table('shared_appointments')->where('id',$d['exclude'])->first();abort_unless($row,404);$this->access($r,$row);$except=$row->id;}
-  $availability=\App\Support\AppointmentSlots::availability($d['date'],$d['office'],$except);
+  $serviceKey=$except ? $row->service_key : ($d['serviceKey'] ?? null);
+  $availability=\App\Support\AppointmentSlots::availability($d['date'],$d['office'],$except,$serviceKey);
   $result=['offices'=>\App\Support\AppointmentSlots::offices(),'slots'=>array_values(array_map(fn($slot)=>$slot['time'],array_filter($availability,fn($slot)=>$slot['available']))),'slotMinutes'=>30];
   if($r->bearerToken()){
    StaffAuth::user($r,'ADMIN');$result['availability']=$availability;
@@ -139,7 +188,6 @@ class AppointmentController extends Controller {
  public function store(Request $r) {
   $r->merge(['contact'=>\App\Support\PhilippineContact::normalize($r->input('contact','')),'email'=>strtolower(trim((string)$r->input('email','')))]);
   $d=$r->validate(['office'=>'required|string|max:150','date'=>'required|date_format:Y-m-d','time'=>'required|date_format:H:i','submissionKey'=>'nullable|uuid','type'=>'required|in:Student,Guest','name'=>['required','string','max:150','regex:/^[\p{L}\p{M}][\p{L}\p{M}\x{27}\x{2019}\x{2018} .-]*$/u'],'email'=>['required','email','max:120'],'contact'=>['required','regex:/^09[0-9]{9}$/'],'serviceKey'=>'required|string|exists:service_catalog,key','idNumber'=>'nullable|string|max:50','idType'=>'nullable|string|max:100','guestClass'=>'nullable|string|max:100','isSenior'=>'boolean','isPWD'=>'boolean','attachments'=>'present|array|max:60','attachments.*.name'=>'required|string|max:200','attachments.*.dataUrl'=>'required|string|max:7000000','attachments.*.requirement'=>'nullable|string|max:200']);
-  if($d['type']==='Student' && !str_ends_with($d['email'],'@iskolarngbayan.pup.edu.ph'))throw \Illuminate\Validation\ValidationException::withMessages(['email'=>'Use your @iskolarngbayan.pup.edu.ph student email address.']);
   VisitorAccess::requireEmail($r,$d['email']);
   $result=DB::transaction(function()use($d){
    DB::table('office_calendar')->where('id',1)->lockForUpdate()->first();\App\Support\VisitFlow::requireIntake();
@@ -147,7 +195,7 @@ class AppointmentController extends Controller {
     $existing=DB::table('shared_appointments')->where('submission_key',$d['submissionKey'])->first();
     if($existing){request()->attributes->set('system_audit_recorded',true);return ['appointment'=>self::present($existing),'emailQueued'=>false];}
    }
-   \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],$d['office']);
+   \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],$d['office'],null,$d['serviceKey']);
    $svc=DB::table('service_catalog')->where('key',$d['serviceKey'])->first();
    $catalog=json_decode($svc->payload,true)??[];
    $requirements=array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog,'appointment'));
@@ -167,7 +215,9 @@ class AppointmentController extends Controller {
    $missing=array_values(array_filter(array_unique(array_filter($requirements)),fn($requirement)=>empty($requirementCounts[$requirement])));
    if($missing)throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload a file for each requirement: '.implode(', ',$missing).'.']);
    do{$visitId='APT-'.strtoupper(Str::random(6));}while(DB::table('shared_appointments')->where('visit_id',$visitId)->orWhere('id',$visitId)->exists());
-   $a=array_merge($d,['id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>now()->toIso8601String(),'shared'=>true,'revision'=>0]);
+   $receivedAt=now()->toIso8601String();foreach($files as &$file)$file['uploadedAt']=$receivedAt;unset($file);
+   $a=array_merge($d,['id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','requestStatus'=>'Pending','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>$receivedAt,'shared'=>true,'revision'=>0]);
+   $a['assignmentKey']='appointment:'.$a['id'];$a['artaSnapshot']=\App\Support\ArtaSnapshot::forService($d['serviceKey']);$a['requirementsSnapshot']=\App\Support\ServiceRequirements::snapshot($d['serviceKey'],'appointment');$a['receivedAt']=$a['createdAt'];
    $a['possibleDuplicate']=DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($a['email']))->where('service_key',$d['serviceKey'])->whereIn('status',['Requested','Booked','Checked-in'])->exists();
    DB::table('shared_appointments')->insert(['id'=>$a['id'],'visit_id'=>$visitId,'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$d['serviceKey'],'submission_key'=>$d['submissionKey']??null,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'payload'=>Crypt::encryptString(json_encode($a)),'created_at'=>now(),'updated_at'=>now()]);
    $body='Hi '.$a['name'].",\n\nWe received your appointment request. OSS will review it and email you when it is confirmed or if you need to take another step. This is not a confirmed appointment; please wait for a confirmation email before travelling.\n\nService: ".$a['service']."\nDate: ".CarbonImmutable::parse($d['date'],'Asia/Manila')->format('l, F j, Y')."\nTime: ".CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila')->format('g:i A')."\nRequest reference: ".$visitId."\n\nOffice of Student Services";
@@ -176,9 +226,13 @@ class AppointmentController extends Controller {
 
    return ['appointment'=>self::present(DB::table('shared_appointments')->where('id',$a['id'])->first()),'emailQueued'=>$emailQueued];
   });
+  try{$result['ticketEmailStatus']=\App\Support\VisitTicketEmail::queueAppointment($result['appointment']);}
+  catch(\Throwable $e){report($e);$result['ticketEmailStatus']='unavailable';}
   // Mailbox ownership is verified before accepting the request.
-  if($result['emailQueued']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))\App\Jobs\DeliverAppointmentNotifications::dispatch();
-  return response()->json(['appointment'=>$result['appointment']],201);
+  if(($result['emailQueued']||$result['ticketEmailStatus']==='queued')&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password')){
+   try{\App\Jobs\DeliverAppointmentNotifications::dispatch();$result['ticketEmailStatus']=\App\Support\VisitTicketEmail::status('appointment-ticket',$result['appointment']['visitId']??$result['appointment']['requestReference']);}catch(\Throwable $e){report($e);}
+  }
+  return response()->json(['appointment'=>$result['appointment'],'ticketEmailStatus'=>$result['ticketEmailStatus']],201);
  }
  public function approvalPreview(Request $r) {
   StaffAuth::user($r,'ADMIN');
@@ -188,7 +242,7 @@ class AppointmentController extends Controller {
    try {
     $row=DB::table('shared_appointments')->where('id',$id)->first();abort_unless($row,404);$this->access($r,$row);
     abort_unless($row->status==='Requested'&&$row->date===$d['date'],409);
-    $slots=\App\Support\AppointmentSlots::slots($row->date,'Office of Student Services',$row->id);
+    $slots=\App\Support\AppointmentSlots::slots($row->date,'Office of Student Services',$row->id,$row->service_key);
     $results[]=['id'=>$id,'time'=>in_array($row->time,$slots,true)?$row->time:($slots[0]??null)];
    } catch (\Throwable $e) { if(!$e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface)report($e);$results[]=['id'=>$id,'unavailable'=>true]; }
   }
@@ -206,7 +260,7 @@ class AppointmentController extends Controller {
     if($day===null)$day=$row->date;
     abort_unless($row->date===$day,422,'Select requests for the same date.');
     $record=json_decode(Crypt::decryptString($row->payload),true);$office='Office of Student Services';
-    $slots=\App\Support\AppointmentSlots::slots($row->date,$office,$row->id);
+    $slots=\App\Support\AppointmentSlots::slots($row->date,$office,$row->id,$row->service_key);
     $time=in_array($row->time,$slots,true)?$row->time:($slots[0]??null);abort_unless($time,409,'No available time remains on this date.');
     $request=Request::create('/','PATCH',['date'=>$row->date,'time'=>$time,'revision'=>$row->revision]);$request->headers->set('Authorization','Bearer '.$r->bearerToken());
     $response=$this->update($request,$row->id);$results[]=['id'=>$row->id,'approved'=>true,'appointment'=>$response->getData(true)['appointment']];
@@ -226,7 +280,7 @@ class AppointmentController extends Controller {
    $at=CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila');abort_unless($at>CarbonImmutable::now('Asia/Manila'),422,'Choose a future appointment time.');
    $original=json_decode(Crypt::decryptString($row->payload),true);
    $availability=OfficeCalendar::status($at);abort_unless($availability['open'],422,$availability['reason']);
-   \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],'Office of Student Services',$id);
+   \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],'Office of Student Services',$id,$row->service_key);
    if(!str_starts_with($row->visit_id,'VIS-')){
     $issuedVisitId=\App\Support\VisitId::next();
     DB::table('shared_appointments')->where('id',$id)->update(['visit_id'=>$issuedVisitId]);
@@ -248,9 +302,73 @@ class AppointmentController extends Controller {
   });
   return response()->json(['appointment'=>$a]);
  }
+ public function requestStatusUpdate(Request $r,string $id) {
+  $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['status'=>'required|in:Under Review,Approved,Awaiting Compliance,In Progress,Declined','reason'=>'nullable|string|max:1000','revision'=>'required|integer|min:0','supervisorId'=>'required_if:status,Declined|string|max:80','supervisorApprovalReference'=>'required_if:status,Declined|string|min:8|max:500']);
+  $appointment=DB::transaction(function()use($r,$id,$u,$d){
+   $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
+   abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Appointment edit access required.');
+   abort_unless((int)$row->revision===$d['revision'],409,'This request changed. Refresh and try again.');
+   abort_unless(in_array($row->status,['Requested','Booked','Checked-in'],true),409,'This request can no longer be updated here.');
+   $a=json_decode(Crypt::decryptString($row->payload),true);$old=$a['requestStatus']??'Pending';$next=$d['status'];
+   abort_unless(in_array($old,['Pending','Under Review','Approved','Awaiting Compliance','In Progress'],true),409,'This request is already closed.');
+   $reason=trim($d['reason']??'');abort_if(in_array($next,['Awaiting Compliance','Declined'],true)&&mb_strlen($reason)<5,422,'Enter a reason of at least 5 characters.');
+   if($next==='Declined'){
+    abort_unless($row->status==='Requested'&&!$row->queue_id,409,'Only a pending appointment request can be declined here.');
+    $supervisorApproval=\App\Support\ArtaAuthority::supervisorApproval($u,$d);
+   }
+   $noticeReference=$a['requestReference']??$a['code']??$row->visit_id;
+   if(config('services.appointment_lifecycle_integration',false)){
+    $key=$a['assignmentKey']??('appointment:'.$row->id);
+    $reference=$a['requestReference']??$a['code']??$row->visit_id;
+    $lifecycle=\App\Support\TransactionLifecycleService::change($key,$reference,$a['requestStatus']??null,$next,$u,$reason);$noticeReference=$lifecycle->reference;
+   }
+   $decidedAt=now()->toIso8601String();$a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=['from'=>$old,'to'=>$next,'by'=>$u->full_name,'at'=>$decidedAt,'reason'=>$reason];
+   if($next==='Declined')$a['disapprovalApprovalHistory'][]=$supervisorApproval+['decisionMakerId'=>$u->id,'decisionMaker'=>$u->full_name,'reason'=>$reason,'decidedAt'=>$decidedAt,'approvedAt'=>$decidedAt];
+   $values=['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()];
+   if($next==='Declined'){$values['status']='Declined';$a['declineReason']=$reason;$a['declinedAt']=now()->toIso8601String();$a['declinedBy']=$u->full_name;$values['payload']=Crypt::encryptString(json_encode($a));DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);}
+   DB::table('shared_appointments')->where('id',$id)->update($values);
+   if($row->queue_id){$queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();if($queue){$q=\App\Support\QueueData::read($queue->portal_payload);$q['requestStatus']=$next;$q['requestStatusReason']=$reason;DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>\App\Support\QueueData::write($q)]);}}
+   $updated=DB::table('shared_appointments')->where('id',$id)->first();
+   if($next==='Awaiting Compliance')\App\Support\VisitProcess::notify($updated,'request-compliance','Your request needs compliance. '.$reason);
+   if($next==='Declined')\App\Support\VisitProcess::disapprovalNotice($a['assignmentKey']??('appointment:'.$row->id),$noticeReference,$a['service']??$row->service_key,$a['email']??null,$u,$reason,$decidedAt);
+   SystemAudit::record($u,'Appointments','Service request status changed',$row->visit_id,[['field'=>'Status','from'=>$old,'to'=>$next]]);return self::present($updated);
+  });return response()->json(['appointment'=>$appointment]);
+ }
+ public function decline(Request $r,string $id) {
+  $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['reason'=>'required|string|min:5|max:1000','revision'=>'required|integer|min:0']);
+  $appointment=DB::transaction(function()use($r,$id,$u,$d){
+   DB::table('office_calendar')->where('id',1)->lockForUpdate()->first();
+   $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
+   abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Appointment edit access required.');
+   abort_unless($row->revision===$d['revision'],409,'Another Admin changed this request. Refresh it.');
+   abort_unless($row->status==='Requested'&&!$row->queue_id,409,'Only pending appointments can be declined.');
+   $reason=trim($d['reason']);abort_if(mb_strlen($reason)<5,422,'Enter a reason for declining.');
+   $payload=json_decode(Crypt::decryptString($row->payload),true);$payload['declineReason']=$reason;$payload['rescheduleRequested']=false;$payload['calendarReview']=false;unset($payload['reviewExpiredAt'],$payload['rescheduleReason']);$payload['declinedAt']=now()->toIso8601String();$payload['declinedBy']=$u->full_name;
+   DB::table('shared_appointments')->where('id',$id)->update(['status'=>'Declined','payload'=>Crypt::encryptString(json_encode($payload)),'revision'=>$row->revision+1,'updated_at'=>now()]);
+   $updated=DB::table('shared_appointments')->where('id',$id)->first();
+   DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused','failed'])->update(['status'=>'cancelled','updated_at'=>now()]);
+   \App\Support\VisitProcess::notify($updated,'appointment-declined','Your appointment request was declined. Reason: '.$reason);
+   SystemAudit::record($u,'Appointments','Appointment declined',$row->visit_id,[['field'=>'Status','from'=>'Pending','to'=>'Declined']]);return self::present($updated);
+  });return response()->json(['appointment'=>$appointment]);
+ }
+ public function markRequirementMissing(Request $r,string $id) {
+  $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['requirement'=>'required|string|max:200','revision'=>'required|integer|min:0']);
+  $record=DB::transaction(function()use($r,$id,$u,$d){
+   $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
+   abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Appointment edit access required.');abort_unless($row->revision===$d['revision'],409,'This request changed. Refresh and try again.');
+   abort_unless(in_array($row->status,['Requested','Booked','Checked-in','Completed'],true),409,'Requirements cannot be changed for this visit.');
+   $catalog=json_decode(DB::table('service_catalog')->where('key',$row->service_key)->value('payload')??'{}',true)??[];
+   $requirement=trim($d['requirement']);abort_unless(in_array($requirement,array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog,'appointment')),true),422,'Choose a required document for this service.');
+   $a=json_decode(Crypt::decryptString($row->payload),true);foreach($a['attachments']??[] as $file)abort_if(($file['review']['requirement']??'')===$requirement,409,'A file has already been submitted for this requirement. Review the file instead.');
+   $missing=$a['missingRequirements']??[];abort_if(in_array($requirement,$missing,true),409,'This requirement is already marked missing.');$missing[]=$requirement;$a['missingRequirements']=$missing;
+   $this->requirementsTransition($row,$a,'Awaiting Compliance',$u,'Missing requirement: '.$requirement);
+   DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()]);
+   $updated=DB::table('shared_appointments')->where('id',$id)->first();\App\Support\VisitProcess::notify($updated,'requirement-missing','A required document is missing: '.$requirement.'. Please upload it in Check My Visit.');SystemAudit::record($u,'Appointments','Requirement marked missing',$row->visit_id,[['field'=>'Requirement','from'=>'Not submitted','to'=>'Missing']]);return self::present($updated);
+  });return response()->json(['appointment'=>$record]);
+ }
  public function addDocument(Request $r,string $id) {
   abort_if($r->bearerToken(),403,'The visitor must submit the document.');
-  $d=$r->validate(['revision'=>'required|integer|min:0','name'=>'required|string|max:200','dataUrl'=>'required|string|max:7000000','taskId'=>'nullable|string|max:80']);
+  $d=$r->validate(['revision'=>'required|integer|min:0','name'=>'required|string|max:200','dataUrl'=>'required|string|max:7000000','taskId'=>'nullable|string|max:80','requirement'=>'nullable|string|max:200']);
   $a=DB::transaction(function()use($r,$id,$d){
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
    abort_unless(in_array($row->status,['Requested','Booked','Checked-in','Completed']),409,'Documents cannot be submitted for this visit.');
@@ -260,7 +378,10 @@ class AppointmentController extends Controller {
    $bytes=base64_decode($m[2],true);abort_unless($bytes!==false&&strlen($bytes)<=5*1024*1024,422,'Each file must be at most 5 MB.');
    $storedBytes=array_sum(array_column($files,'size'));foreach($a['documentVersions']??[] as $versions)$storedBytes+=array_sum(array_column($versions,'size'));abort_if($storedBytes+strlen($bytes)>40*1024*1024,422,'This visit has reached the 40 MB document limit. Contact OSS for help.');
    abort_unless((new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes)===$m[1],422,'File contents do not match its type.');
-   $files[]=['name'=>$d['name'],'dataUrl'=>$d['dataUrl'],'size'=>strlen($bytes),'type'=>$m[1],'review'=>['status'=>'Pending review'],'uploadedAt'=>now()->toIso8601String(),'additional'=>true,'followUpTaskId'=>$d['taskId']??null];$a['attachments']=$files;
+   $requirement=trim($d['requirement']??'');if($requirement!=='')abort_unless(in_array($requirement,$a['missingRequirements']??[],true),409,'This requirement is no longer marked missing.');
+   $review=['status'=>'Pending review'];if($requirement!==''){$review['requirement']=$requirement;$review['serviceKey']=$row->service_key;$a['missingRequirements']=array_values(array_diff($a['missingRequirements'],[$requirement]));}
+   $files[]=['name'=>$d['name'],'dataUrl'=>$d['dataUrl'],'size'=>strlen($bytes),'type'=>$m[1],'review'=>$review,'uploadedAt'=>now()->toIso8601String(),'additional'=>true,'followUpTaskId'=>$d['taskId']??null];$a['attachments']=$files;
+   if($requirement!==''&&($a['requestStatus']??null)==='Awaiting Compliance'&&$this->submissionsReady($a))$this->requirementsTransition($row,$a,'Under Review',null,'Required documents submitted for review.');
    DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record(null,'Appointments','Visitor submitted additional document',$row->visit_id);
    return self::present(DB::table('shared_appointments')->where('id',$id)->first());
@@ -273,10 +394,10 @@ class AppointmentController extends Controller {
   abort_unless(ctype_digit($index),404);
   $a=DB::transaction(function()use($r,$id,$index,$d){
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
-   abort_unless(in_array($row->status,['Requested','Booked']),409,'Documents can only be replaced before check-in.');
+   abort_unless(in_array($row->status,['Requested','Booked','Checked-in','Completed']),409,'Documents cannot be replaced for this visit.');
    abort_unless($row->revision===$d['revision'],409,'This request changed. Refresh before replacing the file.');
    $a=json_decode(Crypt::decryptString($row->payload),true);$i=(int)$index;
-   abort_unless(isset($a['attachments'][$i])&&($a['attachments'][$i]['review']['status']??'')==='Needs correction',409,'Only documents needing correction can be replaced.');
+   abort_unless(isset($a['attachments'][$i])&&in_array(($a['attachments'][$i]['review']['status']??''),['Needs correction','Invalid'],true),409,'Only documents needing correction can be replaced.');
    abort_unless(preg_match('~^data:(application/pdf|image/png|image/jpeg);base64,([A-Za-z0-9+/=]+)$~',$d['dataUrl'],$m),422,'Upload a PDF, PNG or JPEG.');
    $bytes=base64_decode($m[2],true);abort_unless($bytes!==false&&strlen($bytes)<=5*1024*1024,422,'Each file must be at most 5 MB.');
    $storedBytes=array_sum(array_column($a['attachments']??[],'size'));foreach($a['documentVersions']??[] as $versions)$storedBytes+=array_sum(array_column($versions,'size'));abort_if($storedBytes+strlen($bytes)>40*1024*1024,422,'This visit has reached the 40 MB document limit. Contact OSS for help.');
@@ -286,6 +407,7 @@ class AppointmentController extends Controller {
    $review=['status'=>'Pending review'];
    foreach(['requirement','serviceKey'] as $field)if(!empty($previous['review'][$field]))$review[$field]=$previous['review'][$field];
    $a['attachments'][$i]=['name'=>$d['name'],'dataUrl'=>$d['dataUrl'],'size'=>strlen($bytes),'type'=>$m[1],'review'=>$review,'uploadedAt'=>now()->toIso8601String(),'version'=>count($a['documentVersions'][$i])+1];
+   if(($a['requestStatus']??null)==='Awaiting Compliance'&&$this->submissionsReady($a))$this->requirementsTransition($row,$a,'Under Review',null,'Corrected documents submitted for review.');
    DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record(null,'Appointments','Visitor submitted corrected document',$row->visit_id);
    return self::present(DB::table('shared_appointments')->where('id',$id)->first());
@@ -293,7 +415,7 @@ class AppointmentController extends Controller {
  }
  public function reviewDocument(Request $r,string $id,string $index) {
   $u=StaffAuth::user($r,'ADMIN');
-  $d=$r->validate(['status'=>'required|in:Pending review,Accepted,Needs correction','reason'=>'nullable|string|max:1000','requirement'=>'nullable|string|max:200','revision'=>'required|integer|min:0']);
+  $d=$r->validate(['status'=>'required|in:Pending review,Accepted,Needs correction,Invalid','reason'=>'nullable|string|max:1000','requirement'=>'nullable|string|max:200','revision'=>'required|integer|min:0']);
   abort_unless(ctype_digit($index),404);
   $a=DB::transaction(function()use($r,$id,$index,$d,$u){
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
@@ -301,15 +423,24 @@ class AppointmentController extends Controller {
    abort_unless($row->revision===$d['revision'],409,'Another Admin changed this request. Refresh it.');
    abort_unless(in_array($row->status,['Requested','Booked','Checked-in','Completed']),409,'Documents cannot be reviewed for this visit.');
    abort_unless(\App\Support\CaseAccess::canEditAppointment($u,$row),403,'Document review requires edit access to this visit.');
-   $a=self::present($row);abort_unless(isset($a['attachments'][(int)$index]),404,'Document not found.');
-   $reason=trim($d['reason']??'');abort_if($d['status']==='Needs correction'&&$reason==='',422,'Explain what the visitor needs to correct.');
+   $a=json_decode(Crypt::decryptString($row->payload),true);abort_unless(isset($a['attachments'][(int)$index]),404,'Document not found.');
+   $reason=trim($d['reason']??'');abort_if(in_array($d['status'],['Needs correction','Invalid'],true)&&$reason==='' ,422,'Explain what the visitor needs to correct.');
    $file=&$a['attachments'][(int)$index];$before=$file['review']['status']??'Pending review';
    $requirement=trim(array_key_exists('requirement',$d)?($d['requirement']??''):($file['review']['requirement']??''));
    $catalog=json_decode(DB::table('service_catalog')->where('key',$row->service_key)->value('payload')??'{}',true);
    abort_if($requirement!==''&&!in_array($requirement,array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog??[],'appointment')),true),422,'Select a requirement listed for this service.');
-   $file['review']=['status'=>$d['status'],'reason'=>$d['status']==='Needs correction'?$reason:'','requirement'=>$requirement,'serviceKey'=>$row->service_key,'reviewedAt'=>now()->toIso8601String()];
+   $file['review']=['status'=>$d['status'],'reason'=>in_array($d['status'],['Needs correction','Invalid'],true)?$reason:'','requirement'=>$requirement,'serviceKey'=>$row->service_key,'reviewedAt'=>now()->toIso8601String()];
+   if(in_array($d['status'],['Needs correction','Invalid'],true))$this->requirementsTransition($row,$a,'Awaiting Compliance',$u,'Document correction: '.$reason);
+   if(config('services.appointment_lifecycle_integration',false)){
+    $required=array_values(array_unique(array_filter(array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog??[],'appointment')))));
+    $accepted=[];foreach($a['attachments']??[] as $doc)if(($doc['review']['status']??null)==='Accepted'&&($doc['review']['serviceKey']??null)===$row->service_key)$accepted[]=$doc['review']['requirement']??'';
+    $complete=(bool)$required&&!array_diff($required,$accepted)&&$this->submissionsReady($a);
+    if($complete!==($a['requirementsVerification']['complete']??false)){$a['requirementsVerification']=['complete'=>$complete,'verifiedAt'=>now()->toIso8601String(),'verifiedBy'=>$u->id];$a['requirementsVerificationHistory'][]=$a['requirementsVerification'];}
+    if($row->queue_id&&!empty($a['requirementsVerification'])){$record=DB::table('shared_transactions')->where('queue_id',$row->queue_id)->lockForUpdate()->first();if($record){$t=json_decode(Crypt::decryptString($record->payload),true);$key=$a['assignmentKey']??('appointment:'.$row->id);abort_unless(($t['assignmentKey']??$key)===$key&&($t['requestStatus']??null)===($a['requestStatus']??null),409,'The service record changed.');$t['requirementsVerification']=array_merge($t['requirementsVerification']??[],$a['requirementsVerification'],['ready'=>$complete]);$t['requirementsVerificationHistory']=$a['requirementsVerificationHistory']??[];DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>Crypt::encryptString(json_encode($t)),'updated_at'=>now()]);}}
+   }
    DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$row->revision+1,'updated_at'=>now()]);
-   if($d['status']==='Needs correction')\App\Support\VisitProcess::notify(DB::table('shared_appointments')->where('id',$id)->first(),'document-correction','A document needs correction: '.$reason);
+   if(\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload') && \Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision'))app(PersonnelAssignmentController::class)->transactionTiming($r,'appointment',$id);
+   if(in_array($d['status'],['Needs correction','Invalid'],true))\App\Support\VisitProcess::notify(DB::table('shared_appointments')->where('id',$id)->first(),'document-correction','A document needs correction: '.$reason);
    SystemAudit::record($u,'Appointments','Document review updated',$row->visit_id,[['field'=>'Document '.((int)$index+1),'from'=>$before,'to'=>$d['status']]]);
    return self::present(DB::table('shared_appointments')->where('id',$id)->first());
   });
@@ -334,12 +465,19 @@ class AppointmentController extends Controller {
    abort_if(mb_strlen($override)>500,422,'Keep the arrival override reason within 500 characters.');
    if($outside)SystemAudit::record(StaffAuth::user($r,'ADMIN'),'Appointments','Arrival window overridden: '.$override,$row->visit_id);
    $a=self::present($row);
+   if(config('services.appointment_lifecycle_integration',false)&&!empty($a['pickupTransactionId'])){
+    $originalRecord=DB::table('shared_transactions')->where('id',$a['pickupTransactionId'])->lockForUpdate()->first();abort_unless($originalRecord,409,'The original service record is unavailable.');$originalPayload=json_decode(Crypt::decryptString($originalRecord->payload),true);
+    abort_unless(($originalPayload['pickupStatus']??null)==='Ready'&&($originalPayload['assignmentKey']??null)===($a['assignmentKey']??null),409,'The document is no longer available for this pickup.');
+   }
    $id=$row->queue_id?:'Q'.bin2hex(random_bytes(8));
    if($row->queue_id)abort_unless(DB::table('queues')->where('id',$id)->where('status','Unfinished')->exists(),409,'Review the linked visit before check-in.');
    $q=['id'=>$id,'number'=>null,'visitId'=>$row->visit_id,'visitorType'=>$a['type'],'name'=>$a['name'],'email'=>$a['email'],'contact'=>$a['contact'],'idNumber'=>$a['idNumber']??'','serviceKey'=>$row->service_key,'serviceLabel'=>$a['service'],'source'=>'Appointment','appointmentId'=>$row->id,'office'=>$a['office']??'Office of Student Services','scheduledAt'=>CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila')->toIso8601String(),'status'=>'Waiting','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'createdAt'=>now()->toIso8601String(),'checkedInAt'=>now()->toIso8601String(),'assignedAdminId'=>null,'assignedAdminName'=>null,'shared'=>true];
-   $q['serviceHistory']=$a['serviceHistory']??[];
+   $q['serviceHistory']=$a['serviceHistory']??[];$q['artaTransferHistory']=$a['artaTransferHistory']??[];$q['transferRevision']=$a['transferRevision']??0;$q['requestStatus']=$a['requestStatus']??null;$q['requestStatusReason']=$a['requestStatusReason']??'';
+   if(!empty($a['pickupTransactionId'])){$q['pickupTransactionId']=$a['pickupTransactionId'];$q['pickupOfVisitId']=$a['pickupOfVisitId']??null;}
+   if($row->queue_id){$previous=DB::table('queues')->where('id',$row->queue_id)->first();if($previous){$oldQueue=\App\Support\QueueData::read($previous->portal_payload);foreach(['requirementChecks','requirementsHistory','requirementsVerification','requirementsVerificationHistory'] as $field)if(array_key_exists($field,$oldQueue))$q[$field]=$oldQueue[$field];}}
    $q['idType']=$a['idType']??'';$q['guestClass']=$a['guestClass']??'';
     \App\Support\ServiceOutcome::save($q,StaffAuth::user($r,'ADMIN'));
+   $q['assignmentKey']=$a['assignmentKey']??('appointment:'.$a['id']);$q['artaSnapshot']=$a['artaSnapshot']??null;$q['requirementsSnapshot']=$a['requirementsSnapshot']??null;$q['receivedAt']=$a['receivedAt']??$a['createdAt']??$q['createdAt'];
    DB::table('queues')->updateOrInsert(['id'=>$id],\App\Support\QueueData::index($q)+['queue_number'=>'SCHED-'.substr($id,1,12),'prefix'=>'S','seq'=>0,'visitor_type'=>$a['type'],'visitor_name'=>null,'service_label_text'=>$a['service'],'contact'=>null,'id_number'=>null,'source'=>'Appointment','status'=>'Waiting','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
    DB::table('shared_appointments')->where('id',$row->id)->update(['queue_id'=>$id,'status'=>'Checked-in','revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record($r->bearerToken()?StaffAuth::user($r):null,'Appointments','Appointment checked in',$row->visit_id);
@@ -358,15 +496,37 @@ class AppointmentController extends Controller {
   });return response()->json(['appointment'=>$a]);
  }
  public function cancel(Request $r,string $id) {
-  DB::transaction(function()use($r,$id){
+  $data=$r->validate(['scope'=>'sometimes|in:appointment,transaction','reason'=>'nullable|string|max:500']);$scope=$data['scope']??'appointment';
+  DB::transaction(function()use($r,$id,$scope,$data){
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
-   abort_unless(in_array($row->status,['Requested','Booked','No-show','Unfinished','Cancelled']),409,'Checked-in visits must be cancelled through the queue.');
-   if($row->status==='Cancelled'){$r->attributes->set('system_audit_recorded',true);return;}
-   DB::table('shared_appointments')->where('id',$id)->update(['status'=>'Cancelled','revision'=>$row->revision+1,'updated_at'=>now()]);
-   if($row->queue_id){$queue=DB::table('queues')->where('id',$row->queue_id)->where('status','Unfinished')->first();if($queue){$q=\App\Support\QueueData::read($queue->portal_payload);$q['status']='Cancelled';$q['cancelledAt']=now()->toIso8601String();DB::table('queues')->where('id',$queue->id)->update(['status'=>'Cancelled','portal_payload'=>\App\Support\QueueData::write($q)]);}}
-   $actor=$r->bearerToken()?StaffAuth::user($r):null;
+   $actor=$r->bearerToken()?StaffAuth::user($r,'ADMIN'):null;
+   abort_unless(in_array($row->status,['Requested','Booked','No-show','Unfinished','Cancelled','Declined']),409,'Checked-in visits must be cancelled through the queue.');
+   if(in_array($row->status,['Cancelled','Declined'],true)&&$scope==='appointment'){$r->attributes->set('system_audit_recorded',true);return;}
+   $appointment=json_decode(Crypt::decryptString($row->payload),true);
+   if($scope==='transaction'){
+    if($actor)abort_unless(\App\Support\CaseAccess::canEditAppointment($actor,$row),403,'Appointment edit access required.');
+    $known=$appointment['requestStatus']??null;abort_if(in_array($known,['Completed','Released','Resolved','Declined','Cancelled'],true),409,'This service request is already closed.');
+    $key=$appointment['assignmentKey']??('appointment:'.$row->id);$reference=str_starts_with($key,'queue:')?$row->visit_id:($appointment['requestReference']??$appointment['code']??$row->visit_id);
+    if(config('services.appointment_lifecycle_integration',false))\App\Support\TransactionLifecycleService::change($key,$reference,$known,'Cancelled',$actor??(object)['id'=>null,'full_name'=>'Visitor'],$data['reason']??null);
+    $appointment['requestStatus']='Cancelled';$appointment['requestStatusReason']=trim($data['reason']??'');
+    $appointment['requestStatusHistory'][]=['from'=>$known,'to'=>'Cancelled','by'=>$actor?->full_name??'Visitor','at'=>now()->toIso8601String(),'reason'=>$appointment['requestStatusReason']];
+    if(!config('services.appointment_lifecycle_integration',false))SystemAudit::record($actor,'Transactions','Transaction cancelled',$reference,[['field'=>'Status','from'=>$known,'to'=>'Cancelled'],['field'=>'Reason','from'=>'','to'=>$appointment['requestStatusReason']]]);
+    if($row->queue_id){$record=DB::table('shared_transactions')->where('queue_id',$row->queue_id)->lockForUpdate()->first();if($record){$t=json_decode(Crypt::decryptString($record->payload),true);abort_unless(($t['assignmentKey']??$key)===$key&&($t['requestStatus']??null)===$known,409,'The service record changed. Refresh and try again.');$t['requestStatus']='Cancelled';$t['requestStatusReason']=$appointment['requestStatusReason'];$t['requestStatusRevision']=(int)($t['requestStatusRevision']??0)+1;$t['requestStatusHistory'][]=end($appointment['requestStatusHistory']);DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>Crypt::encryptString(json_encode($t)),'updated_at'=>now()]);}}
+   }
+   $appointment['cancelledBy']=$actor?'Admin':'Visitor';$appointment['cancelledAt']=now()->toIso8601String();if($actor)$appointment['cancelledByName']=$actor->full_name;
+   DB::table('shared_appointments')->where('id',$id)->update(['status'=>'Cancelled','payload'=>Crypt::encryptString(json_encode($appointment)),'revision'=>$row->revision+1,'updated_at'=>now()]);
+   if($row->queue_id){
+    $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();
+    if($queue){
+     $q=\App\Support\QueueData::read($queue->portal_payload);
+     if($scope==='transaction'){abort_unless(($q['assignmentKey']??$key)===$key&&($q['requestStatus']??null)===$known,409,'The visit request status changed. Refresh and try again.');$q['requestStatus']='Cancelled';$q['requestStatusReason']=trim($data['reason']??'');}
+     $updates=['portal_payload'=>\App\Support\QueueData::write($q)];
+     if($queue->status==='Unfinished'){$q['status']='Cancelled';$q['cancelledBy']=$appointment['cancelledBy'];$q['cancelledAt']=$appointment['cancelledAt'];$updates=['status'=>'Cancelled','portal_payload'=>\App\Support\QueueData::write($q)];}
+     DB::table('queues')->where('id',$queue->id)->update($updates);
+    }
+   }
    SystemAudit::record($actor,'Appointments','Appointment cancelled',$row->visit_id);
    \App\Support\AppointmentNotifications::cancellation($row,$actor);
-  });return response()->json(['cancelled'=>true]);
+  });return response()->json(['cancelled'=>true,'status'=>DB::table('shared_appointments')->where('id',$id)->value('status')]);
  }
 }

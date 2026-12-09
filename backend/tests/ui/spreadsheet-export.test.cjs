@@ -11,3 +11,11 @@ test('spreadsheet values are escaped text rather than executable formulas',()=>{
  const archive=files(build([['Value'],['=HYPERLINK("x")'],['A & B < C']]));
  const sheet=archive['xl/worksheets/sheet1.xml'];assert.ok(sheet.includes('=HYPERLINK(&quot;x&quot;)'));assert.ok(sheet.includes('A &amp; B &lt; C'));assert.ok(!sheet.includes('<f>'));
 });
+test('report rows expand for wrapped values and include both logos',()=>{
+ const c={window:{},TextEncoder};vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/spreadsheet-export.js'),'utf8'),c);
+ const rows=[['Country'],['University'],['Office'],['Campus'],['Report'],['Period','All'],['Generated','Today'],['Entries'],['Email'],['a-very-long-email-address@example.com']];
+ const archive=files(c.window.SpreadsheetExport.build(rows,[12],{reportLayout:true,fitRows:true,sectionRows:[7],tableHeaderRows:[8],tableStart:8,filter:false,logoBytes:new Uint8Array([1]),secondLogoBytes:new Uint8Array([2])}));
+ assert.match(archive['xl/worksheets/sheet1.xml'],/<row r="10" ht="(?:[4-9]\d|[1-9]\d\d)"/);
+ assert.match(archive['xl/worksheets/sheet1.xml'],/a-very-long-email-address@example.com/);
+ assert.ok(archive['xl/media/logo.jpg']);assert.ok(archive['xl/media/pilipinas.png']);
+});

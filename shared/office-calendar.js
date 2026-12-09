@@ -90,7 +90,8 @@
     root.dispatchEvent(new Event('office-calendar-change'));
     return result;
   }
-  root.OfficeCalendar = {defaults, parts, day, intervals, at, status, clock, label, refresh, save, get: () => JSON.parse(JSON.stringify(config)), ready: () => available};
+  function dutyOfficers(cfg=config) { return (cfg.officersOnDuty||[]).filter((_,i)=>(cfg.officerStatuses?.[i]||'On Duty')==='On Duty'); }
+  root.OfficeCalendar = {defaults, parts, day, intervals, at, status, clock, label, dutyOfficers, refresh, save, get: () => JSON.parse(JSON.stringify(config)), ready: () => available};
   if (typeof document !== 'undefined') {
     refresh(); setInterval(refresh, 15000);
     root.addEventListener('storage', e => { if (e.key === KEY) { try { config = JSON.parse(e.newValue) || defaults(); root.dispatchEvent(new Event('office-calendar-change')); } catch (_) {} } });

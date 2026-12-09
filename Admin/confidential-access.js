@@ -1,127 +1,224 @@
-// Server-backed case assignment and temporary approvals, using existing controls.
+// File-scoped confidential access; record assignments remain separate from file grants.
 (function () {
   let accessData = null;
-  let confidentialPrintRecord = null;
-  const assignments = new Map();
-  function accessTime(value){const date=new Date(value.includes('T')?value:value.replace(' ','T')+'Z');const options={timeZone:'Asia/Manila'};return date.toLocaleDateString('en-CA',options)+' &middot; '+date.toLocaleTimeString('en-PH',{...options,hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true});}
-  const scopeLabel = scope => scope==='edit'?'View and edit':scope==='print'?'View and Print':'View';
-  const reasons = ['Case review', 'Follow-up on an assigned case', 'Requested by the student or requestor', 'Official referral or endorsement', 'Audit or compliance', 'Prepare an authorized report', 'Other'];
+  let fileAccessData = null;
+  let activePreview = null;
+  let previewExpiryTimer = null;
+  let previewCheckTimer = null;
   const api = (path = '', method = 'GET', data) => UniServeUX.request('/confidential' + path, method, data);
-  maskName = () => 'Restricted record';
-  setInterval(async () => {
-    for (const id of confUnlocked.keys()) {
-      try {await api('/cases/'+encodeURIComponent(id)+'/status');}
-      catch (_) {lockConfTxn(id);if(id.startsWith('appointment:')&&state_view==='appointments')await renderAppointments(true);}
-    }
-  }, 10000);
-  async function register(record) {
-    await api('/cases', 'POST', { id: record.id, code: record.code });
+  const fileApi = (path = '', method = 'GET', data) => UniServeUX.request('/confidential' + path, method, data);
+  function fileError(error, fallback) {
+    if (error?.status >= 500 || error instanceof TypeError) return 'The confidential file service is temporarily unavailable. Please try again.';
+    return error?.message || fallback;
   }
+
+  function sourceFor(record) {
+    const id = String(record?.id || '');
+    if (id.startsWith('appointment:')) return { sourceType: 'appointment', recordId: id.slice(12) };
+    if (id.startsWith('queue:')) return { sourceType: 'queue', recordId: id.slice(6) };
+    if (record?.appointmentId) return { sourceType: 'appointment', recordId: String(record.appointmentId) };
+    return { sourceType: 'transaction', recordId: id };
+  }
+  function fileStatus(file) {
+    if (file.accessStatus) return file.accessStatus;
+    if (file.requestStatus === 'Pending Approval') return 'Access Requested';
+    if (file.requestStatus === 'Declined') return 'Declined';
+    if (file.requestStatus === 'Cancelled') return 'Cancelled';
+    return 'Request Access';
+  }
+  function parseExpiry(value) {
+    if (!value) return 0;
+    const text = String(value);
+    const parsed = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text) ? text.replace(' ', 'T') + 'Z' : text);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  function timeText(value) {
+    const time = parseExpiry(value);
+    return time ? new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(time) : '';
+  }
+  async function loadFileList(source, reference = '') {
+    const query = new URLSearchParams(source).toString();
+    const result = await fileApi('/files?' + query);
+    return { ...result, reference: result.reference || reference, source };
+  }
+  function openFilePickerForRecord(record) {
+    if (!record) return;
+    const source = sourceFor(record);
+    return openConfidentialFilePicker(source.sourceType, source.recordId, record.code || record.visitId || record.reference || '');
+  }
+  window.openConfidentialFilePicker = async function (sourceType, recordId, reference = '') {
+    try {
+      const data = await loadFileList({ sourceType, recordId }, reference);
+      const rows = (data.files || []).map(file => {
+        const status = fileStatus(file);
+        const active = status === 'Access Granted' && parseExpiry(file.expiresAt) > Date.now();
+        const pending = status === 'Access Requested';
+        const actions = active
+          ? `<button type="button" class="btn btn-ghost btn-sm" data-file-view="${escapeHtml(file.permissionId)}" data-file-name="${escapeHtml(file.name)}" data-expires="${escapeHtml(file.expiresAt || '')}" data-source-type="${escapeHtml(data.source.sourceType)}" data-record-id="${escapeHtml(data.source.recordId)}" data-file-id="${escapeHtml(file.fileId)}">${icon('eye',14)} View File</button>${file.allowDownload ? `<button type="button" class="btn btn-ghost btn-sm" data-file-download="${escapeHtml(file.permissionId)}" data-file-name="${escapeHtml(file.name)}">${icon('download',14)} Download File</button>` : ''}`
+          : pending ? '<span class="muted">Access Requested</span>' : `<button type="button" class="btn btn-ghost btn-sm" data-file-request="${escapeHtml(file.fileId)}" data-file-slot="${escapeHtml(file.slot)}" data-file-name="${escapeHtml(file.name)}">Request Access</button>`;
+        const expiry = active ? `<small class="field-hint">Access expires ${escapeHtml(timeText(file.expiresAt))}${file.allowDownload ? ' · Download allowed' : ''}</small>` : '';
+        const reason = file.decisionReason ? `<small class="field-hint">${escapeHtml(file.decisionReason)}</small>` : '';
+        return `<div class="confidential-file-row"><div class="confidential-file-copy"><strong>${escapeHtml(file.name)}</strong>${reason}${expiry}</div><div class="confidential-file-status">${statusPill(status)}</div><div class="confidential-file-actions">${actions}</div></div>`;
+      }).join('');
+      const body = `<p class="field-hint">${icon('lock',14)} Super Admin authorization is required for each confidential file.</p><p class="field-hint">${escapeHtml(data.reference || reference)}${data.serviceName ? ' · ' + escapeHtml(data.serviceName) : ''}</p><div class="confidential-file-list">${rows || '<p class="conf-requests-empty">No confidential files are available for this record.</p>'}</div>`;
+      openModal('Confidential files', body, [{ label: 'Done', cls: 'btn-ghost', action: closeModal }]);
+      const modal = document.querySelector('#activeModal .modal-body');
+      modal?.querySelectorAll('[data-file-request]').forEach(button => button.addEventListener('click', () => requestFileAccess(data.source, data.reference, data.serviceName, button.dataset.fileId, button.dataset.fileSlot, button.dataset.fileName)));
+      modal?.querySelectorAll('[data-file-view]').forEach(button => button.addEventListener('click', () => serveFile(button.dataset.fileView, 'view', button.dataset.fileName, button.dataset.expires, { sourceType: button.dataset.sourceType, recordId: button.dataset.recordId, fileId: button.dataset.fileId })));
+      modal?.querySelectorAll('[data-file-download]').forEach(button => button.addEventListener('click', () => serveFile(button.dataset.fileDownload, 'download', button.dataset.fileName)));
+    } catch (error) {
+      toast(escapeHtml(fileError(error, 'Confidential files could not be loaded.')), 'err');
+    }
+  };
+  async function requestFileAccess(source, reference, serviceName, fileId, fileSlot, fileName) {
+    openModal('Request File Access', `<p class="field-hint">Super Admin authorization is required to open this confidential file.</p><div class="kv"><span>File</span><strong>${escapeHtml(fileName)}</strong></div><div class="kv"><span>Transaction</span><span>${escapeHtml(reference || '—')}</span></div>${serviceName ? `<div class="kv"><span>Service</span><span>${escapeHtml(serviceName)}</span></div>` : ''}<div class="field"><label for="confidentialFileReason">Reason for access</label><textarea id="confidentialFileReason" maxlength="500" required></textarea></div>`, [
+      { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
+      { label: 'Request Access', cls: 'btn-primary', action: async () => {
+        const reason = document.getElementById('confidentialFileReason')?.value.trim() || '';
+        if (reason.length < 5) throw new Error('Enter a reason with at least 5 characters.');
+        try{await fileApi('/file-requests', 'POST', { ...source, fileSlot, fileId, reason });}
+        catch(error){throw new Error(fileError(error,'The access request could not be submitted.'));}
+        closeModal();
+        toast('Access request sent to Super Admin.', 'ok');
+        try { await window.openConfidentialFilePicker(source.sourceType, source.recordId, reference); } catch (_) {}
+      } }
+    ]);
+  }
+  async function serveFile(permissionId, operation, fileName, expiresAt = '', fileContext = {}) {
+    try {
+      const token = loadSession().token || '';
+      const apiBase = String(globalThis.UniServeConfig?.apiBase || '').replace(/\/+$/, '');
+      if (!apiBase) throw new Error('The confidential file service is not configured.');
+      const url = apiBase + '/confidential/file-permissions/' + encodeURIComponent(permissionId) + '/content/' + operation;
+      const response = await fetch(url, { headers: { Accept: '*/*', Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      if (!response.ok) {
+        let message = 'File access has expired or is unavailable.';
+        try { const result = await response.json(); if (response.status === 403 || response.status === 410) message = result.message || message; } catch (_) {}
+        const error = new Error(message); error.status = response.status; throw error;
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      if (operation === 'download') {
+        const anchor = document.createElement('a'); anchor.href = objectUrl; anchor.download = fileName || 'confidential-file'; anchor.rel = 'noopener'; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+        toast('File downloaded.', 'ok');
+        return;
+      }
+      clearActivePreview();
+      activePreview = { url: objectUrl, permissionId, ...fileContext };
+      const type = blob.type || '';
+      const preview = type === 'application/pdf' ? `<iframe class="confidential-file-preview" src="${objectUrl}" title="${escapeHtml(fileName)}"></iframe>` : type.startsWith('image/') ? `<img class="confidential-file-preview-image" src="${objectUrl}" alt="${escapeHtml(fileName)}">` : `<p class="field-hint">Preview is unavailable for this file type.</p><a class="btn btn-ghost btn-sm" href="${objectUrl}" target="_blank" rel="noopener">Open file</a>`;
+      const expiry = parseExpiry(expiresAt);
+      openModal('Confidential file', `<p class="field-hint">${escapeHtml(fileName)}${expiresAt ? ' · Access expires ' + escapeHtml(timeText(expiresAt)) : ''}</p>${preview}`,[{label:'Done',cls:'btn-ghost',action:closeModal}]);
+      const activeModal=document.getElementById('activeModal');if(activeModal)activeModal.dataset.confidentialFilePermission=permissionId;
+      const current = activePreview;
+      if (expiry) previewExpiryTimer = setTimeout(() => {
+        if (activePreview !== current) return;
+        clearActivePreview();toast('File access expired.', 'err');
+      }, Math.max(0, expiry - Date.now()));
+      schedulePreviewCheck(current);
+      const observer = new MutationObserver(() => {
+        if (document.getElementById('activeModal')) return;
+        if (activePreview === current) clearActivePreview();
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true });
+    } catch (error) {
+      toast(escapeHtml(fileError(error, 'The file could not be opened.')), 'err');
+      if (activePreview?.permissionId === permissionId && (error.status===403||error.status===410||parseExpiry(expiresAt)<=Date.now())) clearActivePreview();
+    }
+  }
+  function clearActivePreview() {
+    clearTimeout(previewExpiryTimer);clearTimeout(previewCheckTimer);previewExpiryTimer=null;previewCheckTimer=null;
+    if(activePreview){URL.revokeObjectURL(activePreview.url);activePreview=null;}
+    const modal=document.getElementById('activeModal');if(modal?.dataset.confidentialFilePermission){delete modal.dataset.confidentialFilePermission;closeModal();}
+  }
+  function schedulePreviewCheck(preview) {
+    clearTimeout(previewCheckTimer);
+    previewCheckTimer=setTimeout(async()=>{
+      if(activePreview!==preview)return;
+      if(document.visibilityState==='hidden'){schedulePreviewCheck(preview);return;}
+      try{
+        const result=await loadFileList({sourceType:preview.sourceType,recordId:preview.recordId});
+        const current=(result.files||[]).find(file=>file.fileId===preview.fileId);
+        if(!current||current.accessStatus!=='Access Granted'||current.permissionId!==preview.permissionId){clearActivePreview();toast('File access is no longer available.','err');return;}
+      }catch(error){if(error.status===403||error.status===404){clearActivePreview();toast('File access is no longer available.','err');return;}}
+      schedulePreviewCheck(preview);
+    },15000);
+  }
+  window.addEventListener('uniserve:session-ended',clearActivePreview);
+  window.addEventListener('offline',clearActivePreview);
+
   window.openConfidentialAccess = async function () {
     try {
-      accessData = await api();
-      const records = loadDB().transactions.filter(isConfidentialTxn);
-      if(currentUser.confidentialAccess)for (const record of records) await register(record);
-      accessData = await api();
-      document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Request Access</h3><div class="desc">Case assignments and temporary access approvals</div></div><button class="home-back-arrow btn btn-ghost btn-sm back-to-transactions" onclick="renderTransactions()" aria-label="Back to transactions" title="Back to transactions"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button></div>
-        <div class="confidential-access-tabs"><h4 class="my-requests-heading">My Requests</h4></div><div id="confidentialAccessBody"></div></div>`;
+      const [assignments, requests] = await Promise.all([api(), fileApi('/file-requests')]);
+      accessData = assignments; fileAccessData = requests;
+      document.getElementById('content').innerHTML = `<div class="card"><div class="card-head page-back-heading"><button type="button" class="page-back-button" onclick="renderTransactions()" aria-label="Back to transactions" title="Back to transactions">${icon('arrowleft',18)}</button><div class="page-back-heading-copy"><h3>Request Access</h3><div class="desc">Review confidential file access requests and permissions</div></div></div><div class="confidential-access-tabs"><h4 class="my-requests-heading">My Requests</h4></div><div id="confidentialAccessBody"></div></div>`;
       paintConfidentialRequests();
-    } catch (error) { toast(escapeHtml(error.message), 'err'); }
+    } catch (error) { toast(escapeHtml(fileError(error, 'Confidential access could not be loaded.')), 'err'); }
   };
-  window.openApprovedAccessRequest=async function(id){
-    try{
-      accessData=await api();
-      const request=accessData.requests.find(r=>r.id===id&&r.requester_id===currentUser.id);
-      if(!request||request.status!=='Approved'||!request.expires_at||new Date(request.expires_at.replace(' ','T')+'Z')<=new Date())throw Error('This approval expired or was revoked.');
-      await openRequestRecord(id,'view');
-    }catch(e){toast(escapeHtml(e.message),'err');}
-  };
-  function accessMenu(id,items){const icons={'View request':'eye','Review':'checkin','Revoke access':'x','Unlock':'lock','Print':'print'};return `<button class="icon-btn kebab-btn" aria-label="Record actions" aria-haspopup="true" onclick="toggleKebab(event,'${id}')">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_${id}" hidden>${items.map(([label,action,disabled])=>`<button class="kebab-item" ${disabled?'disabled title="Valid approval is required; printing also requires View and Print permission."':''} onclick="closeKebabs();${action}">${icon(icons[label]||'log',14)} ${label}</button>`).join('')}</div>`;}
-  function requestActions(r){
-    const approved=r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')>new Date();
-    const items=[];
-    if(r.requester_id===currentUser.id){
-      items.push(['Unlock',`openRequestRecord('${r.id}','view')`,!approved]);
-      if(!r.case_id.startsWith('appointment:')&&!r.case_id.startsWith('queue:'))items.push(['Print',`openRequestRecord('${r.id}','print')`,!approved||r.scope!=='print']);
-    }
-    return items.length?accessMenu('access_'+r.id,items):'&mdash;';
-  }
-  window.requestTransactionAccess=function(id){const record=loadDB().transactions.find(t=>t.id===id);if(record)requestConfidentialAccess(record,'view');};
-  window.requestAppointmentEditAccess=function(id){const appointment=loadDB().appointments.find(a=>a.id===id);if(appointment)requestConfidentialAccess({id:'appointment:'+id,code:appointment.visitId||appointment.code,service:appointment.serviceKey},'edit');};
-  window.viewAccessRequest=function(id){const r=accessData.requests.find(item=>item.id===id);if(!r)return;const expired=r.status==='Approved'&&r.expires_at&&new Date(r.expires_at.replace(' ','T')+'Z')<=new Date();openModal('Access request',`<div class="access-request-summary"><strong>${escapeHtml(r.requester_name)}</strong><div class="access-request-meta"><span class="mono">${escapeHtml(r.code)}</span>${statusPill(expired?'Expired':r.status)}</div><div class="access-request-reason"><span>Reason</span><p>${escapeHtml(r.reason)}</p></div></div><div class="kv"><span>Access</span><span>${scopeLabel(r.scope)}</span></div><div class="kv"><span>Expires</span><span>${r.expires_at?accessTime(r.expires_at):'&mdash;'}</span></div>${r.decision_note?`<p class="field-hint">${escapeHtml(r.decision_note)}</p>`:''}`,[{label:'Done',cls:'btn-ghost',action:closeModal}]);};
-  window.openRequestRecord=async function(id,action){const request=accessData.requests.find(r=>r.id===id);if(!request)return;try{if(request.case_id.startsWith('queue:')){const record={id:request.case_id,code:request.code,service:'concern'};await requireConfUnlock(record,async()=>{await navigate('queue');},'view');return;}if(request.case_id.startsWith('appointment:')){const appointmentId=request.case_id.slice(12);const record={id:request.case_id,code:request.code,service:'concern'};await requireConfUnlock(record,async()=>{await navigate('appointments');const result=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(appointmentId));SharedAppointments.cache(result);if(state_view==='appointments')await openApptDetail(appointmentId,false,true);},'view');return;}await SharedAppointments.reloadRecords();const record=loadDB().transactions.find(t=>t.id===request.case_id);if(!record)throw Error('Record unavailable. Refresh transactions and try again.');if(action==='request')requestConfidentialAccess(record,request.scope);else if(action==='print'){if(request.scope==='print')printTransaction(record.id);else requestConfidentialAccess(record,'print');}else openTxnDetail(record.id);}catch(e){toast(escapeHtml(e.message),'err');}};
-  window.isAssignedConfidentialRecord=function(id){return accessData?.cases?.some(c=>c.id===id&&c.assigned_admin_id===currentUser.id)||false;};
-  function selectAccessTab(index){document.querySelectorAll(".confidential-access-tabs button").forEach((button,i)=>{button.classList.toggle("active",i===index);button.setAttribute("aria-selected",String(i===index));});}
   window.paintConfidentialRequests = function () {
-    if (!accessData || !document.getElementById('confidentialAccessBody')) return;
-    selectAccessTab(0);
-    document.getElementById('confidentialAccessBody').innerHTML = `<div class="table-wrap"><table><thead><tr><th>Record</th><th>Admin</th><th>Access</th><th>Reason</th><th class="access-status-column">Status</th><th>Expires</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody>${accessData.requests.map(r => `<tr><td>${escapeHtml(r.code)}</td><td>${escapeHtml(r.requester_name)}</td><td>${scopeLabel(r.scope)}</td><td>${escapeHtml(r.reason)}${r.decision_note ? `<div class="muted">${escapeHtml(r.decision_note)}</div>` : ''}</td><td class="access-status-column">${statusPill(r.status === 'Approved' && new Date(r.expires_at.replace(' ', 'T') + 'Z') < new Date() ? 'Expired' : r.status)}</td><td>${r.expires_at ? accessTime(r.expires_at) : '&mdash;'}</td><td class="act-cell appointment-action-cell">${requestActions(r)}</td></tr>`).join('') || '<tr class="empty-row"><td colspan="7">No access requests.</td></tr>'}</tbody></table></div>`;
+    const body = document.getElementById('confidentialAccessBody'); if (!body) return;
+    const rows = (fileAccessData?.requests || []).map(request => {
+      const access = request.accessStatus || request.requestStatus;
+      const action = request.requestStatus === 'Pending Approval' ? `<button class="btn btn-ghost btn-sm" data-cancel-file-request="${escapeHtml(request.id)}">Cancel request</button>` : `<button class="btn btn-ghost btn-sm" data-open-request-file="${escapeHtml(request.sourceType)}" data-record-id="${escapeHtml(request.recordId)}" data-reference="${escapeHtml(request.reference || '')}">View file status</button>`;
+      return `<tr><td><strong>${escapeHtml(request.fileName)}</strong>${request.serviceName ? `<div class="muted">${escapeHtml(request.serviceName)}</div>` : ''}</td><td class="mono">${escapeHtml(request.reference || '—')}</td><td>${escapeHtml(timeText(request.createdAt))}</td><td>${statusPill(access)}</td><td>${escapeHtml(request.reason)}</td><td class="act-cell">${action}</td></tr>`;
+    }).join('');
+    body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>File</th><th>Transaction</th><th>Requested</th><th>Status</th><th>Reason</th><th>Actions</th></tr></thead><tbody>${rows || '<tr class="empty-row"><td colspan="6">No confidential file access requests.</td></tr>'}</tbody></table></div>`;
+    body.querySelectorAll('[data-cancel-file-request]').forEach(button => button.addEventListener('click', async () => {
+      if (!await UniServeUX.confirm('Cancel access request', 'Cancel this pending request?', 'Cancel request')) return;
+      try { await fileApi('/file-requests/' + encodeURIComponent(button.dataset.cancelFileRequest), 'DELETE'); toast('Request cancelled.', 'ok'); fileAccessData = await fileApi('/file-requests'); paintConfidentialRequests(); } catch (error) { toast(escapeHtml(fileError(error, 'The access request could not be cancelled.')), 'err'); }
+    }));
+    body.querySelectorAll('[data-open-request-file]').forEach(button => button.addEventListener('click', () => window.openConfidentialFilePicker(button.dataset.openRequestFile, button.dataset.recordId, button.dataset.reference)));
   };
-  window.requestConfidentialAccess = function(record, scope) {
-    const pending=accessData?.requests?.find(r=>r.case_id===record.id&&r.status==='Pending'&&r.requester_id===currentUser.id);
-    if(pending){openModal('Request pending',`<p class="field-hint">Your ${escapeHtml(scopeLabel(pending.scope))} request for ${escapeHtml(record.code)} is awaiting review.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
-    openModal('Request access', `<p class="field-hint">${scope==='print'?'Super Admin approval for View and Print is required.':scope==='edit'?'Request permission to view and edit this appointment.':'This confidential record is locked.'}</p><p class="field-hint">Record: <strong>${escapeHtml(record.code)}</strong></p>${record.id.startsWith('appointment:')?`<div class="field"><label for="confRequestScope">Access needed</label><select id="confRequestScope"><option value="view" ${scope==='view'?'selected':''}>View</option><option value="edit" ${scope==='edit'?'selected':''}>View and edit</option></select></div>`:''}<div class="field"><label for="confRequestReason">Reason for access</label><select id="confRequestReason" onchange="toggleRequestOther(this)"><option value="">Select a reason</option>${reasons.map(reason=>`<option value="${escapeHtml(reason)}">${escapeHtml(reason)}</option>`).join('')}</select></div><div class="field" id="confRequestOtherField" hidden><label for="confRequestOther">Explain your reason <span class="req">*</span></label><textarea id="confRequestOther" rows="2" maxlength="350" placeholder="Why do you need access?"></textarea></div><p class="field-hint">Super Admin will review your request.</p>`,[
-      {label:'Cancel',cls:'btn-ghost',action:closeModal},
-      {label:'Send request',cls:'btn-primary',action:async()=>{
-        try {let reason=document.getElementById('confRequestReason').value;if(!reason)throw Error('Select a reason for access.');if(reason==='Other'){const explanation=document.getElementById('confRequestOther').value.trim();if(explanation.length<5)throw Error('Explain your reason with at least 5 characters.');reason='Other: '+explanation;}await api('/requests','POST',{caseId:record.id,scope:document.getElementById('confRequestScope')?.value||scope,reason});closeModal();toast('Request sent to Super Admin.','ok');try{accessData=await api();}catch(_){} }catch(e){toast(escapeHtml(e.message),'err');}
-      }}
-    ]);
+  window.openApprovedAccessRequest = async function (notificationId) {
+    try {
+      let item = (window.approvedAccessNotifications || []).find(request => request.notificationId === notificationId || request.id === notificationId);
+      if (!item?.fileRequest) return;
+      const data = await fileApi('/file-requests?requestId=' + encodeURIComponent(item.id));
+      item = (data.requests || [])[0];
+      if (!item) throw new Error('This file request is no longer available.');
+      await window.openConfidentialFilePicker(item.sourceType, item.recordId, item.reference || '');
+    } catch (error) { toast(escapeHtml(fileError(error, 'The file request could not be opened.')), 'err'); }
   };
-  window.toggleRequestOther=function(select){const other=select.value==='Other';document.getElementById('confRequestOtherField').hidden=!other;document.getElementById('confRequestOther').required=other;};
-  window.unlockVisitorLogEntry=function(id){
-    const record=loadDB().transactions.find(t=>t.id===id);
-    if(!record){toast('The linked confidential case is unavailable. Refresh the Visitor Log.','err');return;}
-    requireConfUnlock(record,async()=>{await SharedAppointments.reloadRecords();if(state_view==='logbook')await renderVisitorLogbook(true);},'view');
+  window.requestTransactionAccess = function (id) { const record = loadDB().transactions.find(item => item.id === id); if (record) openFilePickerForRecord(record); };
+  window.requestAppointmentEditAccess = function (id) { const record = loadDB().appointments.find(item => item.id === id); if (record) window.openConfidentialFilePicker('appointment', id, record.visitId || record.code || ''); };
+  window.showAppointmentAccess = function (id) { const record = loadDB().appointments.find(item => item.id === id); if (record) window.openConfidentialFilePicker('appointment', id, record.visitId || record.code || ''); };
+  window.requestVisitorLogFiles = function (id) { const record = loadDB().transactions.find(item => item.id === id); if (record) openFilePickerForRecord(record); };
+  window.requestConfidentialQueueFiles = function (id) { window.openConfidentialFilePicker('queue', id, loadDB().queues.find(item => item.id === id)?.visitId || id); };
+  window.requestConfidentialAccess = function (record) { return openFilePickerForRecord(record); };
+  window.requestConfidentialFileAccess = async function (record, onOk, scope = 'view', allowRequest = true) {
+    if (scope !== 'view' || !allowRequest) { toast('File authorization does not grant access to transaction actions.', 'err'); return; }
+    await openFilePickerForRecord(record);
   };
-  window.unlockConfidentialQueue=async function(id){
-    const q=loadDB().queues.find(item=>item.id===id);if(!q)return;
-    const caseId=q.pickupTransactionId||q.transactionId||(q.appointmentId?'appointment:'+q.appointmentId:'queue:'+q.id);
-    await requireConfUnlock({id:caseId,code:q.visitId||q.id,service:q.serviceKey},async()=>{await renderQueueDashboard();},'view',false);
-  };
-  window.requireConfUnlock = async function(record, onOk, scope='view', allowRequest=true) {
-    if (!record.id.startsWith('appointment:') && !record.id.startsWith('queue:') && !isConfidentialTxn(record)) {onOk();return;}
-    const report=record.id.startsWith('rpt:')||record.id.startsWith('svc:');
-    if(report){toast('Print confidential records individually after approval.','err');return;}
-    try{await api('/cases/'+encodeURIComponent(record.id)+'/status?scope='+encodeURIComponent(scope));}catch(e){if(e.status===403){if(allowRequest)requestConfidentialAccess(record,scope);else toast('Ask the Super Admin to assign this confidential visit to you.','err');return;}toast(escapeHtml(e.message),'err');return;}
-    openModal((scope==='print'?'Unlock print access: ':'Unlock ')+escapeHtml(record.code), `<p class="field-hint">${scope==='print'?'Print access is locked. Your permission is valid; enter your password to unlock and print.':'Access granted. Enter your password to open this record.'}</p><div class="field"><label for="confPassword">Your password</label><div class="profile-password-input"><input id="confPassword" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('confPassword',this)">${profilePasswordEye(true)}</button></div></div>`,[
-      {label:'Cancel',cls:'btn-ghost',action:closeModal},
-      {label:'Unlock',cls:'btn-primary',action:async()=>{
-        try {const result=await api('/cases/'+encodeURIComponent(record.id)+'/unlock','POST',{password:document.getElementById('confPassword').value,reason:'Open record with granted access',scope});assignments.set(record.id,result.assignedAdmin || 'Unassigned');confUnlocked.set(record.id,new Date(result.expiresAt).getTime());clearTimeout(confTimers[record.id]);confTimers[record.id]=setTimeout(()=>{lockConfTxn(record.id);toast('This record is locked again. Unlock it or request access if your approval has expired.','err');},Math.max(0,new Date(result.expiresAt)-Date.now()));closeModal();await onOk();}catch(e){toast(escapeHtml(e.message),'err');}
-      }}
-    ]);
-  };
-  api().then(data=>{accessData=data;if(state_view==='transactions'&&document.getElementById('txnBody'))renderTxnTable();}).catch(()=>{});
+  window.isAssignedConfidentialRecord = function (id) { return accessData?.cases?.some(item => item.id === id && item.assigned_admin_id === currentUser.id) || false; };
+
   const originalCard = renderTxnCard;
-  renderTxnCard = function(keep) {
+  renderTxnCard = function (keep) {
     originalCard(keep);
-    const nav=document.getElementById('txnStatusNav');
-    if(nav){const button=document.createElement('button');button.textContent='Request Access';button.onclick=openConfidentialAccess;nav.appendChild(button);}
+    const actions = document.getElementById('txnHeaderActions');
+    if (actions && !actions.querySelector('.txn-request-access')) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-ghost btn-sm txn-request-access';
+      button.innerHTML = icon('lock',14) + ' Request Access'; button.onclick = openConfidentialAccess; actions.insertBefore(button, actions.firstChild);
+    }
   };
   const originalDetail = openTxnDetail;
-  openTxnDetail = function(id) {const r=loadDB().transactions.find(t=>t.id===id);if(isConfidentialTxn(r)) requireConfUnlock(r,async()=>{
-    if(r.shared)await SharedAppointments.reloadRecords();
+  openTxnDetail = function (id) {
+    const record = loadDB().transactions.find(item => item.id === id);
+    if (record?.restricted) { openFilePickerForRecord(record); return; }
     originalDetail(id);
-    const body=document.querySelector('#activeModal .modal-body');
-    if(body){const assignment=document.createElement('div');assignment.className='kv';const label=document.createElement('span');label.textContent='Assigned Admin';const value=document.createElement('span');value.textContent=assignments.get(id)||'Unassigned';assignment.append(label,value);body.prepend(assignment);}
-  });else originalDetail(id);};
+  };
   const originalPrint = printTransaction;
-  const originalVisitorLogPrint=printVisitorLog;
-  printVisitorLog=function(){
-    const db=loadDB(),entries=logbookRows(db,true),ids=[...new Set(entries.map(r=>r.confidentialCaseId).filter(Boolean))];
-    if(!ids.length&&!entries.some(r=>r.restricted)){originalVisitorLogPrint(false);return;}
-    const buttons=[{label:'Print redacted copy',cls:'btn-primary',action:()=>{closeModal();originalVisitorLogPrint(false);}}];
-    openModal('Print visitor log','<div class="log-print-options"><p>A redacted copy hides confidential names and personal details.</p></div>',buttons);
+  printTransaction = function (id) {
+    const record = loadDB().transactions.find(item => item.id === id);
+    if (record?.restricted) { openFilePickerForRecord(record); return; }
+    originalPrint(id);
   };
-  printTransaction = function(id) {const r=loadDB().transactions.find(t=>t.id===id);if(isConfidentialTxn(r)) requireConfUnlock(r,async()=>{
-    if(r.shared)await SharedAppointments.reloadRecords();
-    confidentialPrintRecord=r;
-    try {originalPrint(id);} finally {confidentialPrintRecord=null;}
-  },'print');else originalPrint(id);};
-  const originalPrintInjected = printInjected;
-  printInjected = function(html, report = false) {
-    if (confidentialPrintRecord) {
-      html += `<div class="doc-footnote">Confidential access: Unlocked for authorized printing &middot; ${escapeHtml(confidentialPrintRecord.code)} &middot; ${escapeHtml(currentUser.fullName)} &middot; ${escapeHtml(fmtDateTime(new Date()))}</div>`;
-    }
-    originalPrintInjected(html, report);
+  const originalVisitorLogPrint = printVisitorLog;
+  printVisitorLog = function () {
+    const entries = logbookRows(loadDB(), true);
+    if (entries.some(entry => entry.confidentialCaseId || entry.restricted)) { originalVisitorLogPrint(false); return; }
+    originalVisitorLogPrint(false);
   };
+  fileApi('/file-requests').then(data => { fileAccessData = data; }).catch(() => {});
 })();

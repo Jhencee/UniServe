@@ -20,9 +20,101 @@
     return '<section class="card card-pad flow-history"><h3>Service history</h3>'+history.map(step=>`<article class="flow-history-item"><div class="flow-history-heading"><h4>${esc(step.serviceLabel)}</h4><span class="flow-history-status">${esc(step.outcome)}</span></div>${step.adminName?'<p class="flow-history-staff">Handled by '+esc(step.adminName)+'</p>':''}<div class="flow-history-dates"><span><b>Started</b> ${esc(step.servingAt||step.calledAt?date(step.servingAt||step.calledAt):'Not started')}</span><span><b>Ended</b> ${esc(date(step.endedAt))}</span></div></article>`).join('')+'</section>';
   };
   const session=()=>{try{return JSON.parse(sessionStorage.getItem('ossuniserve_session')||'{}');}catch(_){return {};}};
-  async function request(path,method='GET',body) {
-    const response=await fetch(API+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(session().token||'')},...(body?{body:JSON.stringify(body)}:{})});
-    const result=await response.json(); if(!response.ok){const error=Error(Object.values(result.errors||{}).flat().join(' ')||result.message||'Please try again.');error.status=response.status;throw error;} return result;
+  let connectionManager;
+  function spinner(label='Loading',size=16){return `<span class="ux-spinner" role="status" aria-label="${esc(label)}" style="--ux-spinner-size:${Number(size)||16}px"><span aria-hidden="true"></span></span>`;}
+  function loadingStatus(label='Loading',size=16){return `<span class="ux-loading-status" role="status">${spinner(label,size)}<span>${esc(label)}</span></span>`;}
+  function tableSkeleton(columns=4,rows=5){
+    const widths=['72%','46%','86%','58%','68%'];
+    return Array.from({length:Math.max(1,Math.min(5,Number(rows)||5))},(_,row)=>`<tr class="ux-table-skeleton-row" aria-hidden="true">${Array.from({length:Math.max(1,Number(columns)||1)},(_,col)=>`<td><span class="ux-skeleton-bar" style="--ux-skeleton-width:${widths[(row+col)%widths.length]}"></span></td>`).join('')}</tr>`).join('');
+  }
+  function setButtonLoading(button,label='Processing…'){
+    if(!button)return()=>{};
+    if(button.dataset.uxLoading==='true')return()=>{};
+    const html=button.innerHTML,width=button.getBoundingClientRect().width;
+    button.dataset.uxLoading='true';button.dataset.uxOriginalHtml=html;button.dataset.uxOriginalWidth=String(width||0);
+    button.style.minWidth=width?`${width}px`:'';button.disabled=true;button.setAttribute('aria-busy','true');
+    button.innerHTML=`${spinner(label,14)}<span>${esc(label)}</span>`;
+    return()=>{if(!button.isConnected)return;button.innerHTML=button.dataset.uxOriginalHtml||html;button.style.minWidth='';button.disabled=false;button.removeAttribute('aria-busy');delete button.dataset.uxLoading;delete button.dataset.uxOriginalHtml;delete button.dataset.uxOriginalWidth;};
+  }
+  async function runButtonAction(button,label,operation){
+    if(!button||button.disabled||button.dataset.uxLoading==='true')return;
+    const restore=setButtonLoading(button,label||'Processing…');
+    try{return await operation();}finally{if(button.isConnected)restore();}
+  }
+  function ensureConnectionManager(){
+    if(connectionManager||typeof document==='undefined')return connectionManager;
+    let kind='',attempts=0,retryTimer=0,probePromise=null,autoGeneration=0;
+    const copy={offline:['No internet connection','Check your internet connection and try again.','wifi-off'],unavailable:['Unable to connect','UniServe is temporarily unavailable. Please try again.','server'],timeout:['Unable to connect','UniServe is temporarily unavailable. Please try again.','server'],server:['Server error','UniServe could not complete this request. Please try again.','server']};
+    const icon=name=>name==='wifi-off'?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 5.3-3.2M9.8 4.4A15 15 0 0 1 22 8.8M5 12a10 10 0 0 1 4.1-2.4M14.8 9.9A10 10 0 0 1 19 12M8.5 15.5a5 5 0 0 1 7 0M12 20h.01M2 2l20 20"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg>';
+    function paint(retrying=false){
+      let node=document.getElementById('uxConnectionNotice');
+      if(!kind){node?.remove();return;}
+      if(!node){node=document.createElement('section');node.id='uxConnectionNotice';node.className='ux-connection-notice';node.setAttribute('role','status');node.setAttribute('aria-live','polite');document.body.appendChild(node);}
+      const [title,description,iconName]=copy[kind]||copy.unavailable;
+      const refresh='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/></svg>';
+      node.innerHTML=`<span class="ux-connection-icon">${icon(iconName)}</span><div class="ux-connection-copy"><strong>${esc(retrying?'Reconnecting…':title)}</strong><span>${esc(retrying?'Connecting to UniServe…':description)}</span></div>${retrying?spinner('Connecting to UniServe',16):`<button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.retryConnection()" aria-label="Try again">${refresh}<span>Try Again</span></button>`}`;
+    }
+    function clear(){if(!kind)return;kind='';attempts=0;autoGeneration++;clearTimeout(retryTimer);retryTimer=0;paint();root.dispatchEvent(new CustomEvent('uniserve:connection-restored'));}
+    function failed(next){kind=next;paint(false);}
+    async function probe(){
+      if(probePromise)return probePromise;
+      if(root.navigator?.onLine===false){failed('offline');return false;}
+      probePromise=(async()=>{try{
+        const response=await root.fetch(API+'/settings',{method:'GET',headers:{Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(response.status>=500||response.status===404){failed('server');return false;}
+        clear();return true;
+      }catch(error){failed(error?.name==='TimeoutError'?'timeout':'unavailable');return false;}finally{probePromise=null;}})();
+      return probePromise;
+    }
+    function retryConnection(automatic=false){
+      if(probePromise)return probePromise;
+      const generation=++autoGeneration;attempts=0;
+      const run=async()=>{
+        if(generation!==autoGeneration)return false;
+        if(root.navigator?.onLine===false){failed('offline');return false;}
+        attempts++;paint(true);
+        const okay=await probe();if(okay)return true;
+        if(attempts<3){await new Promise(resolve=>{retryTimer=setTimeout(resolve,attempts*1200);});return run();}
+        paint(false);return false;
+      };
+      if(!automatic)kind=kind||'unavailable';
+      return run();
+    }
+    function onFailure(error){
+      if(root.navigator?.onLine===false){failed('offline');return;}
+      if(error?.name==='AbortError')return;
+      if(error?.name==='TimeoutError'){failed('timeout');}
+      else if(error instanceof TypeError){failed('unavailable');}
+      else if(error?.status===502||error?.status===503||error?.status===504){failed('unavailable');}
+      else if(error?.status>=500){failed('server');return;}
+      else return;
+      if(!probePromise&&attempts===0)retryConnection(true);
+    }
+    root.addEventListener('offline',()=>{autoGeneration++;clearTimeout(retryTimer);failed('offline');});
+    root.addEventListener('online',()=>{if(kind){kind='unavailable';paint(true);retryConnection(true);}});
+    if(root.navigator?.onLine===false)failed('offline');
+    connectionManager={retryConnection,onFailure,clear,getState:()=>kind};
+    if(!root.fetch.__uniserveConnectionAware){
+      const originalFetch=root.fetch.bind(root),apiBase=new URL(API,root.location?.href||'http://localhost/');
+      const awareFetch=async function(input,init){
+        let apiRequest=false;
+        try{const raw=typeof input==='string'?input:input?.url||String(input),url=new URL(raw,root.location?.href||apiBase.href);apiRequest=url.origin===apiBase.origin&&(url.pathname===apiBase.pathname||url.pathname.startsWith(apiBase.pathname.replace(/\/$/,'')+'/'));}catch(_){}
+        try{const response=await originalFetch(input,init);if(apiRequest){if(response.ok||response.status<500&&response.status!==404)connectionManager?.clear();else{const error=Error('API request failed.');error.status=response.status;connectionManager?.onFailure(error);}}return response;}
+        catch(error){if(apiRequest)connectionManager?.onFailure(error);throw error;}
+      };
+      awareFetch.__uniserveConnectionAware=true;root.fetch=awareFetch;
+    }
+    return connectionManager;
+  }
+  async function request(path,method='GET',body,options={}) {
+    const manager=ensureConnectionManager();
+    try{
+      const response=await fetch(API+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(session().token||'')},...(body?{body:JSON.stringify(body)}:{}),signal:options.signal||AbortSignal.timeout(15000)});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok){const error=Error(Object.values(result.errors||{}).flat().join(' ')||result.message||'Please try again.');error.status=response.status;manager?.onFailure(error);throw error;}
+      manager?.clear();
+      return result;
+    }catch(error){manager?.onFailure(error);throw error;}
   }
   function appointmentTime(value) {
     const m=/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i.exec(value||''); if(!m)return null;
@@ -34,7 +126,7 @@
     return `${h%12||12}:${minute} ${h>=12?'PM':'AM'}`;
   }
   function conflict(appt) {
-    if(!appt.date || ['Cancelled','No-show','Completed','Checked-in','Unfinished'].includes(appt.status))return '';
+    if(!appt.date || ['Cancelled','Declined','No-show','Completed','Checked-in','Unfinished'].includes(appt.status))return '';
     const time=appointmentTime(appt.time);if(!time)return '';
     const availability=OfficeCalendar.at(appt.date,time);
     return availability.open?'':availability.reason;
@@ -42,7 +134,7 @@
   let preferredTarget='', month='';
   async function visitorCalendar(target) {
     preferredTarget=target||''; month=OfficeCalendar.parts().date.slice(0,7);
-    if(!await OfficeCalendar.refresh()) {root.toast('Cannot load the office calendar. Please try again.','err');return;}
+    if(!await OfficeCalendar.refresh()) {root.toast('Cannot load office availability. Please try again.','err');return;}
     paintVisitorCalendar();
   }
   function paintVisitorCalendar() {
@@ -57,7 +149,7 @@
         const type=day.type==='holiday'?'holiday':!day.open?'closed':day.type==='special'?'special':'open';
         return `<button type="button" class="ux-calendar-day ${type} ${date<today?'past':''} ${date===today?'today':''}" ${available?'':'disabled'} title="${esc(name)}${date<today?' (past date)':''}" aria-label="${date}, ${esc(name)}${available?'':' (unavailable)'}" ${date===today?'aria-current="date"':''} onclick="UniServeUX.calendarSelect('${date}')"><span class="ux-calendar-number">${i+1}</span><small>${esc(day.name||(day.type==='holiday'?'Holiday':!day.open?'Closed':day.type==='special'?'Special hours':''))}</small><span class="ux-calendar-dot" aria-hidden="true"></span></button>`;
       }).join('')}</div><p class="ux-calendar-note" id="visitorCalendarDetails" role="status">${preferredTarget?'Select a date to see available times. OSS will confirm your appointment.':''}${cfg.lunch.enabled?' Lunch: '+esc(OfficeCalendar.clock(cfg.lunch.start))+' &ndash; '+esc(OfficeCalendar.clock(cfg.lunch.end))+'.':''}</p>`;
-    root.openModal('Office calendar',body,[]);
+    root.openModal('Office availability',body,[]);
     document.querySelector('#activeModal .modal')?.classList.add('office-calendar-modal');
   }
   function calendarMove(delta) {const date=new Date(month+'-01T12:00:00Z');date.setUTCMonth(date.getUTCMonth()+delta);month=date.toISOString().slice(0,7);paintVisitorCalendar();}
@@ -76,7 +168,7 @@
     try {
       const result=await request('/notifications','POST',{visitId:appt.visitId||appt.code,email:appt.email,name:appt.name,service:appt.service,date:appt.date,time,kind});
       if(result.cancelToken){const db=root.loadDB(),record=db.appointments.find(a=>a.id===appt.id);if(record){record.notificationCancelToken=result.cancelToken;root.saveDB(db);}}
-      root.toast(result.mailConfigured?'Email queued. A reminder will be sent one day before the appointment.':'Email saved as pending. Configure Gmail credentials and run the notification scheduler to deliver it.',result.mailConfigured?'ok':'err');
+      root.toast(result.mailConfigured?'Email queued. A reminder will be sent one day before the appointment.':'Email saved as pending. Configure office email credentials and run the notification scheduler to deliver it.',result.mailConfigured?'ok':'err');
     }catch(error){root.toast(esc(error.message),'err');}
   }
   function notificationSentTime(value) {
@@ -152,11 +244,12 @@
     for(const element of document.body.children){if(element===overlay||['SCRIPT','STYLE','LINK'].includes(element.tagName)||element.hasAttribute('aria-live')||element.id==='toastContainer')continue;inertBackground.set(element,element.inert);element.inert=true;}
     const dismiss=()=>{if(overlay.dataset.busy!=='true')closeUnifiedModal();};
     overlay.querySelector('.close-x').onclick=dismiss;overlay.onclick=e=>{if(e.target===overlay)dismiss();};
-    visibleButtons.forEach(({button,index:i})=>{overlay.querySelector(`[data-modal-action="${i}"]`).onclick=async()=>{
+    visibleButtons.forEach(({button,index:i})=>{overlay.querySelector(`[data-modal-action="${i}"]`).onclick=async event=>{
       if(overlay.dataset.busy==='true')return;overlay.dataset.busy='true';
       const controls=[...overlay.querySelectorAll('.modal-foot button,.close-x')];controls.forEach(b=>b.disabled=true);
-      try{await button.action();}catch(error){unifiedToast(esc(error.message||'Could not complete this action. Please try again.'),'err');}
-      finally{overlay.dataset.busy='false';controls.forEach(b=>b.disabled=false);}
+      const actionControl=event.currentTarget,restore=()=>{};let restoreLoading=restore;
+      try{const operation=button.action();if(operation&&typeof operation.then==='function')restoreLoading=setButtonLoading(actionControl,'Processing…');await operation;}catch(error){unifiedToast(esc(error.message||'Could not complete this action. Please try again.'),'err');}
+      finally{restoreLoading();overlay.dataset.busy='false';controls.forEach(b=>b.disabled=false);}
     };});
     (overlay.querySelector('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')||overlay.querySelector('.modal-foot button')||overlay.querySelector('.modal')).focus();
   }
@@ -173,13 +266,24 @@
     if(!['Waiting','Called','Skipped'].includes(q.status))return false;
     const stamp=new Date(q.checkedInAt||q.createdAt);return !Number.isNaN(+stamp)&&OfficeCalendar.parts(stamp).date<OfficeCalendar.parts(now).date;
   }
+  function statusLabel(status){return ({Requested:'Pending',Booked:'Approved','Checked-in':'Checked In','No-show':'No-Show',Processing:'In Progress',Rejected:'Declined','Pending review':'Pending Verification',Accepted:'Verified','Needs correction':'For Correction'})[status]||status;}
+  function paginationIcon(direction){const path=direction==='previous'?'m15 18-6-6 6-6':'m9 18 6-6-6-6';return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
+  function visitStatus(record){return statusLabel(record?.status||'');}
+  function appointmentStatus(appt){
+    if(appt?.status==='Booked'){
+      const last=(appt.scheduleHistory||[]).at(-1);
+      if(last && ['Booked','No-show','Unfinished'].includes(last.status) && (last.date!==appt.date || appointmentTime(last.time)!==appointmentTime(appt.time))) return 'Rescheduled';
+    }
+    return visitStatus(appt);
+  }
   function statusBadge(status){
-    const colors={Pending:'warn',Requested:'warn',Waiting:'warn',Unfinished:'warn','Under Review':'warn',Processing:'info',Serving:'info',Booked:'info',Scheduled:'info',Open:'info',Approved:'ok',Completed:'ok',Resolved:'ok',Called:'gold','Checked-in':'gold',Rejected:'danger',Cancelled:'danger','No-show':'danger',Skipped:'danger',Closed:'danger',Denied:'danger',Revoked:'danger',Expired:'danger'};
-    return `<span class="pill pill-${colors[status]||'info'}">${esc(status)}</span>`;
+    const colors={Pending:'warn',Requested:'warn',Waiting:'warn',Unfinished:'warn','Under Review':'warn',Processing:'info',Serving:'info',Booked:'info',Scheduled:'info',Open:'info',Approved:'ok',Completed:'ok',Resolved:'ok',Called:'gold','Checked-in':'gold',Rejected:'danger',Declined:'danger',Cancelled:'danger','No-show':'danger',Skipped:'danger',Closed:'danger',Denied:'danger',Revoked:'danger',Expired:'danger'};
+    return `<span class="pill pill-${colors[status]||'info'}">${esc(statusLabel(status))}</span>`;
   }
   function install() {root.openModal=unifiedModal;root.closeModal=closeUnifiedModal;root.toast=unifiedToast;root.statusPill=statusBadge;}
-  root.UniServeUX={appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,install};
+  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
+    ensureConnectionManager();
     let focusedBeforeModal=null,currentModal=null;
     document.addEventListener('click',()=>{if(!document.getElementById('activeModal'))focusedBeforeModal=document.activeElement;},true);
     document.addEventListener('click',event=>{const details=event.target.closest('.ux-secondary-actions');if(details&&event.target.closest('button'))details.open=false;},true);

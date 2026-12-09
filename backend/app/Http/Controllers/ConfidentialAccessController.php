@@ -5,27 +5,50 @@ use App\Support\SystemAudit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 class ConfidentialAccessController extends Controller {
     public function approvals(Request $r) {
         $u=StaffAuth::user($r,'ADMIN');
-        return response()->json(['approvals'=>DB::table('confidential_requests as r')->join('confidential_cases as c','c.id','=','r.case_id')
-            ->where('r.requester_id',$u->id)->where('r.status','Approved')->where('r.expires_at','>',now())
-            ->orderByDesc('r.updated_at')->get(['r.id','r.case_id','r.scope','r.expires_at','r.updated_at','c.code'])]);
+        $approvals=collect();
+        if(\App\Support\ConfidentialFileAccess::ready())$approvals=DB::table('confidential_file_requests as r')->leftJoin('confidential_file_permissions as p','p.request_id','=','r.id')
+            ->where('r.requester_id',$u->id)->whereIn('r.status',['Approved','Declined'])
+            ->orderByDesc('r.decision_at')->limit(100)->get(['r.id','r.case_id','r.file_id','r.file_name','r.source_type','r.record_id','r.file_slot','r.reference as code','r.service_name','r.status','r.decision_at as updated_at','r.decision_reason','p.id as permission_id','p.expires_at','p.revoked_at','p.revocation_reason','p.allow_download','p.session_hash','p.expired_audited_at'])
+            ->map(function($row)use($u){
+                $sessionActive=!empty($row->session_hash)&&\App\Support\StaffSessions::isActive($row->session_hash,(string)$u->id);
+                $expired=empty($row->expires_at)||now()->greaterThanOrEqualTo($row->expires_at)||!$sessionActive;
+                if($row->status==='Approved'&&!empty($row->permission_id)&&empty($row->revoked_at)&&$expired&&empty($row->expired_audited_at)){
+                    $changed=DB::table('confidential_file_permissions')->where('id',$row->permission_id)->whereNull('expired_audited_at')->update(['expired_audited_at'=>now(),'updated_at'=>now()]);
+                    if($changed)SystemAudit::record((object)['id'=>'system','full_name'=>'UniServe'],'Confidential','Confidential file permission expired',$row->code,[['field'=>'Access request','from'=>'','to'=>$row->id],['field'=>'File identifier','from'=>'','to'=>$row->file_id],['field'=>'Outcome','from'=>'Access Granted','to'=>'Expired']]);
+                }
+                $status=$row->status==='Declined'?'Declined':($row->revoked_at?'Revoked':($expired?'Expired':'Access Granted'));
+                return (array)$row+['fileRequest'=>true,'scope'=>$row->allow_download?'view,download':'view','accessStatus'=>$status];
+            });
+        return response()->json(['approvals'=>$approvals->sortByDesc('updated_at')->values()])->header('Cache-Control','private, no-store');
     }
     public function notifications(Request $r) {
         $u=StaffAuth::user($r,'SUPER_ADMIN');
-        $query=DB::table('confidential_requests as r')->join('staff_users as u','u.id','=','r.requester_id')->join('confidential_cases as c','c.id','=','r.case_id')
-            ->where('r.status','Pending')->where('r.requester_id','!=',$u->id)->where('u.is_active',true);
-        return response()->json(['requests'=>$query->orderByDesc('r.created_at')->get(['r.id','r.scope','r.created_at','u.full_name as requester_name','c.code'])]);
+        $requests=collect();
+        if(\App\Support\ConfidentialFileAccess::ready()){
+            $requests=DB::table('confidential_file_requests as r')->join('staff_users as u','u.id','=','r.requester_id')
+                ->where('r.status','Pending Approval')->where('r.requester_id','!=',$u->id)->where('u.is_active',true)
+                ->orderByDesc('r.created_at')->limit(200)->get(['r.*','u.full_name as requester_name','u.is_active as requester_active','u.confidential_access as requester_confidential_access'])
+                ->filter(function($row){
+                    $sessionActive=\App\Support\StaffSessions::isActive((string)$row->session_hash,(string)$row->requester_id);
+                    $currentFile=null;try{$currentFile=\App\Support\ConfidentialFileAccess::currentFile($row);}catch(\Throwable){}
+                    if($sessionActive&&$row->requester_active&&$row->requester_confidential_access&&$currentFile)return true;
+                    $reason=$sessionActive?'The file or underlying case authorization changed before review.':'The requesting Admin session ended before review.';
+                    $changed=DB::table('confidential_file_requests')->where('id',$row->id)->where('status','Pending Approval')
+                        ->update(['status'=>'Cancelled','pending_key'=>null,'decision_at'=>now(),'decision_reason'=>$reason,'updated_at'=>now()]);
+                    if($changed)SystemAudit::record((object)['id'=>'system','full_name'=>'UniServe'],'Confidential','Confidential file request cancelled after authorization changed',$row->reference,[
+                        ['field'=>'Access request','from'=>'','to'=>$row->id],['field'=>'File identifier','from'=>'','to'=>$row->file_id],['field'=>'Outcome','from'=>'Pending Approval','to'=>'Cancelled'],['field'=>'Reason','from'=>'','to'=>$reason]
+                    ]);
+                    return false;
+                })
+                ->map(fn($row)=>(array)['id'=>$row->id,'created_at'=>$row->created_at,'code'=>$row->reference,'requester_name'=>$row->requester_name]+['scope'=>'file','file_access_request'=>true]);
+        }
+        return response()->json(['requests'=>$requests->sortByDesc('created_at')->values()])->header('Cache-Control','private, no-store');
     }
     private function permitted(object $u, string $id, string $scope): bool {
-        $case=DB::table('confidential_cases')->where('id',$id)->first();
-        if (!$case) return false;
-        if ($scope==='view' && ($u->confidential_access ?? false) && $case->assigned_admin_id===$u->id) return true;
-        $q=DB::table('confidential_requests')->where('case_id',$id)->where('requester_id',$u->id)->where('status','Approved')->where('expires_at','>',now());
-        if ($scope==='print') $q->where('scope','print');
-        return $q->exists();
+        return $scope==='view' && \App\Support\CaseAccess::canView($u,$id);
     }
     public function status(Request $r,string $id) {
         $u=$this->actor($r,true);
@@ -80,7 +103,6 @@ class ConfidentialAccessController extends Controller {
             $case=DB::table('confidential_cases')->where('id',$id)->lockForUpdate()->first();abort_unless($case,404);
             if(!$admin->confidential_access){
                 abort_if(DB::table('confidential_cases')->where('assigned_admin_id',$admin->id)->where('id','!=',$id)->exists(),409,'This Admin has other existing case assignments. Review those assignments before restoring access.');
-                abort_if(DB::table('confidential_requests')->where('requester_id',$admin->id)->where('case_id','!=',$id)->where('status','Approved')->where('expires_at','>',now())->exists(),409,'This Admin has other active approvals. Review those approvals before restoring access.');
                 DB::table('staff_users')->where('id',$admin->id)->update(['confidential_access'=>true,'updated_at'=>now()]);
                 SystemAudit::record($u,'Confidential','Confidential access enabled for case assignment',$id,[['field'=>'Admin','from'=>'','to'=>$admin->full_name]]);
             }
@@ -91,77 +113,12 @@ class ConfidentialAccessController extends Controller {
         return response()->json(['saved'=>true]);
     }
     public function store(Request $r) {
-        $u=$this->actor($r,true); $d=$r->validate(['caseId'=>'required|string|max:80','scope'=>'required|in:view,edit,print','reason'=>'required|string|min:5|max:500']);
-        abort_if($d['scope']==='edit'&&!str_starts_with($d['caseId'],'appointment:'),422,'Editing access is available for appointments only.');
-        if(str_starts_with($d['caseId'],'appointment:')) {
-            abort_unless(in_array($d['scope'],['view','edit'],true),422,'Appointment requests are for viewing or editing.');
-            $appointment=DB::table('shared_appointments')->where('id',substr($d['caseId'],12))->first();
-            abort_unless($appointment && \App\Support\ServicePrivacy::confidential($appointment->service_key),404,'Confidential appointment not found.');
-            DB::table('confidential_cases')->insertOrIgnore(['id'=>$d['caseId'],'code'=>$appointment->visit_id,'created_at'=>now(),'updated_at'=>now()]);
-        }
-        if(str_starts_with($d['caseId'],'queue:')) {
-            abort_unless($d['scope']==='view',422,'Queue requests are for viewing.');
-            $row=DB::table('queues')->where('id',substr($d['caseId'],6))->first();
-            $queue=$row?\App\Support\QueueData::read($row->portal_payload):[];
-            abort_unless($row && \App\Support\ServicePrivacy::confidential($queue['serviceKey']??''),404,'Confidential visit not found.');
-            DB::table('confidential_cases')->insertOrIgnore(['id'=>$d['caseId'],'code'=>$queue['visitId']??$row->id,'created_at'=>now(),'updated_at'=>now()]);
-        }
-        abort_unless(DB::table('confidential_cases')->where('id',$d['caseId'])->exists(),404);
-        $id=(string)Str::uuid();
-        DB::transaction(function() use($u,$d,$id) {
-            DB::table('confidential_cases')->where('id',$d['caseId'])->lockForUpdate()->first();
-            abort_if(DB::table('confidential_requests')->where('case_id',$d['caseId'])->where('requester_id',$u->id)->where('scope',$d['scope'])->where('status','Pending')->exists(),409,'This access request is already pending.');
-            DB::table('confidential_requests')->insert(['id'=>$id,'case_id'=>$d['caseId'],'requester_id'=>$u->id,'scope'=>$d['scope'],'reason'=>$d['reason'],'created_at'=>now(),'updated_at'=>now()]);
-            SystemAudit::record($u,'Confidential','Requested '.$d['scope'].' access',$d['caseId']);
-        });
-        return response()->json(['id'=>$id],201);
+        abort(410,'Record-wide access requests were replaced by file-specific authorization.');
     }
     public function review(Request $r,string $id) {
-        $u=StaffAuth::user($r,'SUPER_ADMIN');
-        $d=$r->validate(['scope'=>'sometimes|in:view,edit,print','decision'=>'required|in:Approved,Denied,Revoked','minutes'=>'required|integer|min:5|max:120','note'=>'sometimes|nullable|string|max:500']);
-        DB::transaction(function()use($u,$d,$id){
-            $row=DB::table('confidential_requests')->where('id',$id)->lockForUpdate()->first(); abort_unless($row,404);
-            abort_if(($d['scope']??$row->scope)==='edit'&&!str_starts_with($row->case_id,'appointment:'),422,'Editing access is available for appointments only.');
-            if($d['decision']==='Approved'){
-                $admin=DB::table('staff_users')->where('id',$row->requester_id)->where('role','ADMIN')->where('is_active',true)->lockForUpdate()->first();
-                abort_unless($admin,422,'The requesting Admin must be active.');
-            }
-            abort_if($row->requester_id===$u->id,403,'Another approver must review your request.');
-            abort_unless(in_array($row->status,['Pending','Approved','Denied','Revoked','Expired']),409,'This request cannot be reviewed.');
-            abort_if($d['decision']==='Revoked'&&$row->status!=='Approved',422,'Only approved access can be revoked.');
-            if($row->status!=='Pending')SystemAudit::record($u,'Confidential','Access decision changed',$row->case_id,[['field'=>'Decision','from'=>$row->status,'to'=>$d['decision']]]);
-            \Illuminate\Support\Facades\Cache::forget('conf-unlock:'.$row->requester_id.':'.$row->case_id.':view');
-            \Illuminate\Support\Facades\Cache::forget('conf-unlock:'.$row->requester_id.':'.$row->case_id.':print');
-            DB::table('confidential_requests')->where('id',$id)->update(['status'=>$d['decision'],'scope'=>$d['scope']??$row->scope,'reviewer_id'=>$u->id,'decision_note'=>$d['note']??('Access '.strtolower($d['decision']).' by Super Admin.'),'expires_at'=>$d['decision']==='Approved'?now()->addMinutes($d['minutes']):null,'updated_at'=>now()]);
-            if($d['decision']==='Approved')DB::table('confidential_requests')->where('case_id',$row->case_id)->where('requester_id',$row->requester_id)->where('id','!=',$id)->whereIn('status',['Pending','Approved'])->update(['status'=>'Revoked','decision_note'=>'Replaced by a newer Super Admin decision.','updated_at'=>now()]);
-            SystemAudit::record($u,'Confidential','Confidential access '.strtolower($d['decision']),$row->case_id,[['field'=>'Requested by','from'=>'','to'=>DB::table('staff_users')->where('id',$row->requester_id)->value('full_name')],['field'=>'Access','from'=>'','to'=>$d['scope']??$row->scope],['field'=>'Approval duration','from'=>'','to'=>$d['decision']==='Approved'?$d['minutes'].' minutes':'Not applicable']]);
-        });
-        return response()->json(['saved'=>true]);
+        abort(410,'Record-wide approvals were replaced by file-specific authorization.');
     }
     public function unlock(Request $r,string $id) {
-        $u=$this->actor($r,true); $d=$r->validate(['password'=>'required|string','reason'=>'required|string|min:5|max:500','scope'=>'required|in:view,print']);
-        abort_unless(Hash::check($d['password'],$u->password_hash),422,'Incorrect password.');
-        if(str_starts_with($id,'apt:')){
-            $appointment=DB::table('shared_appointments')->where('id',substr($id,4))->first();abort_unless($appointment,404);
-            abort_unless(\App\Support\CaseAccess::canViewAppointment($u,$appointment),403,'Appointment access required.');
-            abort_unless($d['scope']==='print',422,'Print scope required.');
-            $expiry=now()->addMinutes(5);\Illuminate\Support\Facades\Cache::put('appointment-print:'.$u->id.':'.$appointment->id,true,$expiry);
-            SystemAudit::record($u,'Confidential','Unlocked appointment printing',$appointment->visit_id);
-            return response()->json(['expiresAt'=>$expiry->toIso8601String()]);
-        }
-        if (str_starts_with($id,'rpt:') || str_starts_with($id,'svc:')) {
-            abort(403,'Combined confidential reports are unavailable. Request access to individual records.');
-        }
-        $case=DB::table('confidential_cases')->where('id',$id)->first(); abort_unless($case,404);
-        $grant=DB::table('confidential_requests')->where('case_id',$id)->where('requester_id',$u->id)->where('status','Approved')->where('expires_at','>',now());
-        if ($d['scope']==='print') $grant->where('scope','print');
-        $grant=$grant->orderByDesc('expires_at')->first();
-        abort_unless(($d['scope']==='view' && ($u->confidential_access??false) && $case->assigned_admin_id===$u->id) || $grant,403,'Request approval for this record first.');
-        $expiry=now()->addMinutes(5); if ($grant && $grant->expires_at<$expiry->toDateTimeString()) $expiry=\Carbon\Carbon::parse($grant->expires_at);
-        SystemAudit::record($u,'Confidential','Unlocked '.$d['scope'].' access: '.$d['reason'],$id);
-        \Illuminate\Support\Facades\Cache::put('conf-unlock:'.$u->id.':'.$id.':'.$d['scope'],true,$expiry);
-        if($d['scope']==='print')\Illuminate\Support\Facades\Cache::put('conf-unlock:'.$u->id.':'.$id.':view',true,$expiry);
-        return response()->json(['expiresAt'=>$expiry->toIso8601String(),
-            'assignedAdmin'=>DB::table('staff_users')->where('id',$case->assigned_admin_id)->value('full_name')]);
+        abort(410,'Password-based confidential unlocks were replaced by session-bound file permissions.');
     }
 }

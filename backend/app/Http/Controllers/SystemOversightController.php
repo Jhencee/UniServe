@@ -43,10 +43,13 @@ class SystemOversightController extends Controller
             'lastSent'=>DB::table('notification_outbox')->where('status','sent')->max('sent_at'),
             'failed'=>DB::table('notification_outbox')->where('status','failed')->count()];
         $backups=DatabaseBackup::history();
+        $healthEntry=DB::table('system_audit')->where('source','server')->where('category','System')->where('action','System health reported')->orderByDesc('target')->first();
+        $healthReport=null;if($healthEntry){$fields=collect(json_decode($healthEntry->changes,true)??[])->keyBy('field');$healthReport=['status'=>$fields->get('Status')['to']??null,'details'=>$fields->get('Details')['to']??'','reported_by'=>$healthEntry->actor_name,'created_at'=>$healthEntry->created_at];}
         return response()->json(['checkedAt'=>now()->toIso8601String(),
             'security'=>['failedOrDenied24h'=>$failed,'structuralIssues'=>$malformed,'auditCheck'=>'Structure of the most recent 1,000 audit entries only. Not a cryptographic tamper-proof check.'],
             'accounts'=>$accounts,'changes'=>$recentChanges,
             'configuration'=>['maintenance'=>(bool)($settings['maintenanceMode']??false),'sessionMinutes'=>$settings['sessionTimeout']??30],
+            'healthReport'=>$healthReport,
             'health'=>['api'=>['state'=>'responding','detail'=>'Authenticated API request succeeded.'],
                 'database'=>['state'=>'responding','detail'=>'Database queries completed.'],
                 'scheduler'=>$scheduler,'worker'=>$worker,'mail'=>$mail,
@@ -55,6 +58,17 @@ class SystemOversightController extends Controller
             'backups'=>['latest'=>$backups[0]??null,'scheduled'=>(bool)config('backups.scheduled',false),'storage'=>'API server private storage; persistent volume and off-server copy required.',
                 'restoreTested'=>false,'scope'=>'Application database, including encrypted document payloads. Excludes APP_KEY, deployment secrets, runtime jobs/cache and application source.']])
             ->header('Cache-Control','no-store');
+    }
+
+    public function reportHealth(Request $request)
+    {
+        $actor=StaffAuth::user($request,'SUPER_ADMIN');
+        $data=$request->validate(['status'=>'required|in:Operational,Degraded Performance,Partial Outage,Major Outage,Under Maintenance','details'=>'required|string|min:5|max:1000']);
+        $details=trim($data['details']);abort_if(mb_strlen($details)<5,422,'Describe the observed condition.');
+        DB::transaction(function()use($data,$details,$actor){
+            \App\Support\SystemAudit::record($actor,'System','System health reported',now('UTC')->format('YmdHis.u'),[['field'=>'Status','from'=>'','to'=>$data['status']],['field'=>'Details','from'=>'','to'=>$details]]);
+        });
+        return response()->json(['saved'=>true]);
     }
 
     private function heartbeat(string $key): array
