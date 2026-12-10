@@ -860,3 +860,36 @@ body #content .system-overview.super-dashboard .super-security-grid > #artaCurre
  .backup-details-list > div { grid-template-columns:minmax(100px,.75fr) minmax(0,1.25fr); gap:9px; }
  .restore-file-picker-actions { align-items:flex-start; flex-direction:column; }
 }
+
+/* Processing and Quality follows the existing Super Admin dashboard chart language. */
+#artaDashboard.arta-super-dashboard .arta-processing-performance { display:flex; flex-direction:column; align-items:center; gap:6px; width:100%; }
+#artaDashboard.arta-super-dashboard .arta-processing-performance .dashboard-donut { height:auto; min-height:140px; gap:14px; }
+#artaDashboard.arta-super-dashboard .arta-processing-measured { margin:0; color:var(--text-soft); font-size:.68rem; text-align:center; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bars { gap:8px; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bar-row { grid-template-columns:minmax(0,38%) minmax(0,1fr) minmax(58px,auto); gap:8px; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bar-track { height:8px; overflow:hidden; border-radius:4px; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bar-fill { border-radius:4px; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bar-row strong { display:flex; justify-content:flex-end; gap:4px; white-space:nowrap; font-size:.68rem; }
+#artaDashboard.arta-super-dashboard .arta-status-overview .dashboard-bar-row strong small { color:var(--text-soft); font-size:.62rem; font-weight:400; }
+#artaDashboard.arta-super-dashboard .arta-comparisons { grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; width:100%; }
+#artaDashboard.arta-super-dashboard .arta-comparisons > div { min-width:0; }
+#artaDashboard.arta-super-dashboard .arta-comparisons h4 { margin:0 0 9px; color:var(--text); font-size:.74rem; font-weight:500; }
+#artaDashboard.arta-super-dashboard .arta-grouped-comparison { min-width:0; width:100%; }
+#artaDashboard.arta-super-dashboard .arta-comparison-legend { display:flex; flex-wrap:wrap; gap:6px 14px; margin-bottom:9px; color:var(--text-soft); font-size:.65rem; }
+#artaDashboard.arta-super-dashboard .arta-comparison-legend span { display:inline-flex; align-items:center; gap:6px; }
+#artaDashboard.arta-super-dashboard .arta-comparison-legend i { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--super-chart-2); }
+#artaDashboard.arta-super-dashboard .arta-comparison-legend i.beyond { background:var(--super-chart-5); }
+#artaDashboard.arta-super-dashboard .arta-comparison-list { display:grid; gap:10px; }
+#artaDashboard.arta-super-dashboard .arta-comparison-row { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.35fr); align-items:center; gap:12px; }
+#artaDashboard.arta-super-dashboard .arta-comparison-name { min-width:0; color:var(--text-soft); font-size:.68rem; line-height:1.4; overflow-wrap:break-word; word-break:normal; }
+#artaDashboard.arta-super-dashboard .arta-comparison-measures { display:grid; gap:5px; min-width:0; }
+#artaDashboard.arta-super-dashboard .arta-comparison-measure { display:grid; grid-template-columns:minmax(0,1fr) minmax(18px,auto); align-items:center; gap:7px; min-width:0; }
+#artaDashboard.arta-super-dashboard .arta-comparison-track { display:block; height:6px; overflow:hidden; border-radius:999px; background:var(--surface-2); }
+#artaDashboard.arta-super-dashboard .arta-comparison-fill { display:block; height:100%; border-radius:inherit; }
+#artaDashboard.arta-super-dashboard .arta-comparison-fill.within { background:var(--super-chart-2); }
+#artaDashboard.arta-super-dashboard .arta-comparison-fill.beyond { background:var(--super-chart-5); }
+#artaDashboard.arta-super-dashboard .arta-comparison-measure strong { color:var(--text); font-size:.65rem; font-weight:500; text-align:right; font-variant-numeric:tabular-nums; }
+@media(max-width:760px) {
+ #artaDashboard.arta-super-dashboard .arta-comparisons { grid-template-columns:minmax(0,1fr); gap:16px; }
+ #artaDashboard.arta-super-dashboard .arta-comparison-row { grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr); }
+}

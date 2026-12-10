@@ -4321,12 +4321,13 @@ body #activeModal .field .fulfillment-confirm-row > span { display:block; flex:1
 .feedback-page-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 18px; margin-bottom:14px; }
 .feedback-page-heading > h2 { margin:0; color:var(--text); font-size:1rem; font-weight:600; }
 .feedback-filter-tools { display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-left:auto; }
-.feedback-date-range { color:var(--text-soft); font-size:.75rem; white-space:nowrap; }
 .feedback-filter-popover { z-index:20; }
+.feedback-filter-popover .staff-filter-date-label { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.feedback-filter-popover .feedback-date-range { color:var(--text-soft); font-size:.72rem; font-weight:400; white-space:nowrap; }
 .feedback-section { margin-bottom:0; }
 .feedback-section .filter-bar { margin:0; padding:12px 20px; }
 .feedback-evaluations-section { display:grid; gap:12px; margin-top:16px; }
-.feedback-evaluations-section > h2 { margin:0; color:var(--text); font-size:1rem; font-weight:600; }
+.feedback-evaluations-section { margin-top:12px; }
 .feedback-evaluations-content { display:grid; gap:16px; min-width:0; }
 .feedback-evaluation-card { min-width:0; }
 .feedback-evaluation-card .card-head { min-height:0; padding:16px 20px 12px; }

@@ -3475,7 +3475,6 @@ table.report-diff-table tbody tr:last-child td { border-bottom:1px solid var(--b
 .arta-readiness-trigger.is-unavailable { color:var(--text-soft); }
 .arta-readiness-popover { position:absolute; z-index:1000; top:calc(100% + 8px); right:0; box-sizing:border-box; width:min(344px,calc(100vw - 32px)); max-height:min(72vh,520px); overflow:auto; padding:14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
 .arta-readiness-popover[hidden] { display:none !important; }
-.arta-readiness-popover.opens-up { top:auto; bottom:calc(100% + 8px); }
 .arta-readiness-popover-head { display:grid; gap:5px; padding-bottom:12px; }
 .arta-readiness-popover-head > strong,.arta-readiness-popover-section > strong { color:var(--text); font-size:.8rem; font-weight:600; }
 .arta-readiness-overall { font-size:.76rem; font-weight:600; line-height:1.4; }

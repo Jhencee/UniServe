@@ -33,7 +33,7 @@ function renderCalendar() {
           <div class="calendar-legend">${['open','closed','holiday','special'].map(calendarStatusPill).join('')}</div>
           <div class="calendar-grid">${names.map(n => `<span class="calendar-heading">${n}</span>`).join('')}${'<span class="calendar-empty"></span>'.repeat(first.getUTCDay())}${Array.from({length:count},(_,i) => {
             const date = `${calendarMonth}-${String(i+1).padStart(2,'0')}`, day = OfficeCalendar.day(date,cfg);
-            const label = day.name || (day.type === 'special' ? OfficeCalendar.clock(day.start) + ' � ' + OfficeCalendar.clock(day.end) : day.open ? '' : 'Closed');
+            const label = day.name || (day.type === 'special' ? OfficeCalendar.clock(day.start) + '–' + OfficeCalendar.clock(day.end) : day.open ? '' : 'Closed');
             return `<button class="calendar-day cal-${day.type} ${date === todayKey ? 'cal-today' : ''}" onclick="calendarEditDay('${date}')" aria-label="${date}, ${escapeHtml(day.name || day.type)}" ${date === todayKey ? 'aria-current="date"' : ''}><span class="calendar-day-number">${i+1}</span><span class="calendar-day-label">${escapeHtml(label)}</span><span class="calendar-day-dot" aria-hidden="true"></span></button>`;
           }).join('')}</div>
         </div>

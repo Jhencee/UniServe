@@ -147,8 +147,8 @@ function renderArtaReadinessPopover(){
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
  const button=document.getElementById('artaReadinessTrigger'),popover=document.getElementById('artaReadinessPopover');if(!button||!popover)return;
- button.setAttribute('aria-expanded',String(open));popover.hidden=!open;popover.classList.remove('opens-up');
- if(open){const rect=button.getBoundingClientRect(),height=popover.getBoundingClientRect().height;if(window.innerHeight-rect.bottom<height+12&&rect.top>height+12)popover.classList.add('opens-up');}
+ button.setAttribute('aria-expanded',String(open));popover.hidden=!open;
+ if(open)UniServeUX.positionActionMenu(button,popover);
  else if(restoreFocus)button.focus();
 }
 function toggleArtaReadinessPopover(event){

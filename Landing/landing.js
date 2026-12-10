@@ -535,7 +535,7 @@ function renderPublicDisplay() {
           ${called.map(q => `
             <div class="qd-call-card">
               <div class="qd-call-num${refClass(q)}">${escapeHtml(queueRef(q))}</div>
-              <div class="qd-call-go"><span>${open ? 'Please proceed to' : 'Assigned counter � service paused'}</span><b>${escapeHtml(q.assignedAdminName || 'the OSS counter')}</b></div>
+              <div class="qd-call-go"><span>${open ? 'Please proceed to' : 'Assigned counter — service paused'}</span><b>${escapeHtml(q.assignedAdminName || 'the OSS counter')}</b></div>
             </div>`).join('')}
         </div>`
       : `<p class="qd-call-idle">${open ? 'No number is being called at the moment.' : 'Service is paused.'}<small>${open ? 'Your number will appear here when it is your turn.' : 'Please wait until the office reopens.'}</small></p>`}
@@ -624,7 +624,7 @@ function renderServicesPreview() {
   const q = (document.getElementById('svcFilter')?.value || '').trim();
   const terms = serviceSearchText(q).split(' ').filter(Boolean);
   const matches = text => terms.every(term => serviceSearchText(text).includes(term));
-  const list = (db.services || []).filter(s => !terms.length || matches(s.label));
+  const list = (db.services || []).filter(s => !terms.length || matches(`${s.label || ''} ${s.desc || ''}`));
   const toggle = document.getElementById('svcPreviewToggle');
   if (toggle) {
     toggle.hidden = !!q || list.length <= 4;
@@ -640,7 +640,7 @@ function renderServicesPreview() {
         <span class="svc-preview-arrow" aria-hidden="true">&#8250;</span>
       </div>
     </a>`).join('')
-    : `<div class="svc-empty">No service matches &ldquo;${escapeHtml(q)}&rdquo;. Try another word.</div>`;
+    : `<div class="svc-empty">No services found.</div>`;
 }
 
 const STARS = n => '&#9733;'.repeat(n) + '&#9734;'.repeat(5 - n);

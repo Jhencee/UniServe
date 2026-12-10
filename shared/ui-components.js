@@ -268,6 +268,22 @@
   }
   function statusLabel(status){return ({Requested:'Pending',Booked:'Approved','Checked-in':'Checked In','No-show':'No-Show',Processing:'In Progress',Rejected:'Declined','Pending review':'Pending Verification',Accepted:'Verified','Needs correction':'For Correction'})[status]||status;}
   function paginationIcon(direction){const path=direction==='previous'?'m15 18-6-6 6-6':'m9 18 6-6-6-6';return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
+  function positionActionMenu(trigger,menu){
+    if(!trigger||!menu)return;
+    const margin=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
+    const anchor=trigger.getBoundingClientRect();
+    menu.style.position='fixed';menu.style.left='0px';menu.style.right='auto';menu.style.top='0px';menu.style.bottom='auto';menu.style.maxHeight='';
+    const configuredMax=Number.parseFloat(getComputedStyle(menu).maxHeight),maxHeight=Math.max(1,Math.min(viewportHeight-margin*2,Number.isFinite(configuredMax)?configuredMax:viewportHeight-margin*2));
+    menu.style.maxHeight=`${maxHeight}px`;
+    const width=menu.getBoundingClientRect().width,requiredHeight=Math.min(menu.scrollHeight,maxHeight);
+    const left=Math.max(margin,Math.min(anchor.right-width,viewportWidth-width-margin));
+    const below=Math.max(0,viewportHeight-margin-anchor.bottom-gap),above=Math.max(0,anchor.top-gap-margin);
+    const openAbove=requiredHeight>below&&above>below,available=openAbove?above:below;
+    const height=Math.max(1,Math.min(requiredHeight,available));
+    menu.style.maxHeight=`${height}px`;
+    const top=openAbove?anchor.top-gap-height:anchor.bottom+gap;
+    menu.style.left=`${left}px`;menu.style.top=`${Math.max(margin,Math.min(top,viewportHeight-margin-height))}px`;
+  }
   function visitStatus(record){return statusLabel(record?.status||'');}
   function appointmentStatus(appt){
     if(appt?.status==='Booked'){
@@ -281,13 +297,13 @@
     return `<span class="pill pill-${colors[status]||'info'}">${esc(statusLabel(status))}</span>`;
   }
   function install() {root.openModal=unifiedModal;root.closeModal=closeUnifiedModal;root.toast=unifiedToast;root.statusPill=statusBadge;}
-  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
+  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
     ensureConnectionManager();
     const resetStaffFilterPanel=details=>{
       const panel=details?.querySelector('.staff-filter-panel');
       if(!panel)return;
-      panel.style.position='';panel.style.left='';panel.style.right='';panel.style.top='';panel.style.zIndex='';
+      panel.style.position='';panel.style.left='';panel.style.right='';panel.style.top='';panel.style.zIndex='';panel.style.width='';
       panel.style.maxHeight='';panel.removeAttribute('data-ux-positioned');
     };
     const closeStaffPopoverSet=(restoreFocus=false)=>{
@@ -302,14 +318,15 @@
     const positionStaffFilterPanel=details=>{
       const summary=details?.querySelector(':scope > summary'),panel=details?.querySelector('.staff-filter-panel');
       if(!details?.open||!summary||!panel)return;
-      panel.style.position='fixed';panel.style.left='12px';panel.style.right='auto';panel.style.top='12px';panel.style.zIndex='2000';panel.dataset.uxPositioned='true';
-      const anchor=summary.getBoundingClientRect(),size=panel.getBoundingClientRect(),margin=12;
-      const width=Math.min(size.width,Math.max(220,innerWidth-margin*2));
-      const left=Math.max(margin,Math.min(anchor.right-width,innerWidth-width-margin));
-      const below=innerHeight-anchor.bottom-8,above=anchor.top-8;
-      const top=below>=Math.min(size.height,innerHeight*.72)||below>=above?anchor.bottom+8:Math.max(margin,anchor.top-Math.min(size.height,innerHeight*.72)-8);
-      panel.style.left=`${left}px`;panel.style.top=`${Math.min(top,innerHeight-margin)}px`;
-      if(size.width>innerWidth-margin*2)panel.style.width=`calc(100vw - ${margin*2}px)`;
+      const margin=12,gap=8,viewportWidth=document.documentElement.clientWidth||innerWidth,viewportHeight=innerHeight;
+      panel.style.position='fixed';panel.style.left=`${margin}px`;panel.style.right='auto';panel.style.top=`${margin}px`;panel.style.zIndex='2000';panel.dataset.uxPositioned='true';
+      const anchor=summary.getBoundingClientRect(),width=Math.min(panel.getBoundingClientRect().width,Math.max(1,viewportWidth-margin*2));
+      panel.style.width=`${width}px`;
+      const naturalHeight=Math.min(panel.scrollHeight,Math.min(600,viewportHeight*.72)),below=Math.max(0,viewportHeight-margin-anchor.bottom-gap),above=Math.max(0,anchor.top-gap-margin);
+      const openAbove=naturalHeight>below&&above>below,available=openAbove?above:below,height=Math.max(1,Math.min(naturalHeight,available));
+      const left=Math.max(margin,Math.min(anchor.right-width,viewportWidth-width-margin));
+      const top=openAbove?anchor.top-gap-height:anchor.bottom+gap;
+      panel.style.left=`${left}px`;panel.style.top=`${Math.max(margin,Math.min(top,viewportHeight-margin-height))}px`;panel.style.maxHeight=`${height}px`;
     };
     root.UniServeUX.closeStaffPopovers=closeStaffPopoverSet;
     document.addEventListener('click',event=>{

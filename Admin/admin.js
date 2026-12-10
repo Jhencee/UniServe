@@ -433,7 +433,7 @@ function feedbackDashboardHtml(db, canOpen) {
   return `<div class="stat-grid">
         <div class="stat-card"><div class="lbl">Responses</div><div class="val">${fs.n}</div></div>
         <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${fs.avg == null ? '&mdash;' : fs.avg.toFixed(1)}</div></div>
-        <div class="stat-card"><div class="lbl">Satisfied (4&ndash;5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
+        <div class="stat-card"><div class="lbl">Satisfied (4–5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
         <div class="stat-card"><div class="lbl">Response Rate</div><div class="val">${fs.rate == null ? '&mdash;' : fs.rate + '%'}</div></div></div>
     <div class="grid-2 grid-even">
     <div class="card"><div class="card-head"><div><h3>Ratings</h3><div class="desc">Stars given after completed visits</div></div>${canOpen ? `<button class="btn btn-ghost btn-sm" onclick="navigate('feedback')">View all</button>` : ''}</div>
@@ -537,7 +537,7 @@ function buildTrendBuckets(txns, start) {
   txns.forEach(t => { const i = Math.min(n - 1, Math.floor((t.createdAt - start) / bucketMs)); if (i >= 0) buckets[i].count++; });
   return { labels: buckets.map(b => fmtDate(b.start).slice(5)), values: buckets.map(b => b.count), unit };
 }
-function truncateLabel(s, n) { return s.length > n ? s.slice(0, n - 1) + 'â€¦' : s; }
+function truncateLabel(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 function svgLineChart(trend, label, options = {}) {
   const { labels, values } = trend;
   const gradientId = `trend-fill-${svgLineChart.gradientSequence = (svgLineChart.gradientSequence || 0) + 1}`;
@@ -790,12 +790,12 @@ function showStaffPagePending(key) {
   const search=placeholder=>'<div class="filter-bar"><div class="search-box"><input type="search" placeholder="'+placeholder+'" disabled></div></div>';
   const button=label=>'<button type="button" class="btn btn-ghost btn-sm" disabled>'+label+'</button>';
   const layouts={
-    queue:stats(['Currently Waiting','Currently Serving','Completed Today','Average Wait'])+card('My Queue',button('Assisted walk-in')+' '+button('Walk-in intake')+' '+button('Call Next'))+card('Waiting',table(['Ticket','Visitor','Service','Requirements','Entry','Actions'])),
+    queue:stats(['Currently Waiting','Currently Serving','Completed Today','Average Wait'])+card('My Queue',button('Return visitor')+' '+button('Walk-in intake')+' '+button('Call Next'))+card('Waiting',table(['Ticket','Visitor','Service','Requirements','Entry','Actions'])),
     appointments:'<section class="card arrival-checkin"><div class="arrival-toolbar"><div class="arrival-heading"><span class="arrival-heading-icon" aria-hidden="true">'+icon('checkin',19)+'</span><div><h3>Check in today</h3><p>Find a scheduled visitor and confirm their arrival.</p></div></div><div class="arrival-lookup"><span class="arrival-search-icon" aria-hidden="true">'+icon('search',16)+'</span><input type="search" aria-label="Find visitor by Visit ID or name" placeholder="Visit ID or name" disabled><button type="button" class="btn btn-ghost" disabled>Search</button></div></div><div class="arrival-list"><div class="staff-skeleton-lines">'+bar('wide')+bar('medium')+'</div></div></section>'+card('Scheduled Visits',button('Approve')+search('Name, code or visit ID')+'<div class="subnav">'+['All','Requested','Booked','Reschedule','Checked-in','Completed','Unfinished'].map(button).join(' ')+'</div>'+table(['Visit ID','Requestor','Service','Date','Time','Requirements','Visit status','Arrival','Actions'])),
     calendar:card('Office hours','<div class="calendar-week">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=>'<div class="calendar-weekday"><span class="calendar-weekday-name">'+day+'</span><div class="calendar-weekday-hours">&mdash;</div></div>').join('')+'</div><div class="calendar-lunch">Lunch break &mdash;</div>')+'<div class="calendar-layout">'+card('Office availability',button('Previous month')+' '+button('Today')+' '+button('Next month'))+card('Coming up')+'</div>',
     transactions:card('All Transactions',search('Search transactions')+table(['Code','Requestor','Service','Visit','Document status','Visit status','Logged','Actions'])),
     messages:'<div class="staff-messages"><div class="chat-shell"><div class="chat-thread-list"><div class="thread-list-head"><span class="lbl">Conversations</span></div>'+search('Search conversations')+'</div><div class="chat-panel"><div class="staff-chat-empty"><h4>Your conversations</h4><p>Select a conversation to read and reply.</p></div></div></div></div>',
-    feedback:stats(['Responses','Average Rating','Satisfied (4â€“5 stars)'])+card('Visitor Feedback',table(['Visit','Visitor','Service','Rating','Comment','Date'])),
+    feedback:stats(['Responses','Average Rating','Satisfied (4–5 stars)'])+card('Visitor Feedback',table(['Visit','Visitor','Service','Rating','Comment','Date'])),
     services:card('Service Catalog',button('Create service')+'<div class="svc-manage-grid"></div>'),
     reports:card('Report period',['Daily','Weekly','Monthly','Quarterly'].map(button).join(' ')+' '+button('Print report')+' '+button('Download Excel'))+card('Document pickup')+card('Visit timing')+card('Appointment summary')+card('Service totals'),
     notifications:card('Notifications',search('Search notifications')),
@@ -1044,7 +1044,7 @@ function arrangeFollowUp(id){
   const closeButton=document.getElementById('modalCloseX');if(closeButton)closeButton.hidden=true;
 }
 function openReturnVisitor() {
-  openModal('Return visitor','<p class="field-hint">Enter the visitorâ€™s Visit ID to find their unfinished walk-in return.</p><div class="field"><label for="returnVisitId">Visit ID</label><input id="returnVisitId" type="search" autocomplete="off" placeholder="VIS-123456"></div>',[
+  openModal('Return visitor','<p class="field-hint">Enter the Visit ID to find an unfinished walk-in transaction.</p><div class="field"><label for="returnVisitId">Visit ID</label><input id="returnVisitId" type="search" autocomplete="off" placeholder="VIS-123456"></div>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Find visit',cls:'btn-primary',action:async()=>{
       const reference=document.getElementById('returnVisitId').value.trim().toUpperCase();
@@ -1101,7 +1101,7 @@ async function renderQueueDashboard(background=false) {
     <div class="admin-queue-layout">
       <div class="card">
         <div class="card-head"><div><h3>My Queue</h3><div class="desc">${escapeHtml(currentUser.fullName)} &mdash; OSS Admin</div></div>
-          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openAssistedIntake()">${icon('plus',14)} Assisted walk-in</button><button type="button" class="btn btn-ghost btn-sm" onclick="openReturnVisitor()">${icon('users',14)} Return visitor</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||mine.length>=2 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
+          <div class="toolbar queue-actions"><div class="queue-intake-actions" role="group" aria-label="Walk-in actions"><button type="button" class="btn btn-ghost btn-sm" onclick="openReturnVisitor()">${icon('users',14)} Return visitor</button><button type="button" class="btn btn-ghost btn-sm" onclick="manageWalkInIntake()">${icon('calendar',14)} Walk-in intake</button></div><button type="button" class="btn btn-primary btn-sm queue-call-next" onclick="handleCallNext()" ${!nextUp||mine.length>=2 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Call Next</button></div></div>
         <div class="card-pad">
           ${mine.length>=2?'<p class="queue-call-guidance">You have two active visitors. Finish, transfer, or mark one absent before calling another.</p>':''}
           ${mine.length ? mine.map(q => renderMyQueueCard(db, q)).join('') : `<div class="helper-empty" style="padding:30px 10px;">${icon('ticket', 30)}<p>${waiting.length && !nextUp ? 'Everyone waiting is scheduled for a later time.' : "You're not currently serving anyone. Click Call Next to bring up the next visit."}</p></div>`}
@@ -1168,7 +1168,7 @@ async function saveQueueRequirement(input) {
   const host=input.closest('.queue-requirements'),id=host.dataset.queueId,q=loadDB().queues.find(q=>q.id===id);
   if(!q||queueRequirementSaving.has(id))return;
   const checked=input.checked,index=input.dataset.index,identityCheck=host.querySelector('#pickupQueueIdType')?.value;
-  if(input.dataset.requirement==='Document claimed'&&checked&&!identityCheck){input.checked=false;toast(q.pickupIdentityVerified?'Select the ID checked.':'Verify the visitorâ€™s identity first.','err');return;}
+  if(input.dataset.requirement==='Document claimed'&&checked&&!identityCheck){input.checked=false;toast(q.pickupIdentityVerified?'Select the ID checked.':"Verify the visitor's identity first.",'err');return;}
   queueRequirementSaving.add(id);syncQueueRequirementControls(id);
   const hosts=()=>[...document.querySelectorAll('.queue-requirements')].filter(el=>el.dataset.queueId===id);
   for(const el of hosts()){el.querySelectorAll('input').forEach(field=>field.disabled=true);el.querySelector('[role="status"]').textContent='Saving...';}
@@ -2118,12 +2118,7 @@ function renderTxnTable() {
 }
 function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
 function positionKebabMenu(trigger,menu){
-  const anchor=trigger.getBoundingClientRect(),gutter=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
-  menu.style.left='0px';menu.style.top='0px';
-  const size=menu.getBoundingClientRect(),left=Math.min(Math.max(gutter,anchor.right-size.width),Math.max(gutter,viewportWidth-gutter-size.width));
-  const below=viewportHeight-gutter-anchor.bottom-gap,above=anchor.top-gap-gutter;
-  const top=size.height<=below?anchor.bottom+gap:size.height<=above?anchor.top-gap-size.height:above>below?Math.max(gutter,anchor.top-gap-size.height):Math.min(anchor.bottom+gap,viewportHeight-gutter-size.height);
-  menu.style.left=`${left}px`;menu.style.top=`${Math.max(gutter,top)}px`;
+  UniServeUX.positionActionMenu(trigger,menu);
 }
 function runTransactionDetailMenuAction(button){
   const id=button?.dataset.recordId,action=button?.dataset.action;if(!id||!action)return;
@@ -2410,11 +2405,11 @@ function renderFeedback(refreshEvaluations = false) {
   feedbackPage = Math.min(feedbackPage, pages);
   const start = (feedbackPage - 1) * FEEDBACK_PAGE_SIZE, visibleRows = rows.slice(start, start + FEEDBACK_PAGE_SIZE);
   document.getElementById('content').innerHTML = `
-    <div class="feedback-page-heading"><h2>Feedback</h2><div class="feedback-filter-tools"><span id="feedbackDateRange" class="feedback-date-range">${escapeHtml(feedbackRangeLabel(RANGES.fb))}</span><details class="staff-filter-popover feedback-filter-popover" ontoggle="if(this.open)syncFeedbackFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count" id="feedbackFilterCount"${RANGES.fb.from||RANGES.fb.to?'':' hidden'}>${RANGES.fb.from||RANGES.fb.to?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="feedbackDraftFrom" type="date" aria-label="From date" onchange="syncFeedbackDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="feedbackDraftTo" type="date" aria-label="To date" onchange="syncFeedbackDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetFeedbackFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyFeedbackFilters()">Apply</button></div></div></details></div></div>
+    <div class="feedback-page-heading"><h2>Feedback</h2><div class="feedback-filter-tools"><details class="staff-filter-popover feedback-filter-popover" ontoggle="if(this.open)syncFeedbackFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count" id="feedbackFilterCount"${RANGES.fb.from||RANGES.fb.to?'':' hidden'}>${RANGES.fb.from||RANGES.fb.to?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range <span class="feedback-date-range">${escapeHtml(feedbackRangeLabel(RANGES.fb))}</span></div><label class="staff-filter-field"><span>From</span><input id="feedbackDraftFrom" type="date" aria-label="From date" onchange="syncFeedbackDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="feedbackDraftTo" type="date" aria-label="To date" onchange="syncFeedbackDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetFeedbackFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyFeedbackFilters()">Apply</button></div></div></details></div></div>
     <div class="stat-grid feedback-summary-cards">
       <div class="stat-card"><div class="lbl">Responses</div><div class="val">${rows.length}</div></div>
       <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${avg}</div></div>
-      <div class="stat-card"><div class="lbl">Satisfied (4&ndash;5 stars)</div><div class="val">${rows.filter(q => q.feedback.rating >= 4).length}</div></div></div>
+      <div class="stat-card"><div class="lbl">Satisfied (4–5 stars)</div><div class="val">${rows.filter(q => q.feedback.rating >= 4).length}</div></div></div>
     <section class="card feedback-section"><div class="card-head"><div><h3>Visitor Feedback</h3></div></div>
       <div class="table-wrap"><table><thead><tr><th>#</th><th>Visit</th><th>Visitor</th><th>Service</th><th>Rating</th><th>Comment</th><th>Date</th></tr></thead>
       <tbody>${rows.length ? visibleRows.map((q, i) => {
@@ -2424,7 +2419,7 @@ function renderFeedback(refreshEvaluations = false) {
           <td class="fb-comment-cell">${locked ? '<span class="muted">Hidden</span>' : (q.feedback.comment ? feedbackCommentHtml(q.id, q.feedback.comment) : '<span class="muted">&mdash;</span>')}</td><td class="muted nw">${fmtDateTime(when(q))}</td></tr>`;
       }).join('') : '<tr class="empty-row"><td colspan="7">No feedback in this date range.</td></tr>'}</tbody></table></div>
       <div id="feedbackPagination" class="assignment-pagination" aria-label="Visitor feedback pages">${renderFeedbackPagination(rows.length, start, feedbackPage, pages)}</div></section>
-    <section class="feedback-evaluations-section" aria-labelledby="feedbackEvaluationsHeading"><h2 id="feedbackEvaluationsHeading">Service Evaluations</h2><div id="feedbackEvaluations" class="feedback-evaluations-content" aria-live="polite"><div class="card card-pad" role="status">Loading service evaluations…</div></div></section>`;
+    <section class="feedback-evaluations-section" aria-label="Service evaluations"><div id="feedbackEvaluations" class="feedback-evaluations-content" aria-live="polite"><div class="card card-pad" role="status">Loading service evaluations…</div></div></section>`;
   if (typeof renderServiceEvaluations === 'function') renderServiceEvaluations('feedbackEvaluations', {...RANGES.fb}, refreshEvaluations);
 }
 
@@ -2466,6 +2461,9 @@ function syncFeedbackDraftDateBounds(changed) {
 function resetFeedbackFilterDraft() {
   const from=document.getElementById('feedbackDraftFrom'),to=document.getElementById('feedbackDraftTo');
   if(from)from.value='';if(to)to.value='';syncFeedbackDraftDateBounds();
+  RANGES.fb={from:'',to:''};feedbackPage=1;
+  const popover=document.querySelector('.feedback-filter-popover');if(popover)popover.open=false;
+  renderFeedback();
 }
 
 function applyFeedbackFilters() {

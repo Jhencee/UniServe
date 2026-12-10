@@ -159,8 +159,7 @@ body .btn-primary:hover { background:var(--accent); }
 body .btn-ghost:hover { background:transparent; border-color:var(--border); }
 body .queue-intake-actions .btn:hover { background:var(--surface); border-color:var(--border); color:var(--text); }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
- body .btn:not(:disabled):not(.is-disabled):not(.system-back-link):not(.back-to-transactions):hover { transform:translateY(-1px); }
- body .btn:not(:disabled):not(.is-disabled):active { transform:translateY(0); }
+ body .btn:not(:disabled):not(.is-disabled):not(.system-back-link):not(.back-to-transactions):active { transform:none; }
 }
 body .field label { font-size:.78rem; font-weight:500; }
 body .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
@@ -248,14 +247,11 @@ body #content .analytics-dashboard :is(.card,.stat-card):hover {
 }
 
 /* Match Manage Services on whole-card actions across the portals. */
-body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]) { position:relative; overflow:hidden; }
+body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]) { position:relative; }
 body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]):focus-visible { border-color:var(--accent); outline:2px solid var(--accent); outline-offset:3px; }
 @media(hover:hover) and (prefers-reduced-motion:no-preference) {
- body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]) { transition:transform .15s ease,border-color .15s ease,box-shadow .15s ease; }
+ body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]) { transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease; }
  body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]):hover { transform:translateY(-2px); }
-}
-@media(prefers-reduced-motion:reduce) {
- body .svc-manage-card:hover, body :is(#visitorApp,#landing,#content) :is(.svc-card,.svc-manage-card,.svc-preview-card,.feat-card,.card,.stat-card,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"][tabindex],[onclick]):not(:disabled):not([aria-disabled="true"]):hover { transform:none; }
 }
 
 /* Center labels above verification code inputs across all verification modals. */
@@ -399,7 +395,38 @@ body #visitorApp :is(.visitor-hub-nav .nav-item,.svc-card):hover {
   box-shadow:none;
 }
 body #visitorApp :is(.visitor-hub-nav .nav-item,.svc-card)::before { display:none; }
-/* Availability checks should not make a card move when it becomes enabled. */
-body #visitorApp .entry-method-card:not(:disabled),
-body #visitorApp .entry-method-card:not(:disabled):hover { transform:none; transition:none; }
 body #visitorApp .visitor-section-bar .home-back-arrow { justify-content:flex-start; }
+
+/* Lift only dashboard/summary cards and card-shaped controls. Structural table and form panels stay fixed. */
+body #content .analytics-dashboard :is(.card,.stat-card):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)),
+body #content .stat-grid:not(.rpt-stat-grid) > .stat-card,
+body :is(#landing,#visitorApp,#content) :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"],[onclick]):not(:disabled):not([aria-disabled="true"]):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)) {
+ transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease;
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+ body #content .analytics-dashboard :is(.card,.stat-card):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)):not(:has(.staff-filter-popover[open],.kebab-menu:not([hidden]),.txn-detail-actions-trigger[aria-expanded="true"])):hover,
+ body #content .stat-grid:not(.rpt-stat-grid) > .stat-card:hover,
+ body :is(#landing,#visitorApp,#content) :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top,.visitor-hub-nav .nav-item):is(a[href],button,[role="button"],[onclick]):not(:disabled):not([aria-disabled="true"]):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)):not(:has(.staff-filter-popover[open],.kebab-menu:not([hidden]),.txn-detail-actions-trigger[aria-expanded="true"])):hover {
+  border-color:color-mix(in srgb,var(--accent) 28%,var(--border));
+  box-shadow:var(--shadow-lift,var(--shadow));
+  transform:translateY(-2px);
+  position:relative;
+  z-index:1;
+ }
+}
+@media (prefers-reduced-motion:reduce), (hover:none) {
+ body #content .analytics-dashboard :is(.card,.stat-card),
+ body #content .stat-grid:not(.rpt-stat-grid) > .stat-card,
+ body :is(#landing,#visitorApp,#content) :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top,.visitor-hub-nav .nav-item) { transition:none; }
+ body #content .analytics-dashboard :is(.card,.stat-card):hover,
+ body #content .stat-grid:not(.rpt-stat-grid) > .stat-card:hover,
+ body :is(#landing,#visitorApp,#content) :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top,.visitor-hub-nav .nav-item):hover { transform:none; }
+}
+@media (prefers-reduced-motion:reduce) {
+ body #landing :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top))),
+ body #visitorApp :is(.card,.stat-card,[class*="-card"],.svc-item):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item))),
+ body #content :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top))) { transition:none; }
+ body #landing :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top))):hover,
+ body #visitorApp :is(.card,.stat-card,[class*="-card"],.svc-item):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item))):hover,
+ body #content :is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top):not(:has(:is(.card,.stat-card,[class*="-card"],.svc-item,.step,.fb-top))):hover { transform:none; }
+}

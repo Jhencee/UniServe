@@ -83,9 +83,10 @@ function dashboardOperationalHtml(db, start, end, card) {
 function dashboardBarChart(rows, label = 'Bar chart', options = {}) {
   const safe = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const max = Math.max(1, Number(options.max) || 0, ...rows.map(r => r.count));
+  const denominator=Number(options.denominator)>0?Number(options.denominator):0;
   const shades = ['var(--dashboard-chart-1, #2563eb)','var(--dashboard-chart-2, #00b894)','var(--dashboard-chart-3, #e84d96)','var(--dashboard-chart-4, #f5b700)','var(--dashboard-chart-5, #f47721)','var(--dashboard-chart-6, #00a86b)','#8454e8','#00a6d6','#d94b4b','#76a820','#c54fba','#a87737','#4670a2','#52797c','#a95768','#7c70a5'];
   return '<div class="dashboard-bars" role="img" aria-label="' + safe(label) + '">' + rows.map((r, i) =>
-    '<div class="dashboard-bar-row"><span class="dashboard-bar-label" title="' + safe(r.label) + '">' + safe(r.label) + '</span><span class="dashboard-bar-track"><span class="dashboard-bar-fill" style="width:' + (r.count / max * 100).toFixed(1) + '%;background:' + shades[i % shades.length] + '"></span></span><strong>' + r.count + '</strong></div>'
+    '<div class="dashboard-bar-row"><span class="dashboard-bar-label" title="' + safe(r.label) + '">' + safe(r.label) + '</span><span class="dashboard-bar-track"><span class="dashboard-bar-fill" style="width:' + (r.count / max * 100).toFixed(1) + '%;background:' + safe(options.colors?.[i]||shades[i % shades.length]) + '"></span></span><strong>' + r.count + (denominator?'<small>'+Math.round(r.count/denominator*100)+'%</small>':'') + '</strong></div>'
   ).join('') + '</div>';
 }
 function dashboardChart(rows, type = 'donut', label = 'Chart', colors = null, options = {}) {
@@ -111,7 +112,8 @@ function dashboardChart(rows, type = 'donut', label = 'Chart', colors = null, op
       const arc = shape + ' fill="none" stroke="' + shades[index % shades.length] + '" stroke-width="16" stroke-linecap="butt"><title>' + safe(r.label) + ': ' + r.count + '</title>' + (length >= 99.999999 ? '</circle>' : '</path>');
       offset += length; return arc;
     }).join('');
-    return '<div class="dashboard-donut" role="img" aria-label="' + safe(label) + '"><svg viewBox="0 0 140 140"><circle cx="70" cy="70" r="50" fill="none" stroke="var(--border)" stroke-width="16"/>' + arcs + '<text x="70" y="69" text-anchor="middle" fill="var(--text)" font-size="23">' + total + '</text><text x="70" y="87" text-anchor="middle" fill="var(--text-soft)" font-size="10">Total</text></svg><div class="chart-legend">' + legend + '</div></div>';
+    const centerValue=options.centerValue===undefined?total:safe(options.centerValue),centerLabel=options.centerLabel===undefined?'Total':safe(options.centerLabel);
+    return '<div class="dashboard-donut" role="img" aria-label="' + safe(label) + '"><svg viewBox="0 0 140 140"><circle cx="70" cy="70" r="50" fill="none" stroke="var(--border)" stroke-width="16"/>' + arcs + '<text x="70" y="69" text-anchor="middle" fill="var(--text)" font-size="23">' + centerValue + '</text><text x="70" y="87" text-anchor="middle" fill="var(--text-soft)" font-size="10">' + centerLabel + '</text></svg><div class="chart-legend">' + legend + '</div></div>';
   }
   if (type === 'segments') return '<div class="dashboard-segments" role="group" aria-label="' + safe(label) + '"><div class="segment-track" role="group" aria-label="' + safe(label) + '">' + rows.map((r,i) => '<span tabindex="' + (r.count>0?'0':'-1') + '" role="img" aria-label="' + safe(r.label) + ': ' + r.count + '" title="' + safe(r.label) + ': ' + r.count + '" style="flex:' + Math.max(0,r.count) + ';background:' + shades[i % shades.length] + '"></span>').join('') + '</div><div class="chart-legend">' + legend + '</div></div>';
   const max = Math.max(1, Number(options.max) || 0, ...rows.map(r => r.count)), width = 480, step = 440 / Math.max(1, rows.length);

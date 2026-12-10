@@ -880,12 +880,7 @@ function printAuditReport() {
 
 function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false'));document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
 function positionKebabMenu(trigger,menu){
-  const anchor=trigger.getBoundingClientRect(),gutter=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
-  menu.style.left='0px';menu.style.top='0px';
-  const size=menu.getBoundingClientRect(),left=Math.min(Math.max(gutter,anchor.right-size.width),Math.max(gutter,viewportWidth-gutter-size.width));
-  const below=viewportHeight-gutter-anchor.bottom-gap,above=anchor.top-gap-gutter;
-  const top=size.height<=below?anchor.bottom+gap:size.height<=above?anchor.top-gap-size.height:above>below?Math.max(gutter,anchor.top-gap-size.height):Math.min(anchor.bottom+gap,viewportHeight-gutter-size.height);
-  menu.style.left=`${left}px`;menu.style.top=`${Math.max(gutter,top)}px`;
+  UniServeUX.positionActionMenu(trigger,menu);
 }
 function toggleKebab(ev, id) {
   ev.stopPropagation();

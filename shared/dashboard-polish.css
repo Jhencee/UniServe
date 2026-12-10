@@ -61,14 +61,16 @@ body #content .stat-card .dashboard-metric-symbol,
 body #content .stat-card .metric-icon { color:var(--accent); }
 
 /* Add quiet depth and motion to the two dashboard overviews. */
-body #content :is(.staff-overview,.system-overview).analytics-dashboard :is(.stat-card,.card) {
+body #content :is(.staff-overview,.system-overview).analytics-dashboard :is(.stat-card,.card):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)) {
  transition:box-shadow .2s ease, border-color .2s ease, transform .2s ease;
 }
 @media (hover:hover) {
- body #content :is(.staff-overview,.system-overview).analytics-dashboard :is(.stat-card,.card):hover {
+ body #content :is(.staff-overview,.system-overview).analytics-dashboard :is(.stat-card,.card):not(:has(table,form,.table-wrap,.table-container,.audit-search-toolbar,.staff-table-toolbar)):not(:has(.staff-filter-popover[open],.kebab-menu:not([hidden]))):hover {
   transform:translateY(-2px);
   border-color:color-mix(in srgb,var(--accent) 22%,var(--border));
-  box-shadow:0 8px 22px rgba(74,24,30,.08);
+  box-shadow:var(--shadow-lift,var(--shadow));
+  position:relative;
+  z-index:1;
  }
 }
 body #content :is(.staff-overview,.system-overview).analytics-dashboard .dashboard-bar-fill {
