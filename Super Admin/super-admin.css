@@ -953,6 +953,8 @@ td .pill {
   position: fixed;
   z-index: 60;
   min-width: 170px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -3823,6 +3825,7 @@ html[data-theme="dark"] .arta-status-badge.is-verified { border-color:rgba(74,22
 
 /* Shared report selector, actions, and date filters. */
 body #content .system-report-page > .system-report-controls { display:block; padding:16px 24px; border-bottom:1px solid var(--border); }
+body #content .system-report-page { overflow:visible; }
 body #content .system-report-toolbar-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; min-width:0; }
 body #content .system-report-type-select-container { grid-column:1; justify-self:stretch; width:100%; min-width:0; }
 body #content .system-report-type-select { display:block; box-sizing:border-box; width:100%; max-width:none; min-width:0; height:40px; margin:0; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text); font-family:var(--font-body); font-size:.8rem; }

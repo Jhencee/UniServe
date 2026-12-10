@@ -501,6 +501,7 @@ function renderSidebar() {
   if(typeof window.refreshSuperNotificationBadge==='function')window.refreshSuperNotificationBadge();
 }
 function navigate(key) {
+  UniServeUX.closeStaffPopovers?.();
   if (key === 'accessreview') key = 'users';
   if (!TITLES[key]) key = 'dashboard';
   state_view = key;
@@ -620,7 +621,7 @@ function setSystemReportDate(key,value){
 function syncSystemReportFilterDraft(){systemReportDraftRange={...systemReportRange};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value=systemReportDraftRange.from;if(to)to.value=systemReportDraftRange.to;}
 function resetSystemReportFilterDraft(){systemReportDraftRange={from:'',to:''};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value='';if(to)to.value='';}
 function applySystemReportFilters(){const from=document.getElementById('systemReportDraftFrom')?.value||'',to=document.getElementById('systemReportDraftTo')?.value||'';if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}systemReportRange={from,to};const popover=document.querySelector('.system-report-filter-popover');if(popover)popover.open=false;renderReports();}
-function selectSystemReport(value){if(!SYSTEM_REPORT_TYPES[value])return;systemReportType=value;renderReports();}
+function selectSystemReport(value){if(!SYSTEM_REPORT_TYPES[value])return;UniServeUX.closeStaffPopovers?.();systemReportType=value;renderReports();}
 function systemReportFilterPopoverHtml(){const active=Boolean(systemReportRange.from||systemReportRange.to);return `<details class="staff-filter-popover report-filter-popover system-report-filter-popover" ontoggle="if(this.open)syncSystemReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count"${active?'':' hidden'}>${active?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="systemReportDraftFrom" type="date" aria-label="Report start date"></label><label class="staff-filter-field"><span>To</span><input id="systemReportDraftTo" type="date" aria-label="Report end date"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetSystemReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applySystemReportFilters()">Apply</button></div></div></details>`;}
 function systemArtaReportFilters(){return {from:systemReportRange.from||null,to:systemReportRange.to||null};}
 window.isSystemArtaReportSelected=()=>systemReportType==='arta';
@@ -877,13 +878,14 @@ function printAuditReport() {
   saveDB(db);
 }
 
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); }
 function toggleKebab(ev, id) {
   ev.stopPropagation();
   const menu = document.getElementById('kebab_' + id), wasOpen = !!menu && !menu.hidden;
   closeKebabs();
   if (!menu || wasOpen) return;
   menu.hidden = false;
+  ev.currentTarget.setAttribute('aria-expanded','true');
   const b = ev.currentTarget.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
   menu.style.left = Math.max(8, b.right - w) + 'px';
   menu.style.top = (b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + 'px';

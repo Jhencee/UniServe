@@ -24,6 +24,7 @@
     const popup=document.createElement('section');popup.className='staff-notification-popover';popup.hidden=true;popup.setAttribute('aria-label','Notifications');controls.append(popup);
     inbox.setAttribute('aria-expanded','false');
     function close(){popup.hidden=true;inbox.setAttribute('aria-expanded','false');}
+    window.addEventListener('uniserve:staff-popovers-dismissed',close);
     function draw(){
       const prefs=notificationPreferences(),items=staffNotificationItems().filter(n=>{const p=notificationPreference(n,prefs);return !p.deleted&&!p.archived;});
       popup.innerHTML='<div class="staff-popover-head"><strong>Notifications</strong><button type="button" data-mark-all>Mark all as read</button></div><div class="staff-popover-list"></div><button type="button" class="staff-popover-all">See all notifications</button>';

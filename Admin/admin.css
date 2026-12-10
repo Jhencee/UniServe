@@ -3409,6 +3409,18 @@ html[data-theme="dark"] .profile-avatar {
   }
 }
 
+/* Receipt history uses a full-width vertical reading order inside the staff modal. */
+#activeModal > .modal:has(.receipt-history,#canonicalReceiptKind) { box-sizing:border-box; width:min(720px,calc(100vw - 32px)); max-width:720px; max-height:calc(100dvh - 32px); }
+#activeModal .receipt-history { margin:0 0 18px; padding:14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-2); }
+#activeModal .receipt-history h4 { margin:0 0 10px; color:var(--text); font-size:.82rem; font-weight:600; }
+#activeModal .receipt-history-list { display:grid; gap:10px; }
+#activeModal .receipt-history-entry { display:grid; gap:4px; min-width:0; padding:12px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); }
+#activeModal .receipt-history-event { color:var(--text); font-size:.8rem; font-weight:600; }
+#activeModal .receipt-history-service,#activeModal .receipt-history-time { color:var(--text-soft); font-size:.74rem; line-height:1.45; overflow-wrap:anywhere; }
+#activeModal .receipt-history-evidence { margin-top:3px; color:var(--text-soft); font-size:.74rem; line-height:1.5; }
+#activeModal .receipt-history-evidence p { margin:3px 0 0; color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:600px) { #activeModal > .modal:has(.receipt-history,#canonicalReceiptKind) { width:calc(100vw - 24px); max-height:calc(100dvh - 24px); } }
+
 .reports-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 20px; }
 .reports-controls .reports-heading { grid-column:2; grid-row:1; }
 .reports-controls h3 { margin:0; font-size:.9rem; }
@@ -4419,6 +4431,8 @@ body #content .service-report-filters { grid-template-columns:repeat(2,minmax(0,
 @media screen {
  body #content .reports-page { overflow:visible; }
  body #content .reports-page .report-type-content { overflow:visible; }
+  body #content .reports-overview .reports-columns > .card,
+  body #content .reports-page .reports-native-section { overflow:visible; }
  body #content .reports-page .report-type-content > .reports-section-head { position:relative; z-index:20; padding:0 0 8px; }
  body #content .reports-page .reports-summary-card > .card-head.reports-section-head { position:relative; z-index:20; }
  body #content .reports-page .reports-section-head > .report-filter-popover { z-index:24; }

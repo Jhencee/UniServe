@@ -284,6 +284,86 @@
   root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
     ensureConnectionManager();
+    const resetStaffFilterPanel=details=>{
+      const panel=details?.querySelector('.staff-filter-panel');
+      if(!panel)return;
+      panel.style.position='';panel.style.left='';panel.style.right='';panel.style.top='';panel.style.zIndex='';
+      panel.style.maxHeight='';panel.removeAttribute('data-ux-positioned');
+    };
+    const closeStaffPopoverSet=(restoreFocus=false)=>{
+      const focusTarget=document.querySelector('.staff-filter-popover[open] > summary, .kebab-btn[aria-expanded="true"], .txn-detail-actions-trigger[aria-expanded="true"], #artaReadinessTrigger[aria-expanded="true"]');
+      document.querySelectorAll('.staff-filter-popover[open]').forEach(details=>{details.open=false;details.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(details);});
+      root.closeKebabs?.();
+      if(document.getElementById('artaReadinessTrigger')?.getAttribute('aria-expanded')==='true')root.setArtaReadinessPopover?.(false);
+      document.querySelectorAll('.ux-secondary-actions[open]').forEach(details=>{details.open=false;});
+      root.dispatchEvent(new Event('uniserve:staff-popovers-dismissed'));
+      if(restoreFocus&&focusTarget?.isConnected)focusTarget.focus();
+    };
+    const positionStaffFilterPanel=details=>{
+      const summary=details?.querySelector(':scope > summary'),panel=details?.querySelector('.staff-filter-panel');
+      if(!details?.open||!summary||!panel)return;
+      panel.style.position='fixed';panel.style.left='12px';panel.style.right='auto';panel.style.top='12px';panel.style.zIndex='2000';panel.dataset.uxPositioned='true';
+      const anchor=summary.getBoundingClientRect(),size=panel.getBoundingClientRect(),margin=12;
+      const width=Math.min(size.width,Math.max(220,innerWidth-margin*2));
+      const left=Math.max(margin,Math.min(anchor.right-width,innerWidth-width-margin));
+      const below=innerHeight-anchor.bottom-8,above=anchor.top-8;
+      const top=below>=Math.min(size.height,innerHeight*.72)||below>=above?anchor.bottom+8:Math.max(margin,anchor.top-Math.min(size.height,innerHeight*.72)-8);
+      panel.style.left=`${left}px`;panel.style.top=`${Math.min(top,innerHeight-margin)}px`;
+      if(size.width>innerWidth-margin*2)panel.style.width=`calc(100vw - ${margin*2}px)`;
+    };
+    root.UniServeUX.closeStaffPopovers=closeStaffPopoverSet;
+    document.addEventListener('click',event=>{
+      const summary=event.target.closest?.('.staff-filter-popover > summary');
+      const details=summary?.parentElement;
+      if(summary){
+        document.querySelectorAll('.staff-filter-popover[open]').forEach(open=>{if(open!==details){open.open=false;open.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(open);}});
+        root.closeKebabs?.();
+        if(document.getElementById('artaReadinessTrigger')?.getAttribute('aria-expanded')==='true')root.setArtaReadinessPopover?.(false);
+        requestAnimationFrame(()=>{if(details?.open){summary.setAttribute('aria-expanded','true');positionStaffFilterPanel(details);}else{summary.setAttribute('aria-expanded','false');resetStaffFilterPanel(details);}});
+        return;
+      }
+      const secondarySummary=event.target.closest?.('.ux-secondary-actions > summary');
+      if(secondarySummary){
+        document.querySelectorAll('.ux-secondary-actions[open]').forEach(open=>{if(open!==secondarySummary.parentElement)open.open=false;});
+        document.querySelectorAll('.staff-filter-popover[open]').forEach(open=>{open.open=false;open.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(open);});
+        root.closeKebabs?.();
+        return;
+      }
+      if(event.target.closest?.('.kebab-btn, .txn-detail-actions-trigger, #artaReadinessTrigger')){
+        document.querySelectorAll('.staff-filter-popover[open]').forEach(open=>{open.open=false;open.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(open);});
+        document.querySelectorAll('.ux-secondary-actions[open]').forEach(open=>{open.open=false;});
+        if(event.target.closest?.('#artaReadinessTrigger'))root.closeKebabs?.();
+        return;
+      }
+      document.querySelectorAll('.staff-filter-popover[open]').forEach(open=>{if(!open.contains(event.target)){open.open=false;open.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(open);}});
+      const readiness=document.getElementById('artaReadinessPopover'),readinessTrigger=document.getElementById('artaReadinessTrigger');
+      if(readiness&&!readiness.hidden&&!readiness.contains(event.target)&&!readinessTrigger?.contains(event.target))root.setArtaReadinessPopover?.(false);
+      document.querySelectorAll('.ux-secondary-actions[open]').forEach(open=>{if(!open.contains(event.target))open.open=false;});
+    },true);
+    document.addEventListener('keydown',event=>{
+      if(event.key!=='Escape')return;
+      const modal=document.getElementById('activeModal');
+      const openInside=selector=>[...document.querySelectorAll(selector)].find(node=>!modal||modal.contains(node));
+      const hasOpen=openInside('.staff-filter-popover[open],.kebab-menu:not([hidden]),.txn-detail-actions-trigger[aria-expanded="true"],#artaReadinessTrigger[aria-expanded="true"],.ux-secondary-actions[open]');
+      if(!hasOpen)return;
+      event.preventDefault();event.stopPropagation();
+      if(!modal){closeStaffPopoverSet(true);return;}
+      const menu=hasOpen.matches('.kebab-menu')?hasOpen:hasOpen.matches('.txn-detail-actions-trigger')?hasOpen.parentElement?.querySelector('.kebab-menu:not([hidden])'):null;
+      const trigger=hasOpen.matches('.staff-filter-popover')?hasOpen.querySelector(':scope > summary'):menu?(document.querySelector(`[aria-controls="${menu.id}"]`)||hasOpen.parentElement?.querySelector('.kebab-btn,.txn-detail-actions-trigger')):hasOpen.matches('.ux-secondary-actions')?hasOpen.querySelector(':scope > summary'):hasOpen;
+      if(hasOpen.matches('.staff-filter-popover')){hasOpen.open=false;hasOpen.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(hasOpen);}
+      else if(hasOpen.matches('.ux-secondary-actions'))hasOpen.open=false;
+      else if(menu){menu.hidden=true;trigger?.setAttribute('aria-expanded','false');}
+      else if(hasOpen.id==='artaReadinessTrigger')root.setArtaReadinessPopover?.(false);
+      trigger?.focus();
+    },true);
+    window.addEventListener('resize',()=>document.querySelectorAll('.staff-filter-popover[open]').forEach(positionStaffFilterPanel));
+    window.addEventListener('scroll',()=>{if(document.querySelector('.staff-filter-popover[open]'))closeStaffPopoverSet(false);});
+    const popoverObserver=new MutationObserver(()=>document.querySelectorAll('.staff-filter-popover').forEach(details=>{
+      const summary=details.querySelector(':scope > summary');summary?.setAttribute('aria-expanded',String(details.open));
+      if(details.dataset.uxDismissBound)return;details.dataset.uxDismissBound='true';
+      details.addEventListener('toggle',()=>{summary?.setAttribute('aria-expanded',String(details.open));if(details.open)positionStaffFilterPanel(details);else resetStaffFilterPanel(details);});
+    }));
+    popoverObserver.observe(document.documentElement,{childList:true,subtree:true});
     let focusedBeforeModal=null,currentModal=null;
     document.addEventListener('click',()=>{if(!document.getElementById('activeModal'))focusedBeforeModal=document.activeElement;},true);
     document.addEventListener('click',event=>{const details=event.target.closest('.ux-secondary-actions');if(details&&event.target.closest('button'))details.open=false;},true);
