@@ -878,7 +878,15 @@ function printAuditReport() {
   saveDB(db);
 }
 
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false'));document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
+function positionKebabMenu(trigger,menu){
+  const anchor=trigger.getBoundingClientRect(),gutter=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
+  menu.style.left='0px';menu.style.top='0px';
+  const size=menu.getBoundingClientRect(),left=Math.min(Math.max(gutter,anchor.right-size.width),Math.max(gutter,viewportWidth-gutter-size.width));
+  const below=viewportHeight-gutter-anchor.bottom-gap,above=anchor.top-gap-gutter;
+  const top=size.height<=below?anchor.bottom+gap:size.height<=above?anchor.top-gap-size.height:above>below?Math.max(gutter,anchor.top-gap-size.height):Math.min(anchor.bottom+gap,viewportHeight-gutter-size.height);
+  menu.style.left=`${left}px`;menu.style.top=`${Math.max(gutter,top)}px`;
+}
 function toggleKebab(ev, id) {
   ev.stopPropagation();
   const menu = document.getElementById('kebab_' + id), wasOpen = !!menu && !menu.hidden;
@@ -886,9 +894,8 @@ function toggleKebab(ev, id) {
   if (!menu || wasOpen) return;
   menu.hidden = false;
   ev.currentTarget.setAttribute('aria-expanded','true');
-  const b = ev.currentTarget.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
-  menu.style.left = Math.max(8, b.right - w) + 'px';
-  menu.style.top = (b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + 'px';
+  if(ev.currentTarget.hasAttribute('title')){ev.currentTarget.dataset.kebabTitle=ev.currentTarget.getAttribute('title');ev.currentTarget.removeAttribute('title');}
+  positionKebabMenu(ev.currentTarget,menu);
 }
 document.addEventListener('click', closeKebabs);
 window.addEventListener('scroll', closeKebabs, true);

@@ -344,15 +344,16 @@
       if(event.key!=='Escape')return;
       const modal=document.getElementById('activeModal');
       const openInside=selector=>[...document.querySelectorAll(selector)].find(node=>!modal||modal.contains(node));
-      const hasOpen=openInside('.staff-filter-popover[open],.kebab-menu:not([hidden]),.txn-detail-actions-trigger[aria-expanded="true"],#artaReadinessTrigger[aria-expanded="true"],.ux-secondary-actions[open]');
+      const hasOpen=document.querySelector('.kebab-menu:not([hidden])')||openInside('.staff-filter-popover[open],.txn-detail-actions-trigger[aria-expanded="true"],#artaReadinessTrigger[aria-expanded="true"],.ux-secondary-actions[open]');
       if(!hasOpen)return;
       event.preventDefault();event.stopPropagation();
-      if(!modal){closeStaffPopoverSet(true);return;}
       const menu=hasOpen.matches('.kebab-menu')?hasOpen:hasOpen.matches('.txn-detail-actions-trigger')?hasOpen.parentElement?.querySelector('.kebab-menu:not([hidden])'):null;
       const trigger=hasOpen.matches('.staff-filter-popover')?hasOpen.querySelector(':scope > summary'):menu?(document.querySelector(`[aria-controls="${menu.id}"]`)||hasOpen.parentElement?.querySelector('.kebab-btn,.txn-detail-actions-trigger')):hasOpen.matches('.ux-secondary-actions')?hasOpen.querySelector(':scope > summary'):hasOpen;
+      if(!modal&&menu){root.closeKebabs?.();trigger?.focus();return;}
+      if(!modal){closeStaffPopoverSet(true);return;}
       if(hasOpen.matches('.staff-filter-popover')){hasOpen.open=false;hasOpen.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(hasOpen);}
       else if(hasOpen.matches('.ux-secondary-actions'))hasOpen.open=false;
-      else if(menu){menu.hidden=true;trigger?.setAttribute('aria-expanded','false');}
+      else if(menu){root.closeKebabs?.();}
       else if(hasOpen.id==='artaReadinessTrigger')root.setArtaReadinessPopover?.(false);
       trigger?.focus();
     },true);

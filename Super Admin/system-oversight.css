@@ -822,7 +822,6 @@ body #content .system-overview.super-dashboard .super-security-grid > #artaCurre
 .backup-history-content .table-wrap small { display:block; margin-top:2px; color:var(--text-soft); }
 .backup-date-main { display:block; white-space:nowrap; }
 .backup-row-actions { position:relative; display:flex; align-items:center; justify-content:center; }
-.backup-row-actions .kebab-menu { top:auto; right:0; left:auto; }
 .backup-row-actions .kebab-btn { display:inline-flex; align-items:center; justify-content:center; }
 .backup-details-list { margin:0; }
 .backup-details-list > div { display:grid; grid-template-columns:minmax(130px,.7fr) minmax(0,1.3fr); gap:14px; padding:9px 0; border-bottom:1px solid var(--border); font-size:.77rem; line-height:1.5; }

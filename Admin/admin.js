@@ -2116,7 +2116,15 @@ function renderTxnTable() {
   const pagination=document.getElementById('txnPagination');if(pagination)pagination.innerHTML=count?`<span>${start+1}–${Math.min(start+TXN_PAGE_SIZE,count)} of ${count} records</span><div><button type="button" class="pagination-icon-button" ${txnPage<=1?'disabled':''} onclick="changeTxnPage(${txnPage-1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${txnPage} / ${pages}</span><button type="button" class="pagination-icon-button" ${txnPage>=pages?'disabled':''} onclick="changeTxnPage(${txnPage+1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`:`<span>0 records</span>`;
   updateTxnFilterCount();
 }
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
+function positionKebabMenu(trigger,menu){
+  const anchor=trigger.getBoundingClientRect(),gutter=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
+  menu.style.left='0px';menu.style.top='0px';
+  const size=menu.getBoundingClientRect(),left=Math.min(Math.max(gutter,anchor.right-size.width),Math.max(gutter,viewportWidth-gutter-size.width));
+  const below=viewportHeight-gutter-anchor.bottom-gap,above=anchor.top-gap-gutter;
+  const top=size.height<=below?anchor.bottom+gap:size.height<=above?anchor.top-gap-size.height:above>below?Math.max(gutter,anchor.top-gap-size.height):Math.min(anchor.bottom+gap,viewportHeight-gutter-size.height);
+  menu.style.left=`${left}px`;menu.style.top=`${Math.max(gutter,top)}px`;
+}
 function runTransactionDetailMenuAction(button){
   const id=button?.dataset.recordId,action=button?.dataset.action;if(!id||!action)return;
   closeKebabs();
@@ -2130,9 +2138,8 @@ function toggleKebab(ev, id) {
   if (!menu || wasOpen) return;
   menu.hidden = false;
   trigger.setAttribute('aria-expanded','true');
-  const b = ev.currentTarget.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
-  menu.style.left = Math.max(8, b.right - w) + 'px';
-  menu.style.top = (b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + 'px';
+  if(trigger.hasAttribute('title')){trigger.dataset.kebabTitle=trigger.getAttribute('title');trigger.removeAttribute('title');}
+  positionKebabMenu(trigger,menu);
 }
 document.addEventListener('click', closeKebabs);
 window.addEventListener('scroll', closeKebabs, true);
