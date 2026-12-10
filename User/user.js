@@ -22,7 +22,8 @@ const VISITOR_TYPES = [
   { t: 'Guest', ic: 'users', sub: 'Visiting the campus' },
 ];
 const GUEST_CLASSES = [
-  { t: 'Parent/Guardian', ic: 'users', sub: 'Parent or guardian of a PUP student' },
+  { t: 'Parent/Guardian of a Student', ic: 'users', sub: 'Parent or guardian of a PUP student' },
+  { t: 'Alumni', ic: 'cap', sub: 'PUP graduate or former student' },
   { t: 'Senior Citizen', ic: 'idcard', sub: 'Senior citizen visitor' },
 ];
 const VALID_ID_TYPES = [
@@ -572,7 +573,7 @@ function requireVisitorTerms(prefix) {
 }
 
 function isSeniorFromClassification(type, guestClass) { return type === 'Guest' && guestClass === 'Senior Citizen'; }
-function visitorTypeLabel(type, guestClass) { return guestClass ? `${type} (${guestClass})` : type; }
+function visitorTypeLabel(type, guestClass) { const label=guestClass==='Parent/Guardian'?'Parent/Guardian of a Student':guestClass;return label ? `${type} (${label})` : type; }
 function idTypeSelectHtml(id) {
   return `<select id="${id}"><option value="" disabled selected>Select ID type</option>${VALID_ID_TYPES.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>`;
 }
@@ -605,6 +606,7 @@ let visitorNavigationVersion = 0;
 let visitStep = sessionStorage.getItem('oss_visitStep') || 'pick';
 let visitVisitorType = sessionStorage.getItem('oss_visitVisitorType') || 'Student';
 let visitGuestClass = sessionStorage.getItem('oss_visitGuestClass') || null;
+if(visitGuestClass==='Parent/Guardian')visitGuestClass='Parent/Guardian of a Student';
 let visitSelectedService = (() => {
   try { const k = JSON.parse(sessionStorage.getItem('oss_visitSelectedService') || 'null'); const key = k && typeof k === 'object' ? k.key : k; return key ? findService(loadDB(), key) || null : null; }
   catch (e) { return null; }

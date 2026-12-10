@@ -37,7 +37,7 @@ class QueueData {
    $allowed=CaseAccess::canView($u,$caseId);
   }else $allowed=($q['status']??'')!=='Completed'&&CaseAccess::canView($u,CaseAccess::queueCaseId($q));
   if(!$allowed&&$queueIntake&&CaseAccess::activeQueue($q)){
-   $visible=array_intersect_key($q,array_flip(['id','visitId','number','prefix','seq','status','source','serviceKey','serviceLabel','visitorType','name','isSenior','isPWD','possibleDuplicate','scheduledAt','appointmentId','transactionId','pickupTransactionId','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','requirementChecks','pickupIdentityVerified','pickupClaimed','returnPlan','shared']));
+   $visible=array_intersect_key($q,array_flip(['id','visitId','number','prefix','seq','status','source','serviceKey','serviceLabel','visitorType','guestClass','name','isSenior','isPWD','possibleDuplicate','scheduledAt','appointmentId','transactionId','pickupTransactionId','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','requirementChecks','pickupIdentityVerified','pickupClaimed','returnPlan','shared']));
    return $visible+['requirementReadiness'=>self::requirements($q)];
   }
   if(!$allowed)$q=array_intersect_key($q,array_flip(['id','visitId','number','status','caseStatus','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','recalledAt','recallCount','assignedAdminId','assignedAdminName','transactionId','pickupTransactionId','appointmentId','visitorLogId','isSenior','isPWD','shared']))+['name'=>'Restricted record','restricted'=>true];
