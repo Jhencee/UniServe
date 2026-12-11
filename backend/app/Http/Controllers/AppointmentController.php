@@ -125,6 +125,11 @@ class AppointmentController extends Controller {
   }unset($file);
   DB::transaction(function()use($u,$key,$d,$before){
   $existing=DB::table('service_catalog')->where('key',$key)->lockForUpdate()->first();$old=$existing?json_decode($existing->payload,true):[];
+  if($before&&!$d['confidential']){
+   $hasHistory=DB::table('shared_appointments')->where('service_key',$key)->exists();
+   if(!$hasHistory)foreach(DB::table('shared_transactions')->get(['payload']) as $row){$transaction=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);if(($transaction['service']??'')===$key){$hasHistory=true;break;}}
+   abort_if($hasHistory,409,'Confidentiality cannot be removed while records exist for this service.');
+  }
   if(array_key_exists('arta',$old))$d['arta']=$old['arta'];
   if(!array_key_exists('examples',$d))$d['examples']=$old['examples']??[];
   foreach(['templates','examples'] as $field)foreach($d[$field]??[] as $index=>$file)if(!isset($file['visitType'])){ $previous=collect($old[$field]??[])->first(fn($item)=>($item['name']??null)===($file['name']??null));$d[$field][$index]['visitType']=$previous['visitType']??'both'; }
