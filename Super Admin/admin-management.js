@@ -99,12 +99,33 @@ function adminAccountSummary(user,status,statusClass='') {
 }
 function openConfidentialManagement(id) {
   const user=accountById(id);if(!user)return;
-  openModal('Confidential access',`<div class="conf-access-form">${adminAccountSummary(user,user.confidentialAccess?'Authorized':'No access',user.confidentialAccess?'is-positive':'')}</div>`,[
+  openModal('Confidential access',`<div class="conf-access-form">${adminAccountSummary(user,user.confidentialAccess?'Authorized':'No access',user.confidentialAccess?'is-positive':'')}
+    <div class="field"><label class="service-confidentiality-permission-check" for="mManageServiceConfidentiality"><input id="mManageServiceConfidentiality" type="checkbox" data-saved="${user.manageServiceConfidentiality===true}" ${user.manageServiceConfidentiality===true?'checked':''} onchange="showServiceConfidentialityPermissionChange()"><span>Manage Service Confidentiality</span></label><p class="field-hint">Allows changes to service confidentiality settings. It does not grant confidential case or file access.</p></div>
+    <div class="field" id="serviceConfidentialityPermissionChange" hidden><label for="mManageServiceConfidentialityReason">Reason for permission change</label><textarea id="mManageServiceConfidentialityReason" maxlength="500" placeholder="Explain why this permission is being granted or revoked."></textarea><label for="mManageServiceConfidentialityPassword">Confirm with Super Admin password</label><input id="mManageServiceConfidentialityPassword" type="password" autocomplete="current-password"></div>
+  </div>`,[
     {label:'Close',cls:'btn-ghost',action:closeModal},
+    {label:'Save permission',cls:'btn-primary',action:()=>applyServiceConfidentialityPermission(id)},
     {label:'Review requests',cls:'btn-ghost',action:()=>openConfidentialRequests(id)},
     ...(user.confidentialAccess?[{label:'Remove access',cls:'btn-ghost',action:()=>openConfAccessModal(id)}]:[]),
     ...(user.active?[{label:'Assign case',cls:'btn-primary',action:()=>openConfidentialAssignment(id)}]:[])
   ]);
+}
+function showServiceConfidentialityPermissionChange() {
+  const input=document.getElementById('mManageServiceConfidentiality'),fields=document.getElementById('serviceConfidentialityPermissionChange');
+  if(input&&fields)fields.hidden=String(input.checked)===input.dataset.saved;
+}
+async function applyServiceConfidentialityPermission(id) {
+  const user=accountById(id),input=document.getElementById('mManageServiceConfidentiality');if(!user||!input)return;
+  const allowed=input.checked,saved=user.manageServiceConfidentiality===true;
+  if(allowed===saved)return;
+  const reason=document.getElementById('mManageServiceConfidentialityReason').value.trim(),password=document.getElementById('mManageServiceConfidentialityPassword').value;
+  if(reason.length<5){toast('Enter a reason of at least 5 characters.','err');document.getElementById('mManageServiceConfidentialityReason').focus();return;}
+  if(!password){toast('Enter your Super Admin password to confirm this change.','err');document.getElementById('mManageServiceConfidentialityPassword').focus();return;}
+  try{
+    const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/password/confirm',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},body:JSON.stringify({password})});
+    const result=await response.json();if(!response.ok||result.confirmed!==true)throw Error(result.message||'Incorrect Super Admin password.');
+  }catch(error){toast(escapeHtml(error instanceof TypeError?'Cannot connect to UniServe. Check your connection and try again.':error.message),'err');return;}
+  return saveAdminAction(id,{manageServiceConfidentiality:allowed,manageServiceConfidentialityReason:reason},`${allowed?'Granted':'Revoked'} Manage Service Confidentiality for ${user.fullName}: ${reason}`);
 }
 async function confidentialRequest(path='',method='GET',data) {
   const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/confidential'+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},...(data?{body:JSON.stringify(data)}:{})});

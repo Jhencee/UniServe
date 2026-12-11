@@ -126,6 +126,7 @@ function migrateDashEntities(db) {
 function migrateConfidentialAccess(db) {
   let changed = false;
   (db.users || []).forEach(u => { if (u.confidentialAccess == null) { u.confidentialAccess = (u.id === 'u2'); changed = true; } });
+  (db.users || []).forEach(u => { if (u.manageServiceConfidentiality == null) { u.manageServiceConfidentiality = false; changed = true; } });
   return changed;
 }
 

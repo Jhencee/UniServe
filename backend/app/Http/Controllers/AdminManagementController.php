@@ -25,7 +25,7 @@ class AdminManagementController extends Controller
         if ($request->isMethod('get')) {
             return response()->json(['users' => DB::table('staff_users')->whereIn('role', ['ADMIN', 'SUPER_ADMIN'])->orderBy('full_name')->get()->map(fn ($user) => $this->present($user))]);
         }
-        if (!$request->isMethod('get') && ($request->isMethod('delete') || $request->hasAny(['password','active','confidentialAccess','confidentialApprover','artaImmediateSupervisor','artaAgencyHead']))) \App\Support\StaffSessions::requireConfirmation($request);
+        if (!$request->isMethod('get') && ($request->isMethod('delete') || $request->hasAny(['password','active','confidentialAccess','manageServiceConfidentiality','confidentialApprover','artaImmediateSupervisor','artaAgencyHead']))) \App\Support\StaffSessions::requireConfirmation($request);
         if ($id !== null) {
             abort_unless((clone $query)->where('id', $id)->exists(), 404, 'Admin account not found.');
         }
@@ -69,6 +69,8 @@ class AdminManagementController extends Controller
             'password' => [$creating ? 'required' : 'sometimes', 'required', ...\App\Support\AccountPassword::rules()],
             'active' => ['sometimes', 'boolean'],
             'confidentialAccess' => ['sometimes', 'boolean'],
+            'manageServiceConfidentiality' => $creating ? ['prohibited'] : ['sometimes', 'boolean'],
+            'manageServiceConfidentialityReason' => ['required_with:manageServiceConfidentiality', 'string', 'min:5', 'max:500'],
             'confidentialApprover' => ['prohibited'],
             'artaImmediateSupervisor' => ['sometimes','boolean'],
             'artaAgencyHead' => ['sometimes','boolean'],
@@ -84,7 +86,7 @@ class AdminManagementController extends Controller
             if(!empty($data['artaImmediateSupervisor'])||!empty($data['artaAgencyHead']))abort_if(mb_strlen(trim($data['artaAuthorityDesignation']??''))<3||mb_strlen(trim($data['artaAuthorityReference']??''))<8,422,'Enter the official authority designation and reference.');
         }
         $values = [];
-        foreach (['fullName' => 'full_name', 'email' => 'email', 'active' => 'is_active', 'confidentialAccess' => 'confidential_access','artaImmediateSupervisor'=>'arta_immediate_supervisor','artaAgencyHead'=>'arta_agency_head','artaAuthorityDesignation'=>'arta_authority_designation','artaAuthorityReference'=>'arta_authority_reference'] as $key => $column) {
+        foreach (['fullName' => 'full_name', 'email' => 'email', 'active' => 'is_active', 'confidentialAccess' => 'confidential_access', 'manageServiceConfidentiality' => 'manage_service_confidentiality','artaImmediateSupervisor'=>'arta_immediate_supervisor','artaAgencyHead'=>'arta_agency_head','artaAuthorityDesignation'=>'arta_authority_designation','artaAuthorityReference'=>'arta_authority_reference'] as $key => $column) {
             if (array_key_exists($key, $data)) {
                 if(in_array($key,['artaAuthorityDesignation','artaAuthorityReference'],true)&&$data[$key]===null)continue;
                 $values[$column] = $data[$key];
@@ -98,6 +100,7 @@ class AdminManagementController extends Controller
         if (($data['confidentialAccess'] ?? null) === false) $values['confidential_approver'] = false;
         if($id && (array_key_exists('artaImmediateSupervisor',$data)||array_key_exists('artaAgencyHead',$data))) {$values['arta_authority_recorded_by']=$actor->id;$values['arta_authority_recorded_at']=now();\App\Support\SystemAudit::record($actor,'Accounts','Updated ARTA authority designation',$id,[['field'=>'Immediate supervisor','from'=>'','to'=>!empty($data['artaImmediateSupervisor'])?'authorized':'not authorized'],['field'=>'Agency head','from'=>'','to'=>!empty($data['artaAgencyHead'])?'authorized':'not authorized']]);}
         if ($creating) {
+            $values['manage_service_confidentiality'] = false;
             $id = 'u'.bin2hex(random_bytes(8));
             $values['username'] = \App\Support\StaffAuth::internalUsername($data['email']);
             $expires=now()->addHours(24);
@@ -159,6 +162,7 @@ class AdminManagementController extends Controller
             'artaImmediateSupervisor'=>(bool)($user->arta_immediate_supervisor??false),'artaAgencyHead'=>(bool)($user->arta_agency_head??false),
             'artaAuthorityDesignation'=>$user->arta_authority_designation??null,'artaAuthorityReference'=>$user->arta_authority_reference??null,
             'confidentialAccess' => (bool) $user->confidential_access,
+            'manageServiceConfidentiality' => (bool) ($user->manage_service_confidentiality ?? false),
             'confidentialApprover' => false];
     }
 }

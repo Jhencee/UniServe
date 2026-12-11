@@ -12,6 +12,13 @@ use Illuminate\Support\Facades\Hash;
 
 class StaffLoginController extends Controller
 {
+    public function serviceConfidentialityPermission(Request $request): JsonResponse
+    {
+        $user = StaffAuth::user($request, 'ADMIN');
+        return response()->json(['manageServiceConfidentiality' => (bool) ($user->manage_service_confidentiality ?? false)])
+            ->header('Cache-Control', 'no-store');
+    }
+
     public function confirmPassword(Request $request): JsonResponse
     {
         $user=StaffAuth::user($request);

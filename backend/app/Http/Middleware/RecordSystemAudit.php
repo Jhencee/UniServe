@@ -49,7 +49,8 @@ class RecordSystemAudit
         // Never copy request bodies: credentials, contact information and attachments are excluded.
         $changes = [];
         if($beforeAccount&&isset($body['user'])){
-            foreach(['fullName'=>'full_name','username'=>'username','active'=>'is_active','confidentialAccess'=>'confidential_access','confidentialApprover'=>'confidential_approver'] as $field=>$column){if(array_key_exists($field,$body['user'])&&($beforeAccount->$column??null)!=$body['user'][$field])$changes[]=['field'=>ucwords(preg_replace('/([A-Z])/',' $1',$field)),'from'=>is_bool($body['user'][$field])?($beforeAccount->$column?'Yes':'No'):(string)($beforeAccount->$column??''),'to'=>is_bool($body['user'][$field])?($body['user'][$field]?'Yes':'No'):(string)$body['user'][$field]];}
+            foreach(['fullName'=>'full_name','username'=>'username','active'=>'is_active','confidentialAccess'=>'confidential_access','manageServiceConfidentiality'=>'manage_service_confidentiality','confidentialApprover'=>'confidential_approver'] as $field=>$column){if(array_key_exists($field,$body['user'])&&($beforeAccount->$column??null)!=$body['user'][$field])$changes[]=['field'=>ucwords(preg_replace('/([A-Z])/',' $1',$field)),'from'=>is_bool($body['user'][$field])?($beforeAccount->$column?'Yes':'No'):(string)($beforeAccount->$column??''),'to'=>is_bool($body['user'][$field])?($body['user'][$field]?'Yes':'No'):(string)$body['user'][$field]];}
+            if(array_key_exists('manageServiceConfidentiality',$body['user'])&&(bool)($beforeAccount->manage_service_confidentiality??false)!==(bool)$body['user']['manageServiceConfidentiality']&&$request->filled('manageServiceConfidentialityReason'))$changes[]=['field'=>'Permission change reason','from'=>'','to'=>trim((string)$request->input('manageServiceConfidentialityReason'))];
         }
         if(!$beforeCalendar){
             $changes[]=['field'=>'Area','from'=>'','to'=>$this->area($request)];

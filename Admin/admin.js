@@ -163,6 +163,7 @@ function migrateDashEntities(db) {
 function migrateConfidentialAccess(db) {
   let changed = false;
   (db.users || []).forEach(u => { if (u.confidentialAccess == null) { u.confidentialAccess = (u.id === 'u2'); changed = true; } });
+  (db.users || []).forEach(u => { if (u.manageServiceConfidentiality == null) { u.manageServiceConfidentiality = false; changed = true; } });
   return changed;
 }
 
@@ -2704,8 +2705,31 @@ function artaServiceReadout(a) {
   return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div${value===null?' class="service-editor-procedures"':''}><dt>${escapeHtml(label)}</dt><dd>${value===null?(procedures||'Not specified'):escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
 }
 let svcEditing = null;
+let serviceConfidentialityPermissionFresh = false;
+async function refreshServiceConfidentialityPermission() {
+  serviceConfidentialityPermissionFresh = false;
+  try {
+    const result = await SharedAppointments.request('/staff/service-confidentiality-permission');
+    const allowed = result.manageServiceConfidentiality === true;
+    const db = loadDB(), cached = db.users.find(user => user.id === currentUser.id);
+    if (cached) { cached.manageServiceConfidentiality = allowed; currentUser = cached; }
+    else currentUser.manageServiceConfidentiality = allowed;
+    saveDB(db);
+    const session = loadSession();
+    saveSession({...session, currentUser:{...(session.currentUser||{}), manageServiceConfidentiality:allowed}});
+    serviceConfidentialityPermissionFresh = true;
+  } catch (error) {
+    console.warn('Could not refresh service confidentiality permission:', error);
+  }
+  return serviceConfidentialityPermissionFresh;
+}
+function canManageServiceConfidentiality() {
+  return serviceConfidentialityPermissionFresh && currentUser?.manageServiceConfidentiality === true;
+}
 async function openServiceForm(key) {
-  const db=loadDB();let editing=null;
+  const requestedView=state_view,db=loadDB();let editing=null;
+  await refreshServiceConfidentialityPermission();
+  if(requestedView!=='services'||state_view!=='services')return;
   if(key){
     if(!db.services.some(service=>service.key===key)){toast('Service not found. Refresh the service list.','err');return;}
     try{
@@ -2719,10 +2743,10 @@ async function openServiceForm(key) {
 }
 function renderServiceEditor() {
   const content=document.getElementById('content');if(!content)return;
-  const editing=svcEditing,key=editing?.key||'';
+  const editing=svcEditing,key=editing?.key||'',canManagePrivacy=canManageServiceConfidentiality(),privacyHint=!serviceConfidentialityPermissionFresh?'Permission could not be refreshed. This setting is read-only; other service details remain available.':canManagePrivacy?'Allows you to configure service confidentiality. This does not grant access to confidential records.':'Read-only. A Super Admin must grant Manage Service Confidentiality to change this setting.';
   content.innerHTML=`<div class="card service-editor-card"><div class="card-head page-back-heading service-editor-head"><button type="button" class="page-back-button" onclick="cancelServiceEditor()" aria-label="Back to Service Catalog" title="Back to Service Catalog">${icon('arrowleft',18)}</button><div class="page-back-heading-copy"><h3>${editing?'Edit service':'Create service'}</h3></div></div><div class="service-editor-body">
     <form id="serviceEditorForm" class="service-editor-form" onsubmit="event.preventDefault();saveServiceForm()">
-      <section class="service-editor-section" aria-labelledby="serviceInformationHeading"><h4 id="serviceInformationHeading">Service Information</h4><div class="service-editor-grid service-information-grid"><div class="field"><label for="mSvcLabel">Service Name</label><input id="mSvcLabel" value="${editing?escapeHtml(editing.label):''}" placeholder="e.g. Good Moral Character" required></div><div class="field"><label for="mSvcDesc">Short Description</label><textarea id="mSvcDesc" placeholder="Shown on the visitor portal">${editing?escapeHtml(editing.desc||''):''}</textarea></div><div class="field"><label for="mSvcNotice">Service Announcement</label><textarea id="mSvcNotice" maxlength="1000" placeholder="Optional notice or deadline for visitors">${escapeHtml(editing?.announcement||'')}</textarea></div><div class="field service-privacy-field"><label class="service-privacy-control" for="mSvcConfidential"><input id="mSvcConfidential" type="checkbox" aria-describedby="mSvcPrivacyHint" ${(editing?.confidential??CONFIDENTIAL_SERVICES.includes(key))?'checked':''} ${currentUser.confidentialAccess?'':'disabled'}><span>Confidential service</span></label><div id="mSvcPrivacyHint" class="field-hint">${currentUser.confidentialAccess?'Protects existing and new records. Authorized staff only.':'Read-only. Only Admins with confidential access can change this setting.'}</div></div><div class="field service-editor-icon-field"><label>Service Icon</label><div class="icon-picker" role="group" aria-label="Service icon">${ICON_CHOICES.map(ic=>`<label><input type="radio" name="mSvcIcon" value="${ic}" ${(editing?editing.icon:ICON_CHOICES[0])===ic?'checked':''}><span>${icon(ic,18)}</span></label>`).join('')}</div></div></div></section>
+      <section class="service-editor-section" aria-labelledby="serviceInformationHeading"><h4 id="serviceInformationHeading">Service Information</h4><div class="service-editor-grid service-information-grid"><div class="field"><label for="mSvcLabel">Service Name</label><input id="mSvcLabel" value="${editing?escapeHtml(editing.label):''}" placeholder="e.g. Good Moral Character" required></div><div class="field"><label for="mSvcDesc">Short Description</label><textarea id="mSvcDesc" placeholder="Shown on the visitor portal">${editing?escapeHtml(editing.desc||''):''}</textarea></div><div class="field"><label for="mSvcNotice">Service Announcement</label><textarea id="mSvcNotice" maxlength="1000" placeholder="Optional notice or deadline for visitors">${escapeHtml(editing?.announcement||'')}</textarea></div><div class="field service-privacy-field"><label class="service-privacy-control" for="mSvcConfidential"><input id="mSvcConfidential" type="checkbox" aria-describedby="mSvcPrivacyHint" ${(editing?.confidential??CONFIDENTIAL_SERVICES.includes(key))?'checked':''} ${canManagePrivacy?'':'disabled'}><span>Confidential service</span></label><div id="mSvcPrivacyHint" class="field-hint">${escapeHtml(privacyHint)}</div></div><div class="field service-editor-icon-field"><label>Service Icon</label><div class="icon-picker" role="group" aria-label="Service icon">${ICON_CHOICES.map(ic=>`<label><input type="radio" name="mSvcIcon" value="${ic}" ${(editing?editing.icon:ICON_CHOICES[0])===ic?'checked':''}><span>${icon(ic,18)}</span></label>`).join('')}</div></div></div></section>
       <section class="service-editor-section" aria-labelledby="serviceRequirementsHeading"><h4 id="serviceRequirementsHeading">Service Requirements</h4><div class="service-editor-grid service-requirements-grid"><div class="field"><label for="mSvcWalkinReq">Walk-in requirements</label><textarea id="mSvcWalkinReq" placeholder="One requirement per line">${escapeHtml((editing?.walkinRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div><div class="field"><label for="mSvcAppointmentReq">Appointment requirements</label><textarea id="mSvcAppointmentReq" placeholder="One requirement per line">${escapeHtml((editing?.appointmentRequirements??editing?.requirements??[]).map((requirement,index)=>(index+1)+'. '+requirement).join('\n'))}</textarea></div></div></section>
       <section class="service-editor-section" aria-labelledby="serviceAttachmentsHeading"><h4 id="serviceAttachmentsHeading">Service Attachments</h4><div class="service-attachments-list"><section class="service-attachment-group" aria-labelledby="serviceFormsLabel"><div class="service-attachment-heading"><label id="serviceFormsLabel" for="mSvcFiles">Downloadable forms</label><input type="file" id="mSvcFiles" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" onchange="handleTemplateFiles(this)" hidden><button type="button" class="service-file-add" onclick="document.getElementById('mSvcFiles').click()">${icon('upload',15)} Add files</button></div><div id="svcTplList"></div></section><section class="service-attachment-group" aria-labelledby="serviceExamplesLabel"><div class="service-attachment-heading"><label id="serviceExamplesLabel" for="mSvcExamples">Filled-out examples</label><input type="file" id="mSvcExamples" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" onchange="handleServiceExamples(this)" hidden><button type="button" class="service-file-add" onclick="document.getElementById('mSvcExamples').click()">${icon('upload',15)} Add files</button></div><div id="svcExampleList"></div></section><p class="service-file-limit">Maximum file size: 2 MB each.</p></div></section>
       <section class="service-editor-section service-editor-processing" aria-labelledby="serviceProcessingHeading"><h4 id="serviceProcessingHeading">Processing Requirements</h4>${artaServiceReadout(editing?.arta)}</section>
@@ -2735,7 +2759,7 @@ function cancelServiceEditor(){svcEditing=null;svcFormTemplates=[];svcFormExampl
 async function saveServiceForm() {
   const editing=svcEditing,key=editing?.key||'',label=document.getElementById('mSvcLabel').value.trim();
   if(!label){toast('Service name is required.','err');document.getElementById('mSvcLabel').focus();return;}
-  const privacyInput=document.getElementById('mSvcConfidential'),canChangePrivacy=!!currentUser.confidentialAccess,savedConfidential=editing?.confidential??CONFIDENTIAL_SERVICES.includes(key),confidential=canChangePrivacy&&privacyInput?privacyInput.checked:savedConfidential;
+  const privacyInput=document.getElementById('mSvcConfidential'),canChangePrivacy=canManageServiceConfidentiality(),savedConfidential=editing?.confidential??CONFIDENTIAL_SERVICES.includes(key),confidential=canChangePrivacy&&privacyInput?privacyInput.checked:savedConfidential;
   if(editing&&canChangePrivacy&&privacyInput&&confidential!==savedConfidential&&!await UniServeUX.confirm('Change service privacy',confidential?'Protect existing and new records for this service?':'Allow normal staff access to existing and new records for this service?','Confirm change'))return;
   const announcement=document.getElementById('mSvcNotice').value.trim(),desc=document.getElementById('mSvcDesc').value.trim(),readRequirements=id=>document.getElementById(id).value.split('\n').map(value=>value.replace(/^\s*\d+[.)]\s*/,'').trim()).filter(Boolean),walkinRequirements=readRequirements('mSvcWalkinReq'),appointmentRequirements=readRequirements('mSvcAppointmentReq'),reqs=appointmentRequirements;
   const iconEl=document.querySelector('input[name="mSvcIcon"]:checked'),iconVal=iconEl?iconEl.value:'home',db2=loadDB(),serviceKey=editing?editing.key:slugify(label);

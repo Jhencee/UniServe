@@ -137,6 +137,7 @@ Route::put('/calendar', [CalendarController::class, 'update'])->middleware('thro
 Route::get('/calendar/audit', [CalendarController::class, 'audit'])->middleware('throttle:60,1,api-route-32');
 
 Route::post('/login', StaffLoginController::class)->middleware('throttle:60,1,staff-login-ip');
+Route::get('/staff/service-confidentiality-permission', [StaffLoginController::class, 'serviceConfidentialityPermission'])->middleware('throttle:60,1,service-confidentiality-permission');
 Route::get('/login/challenge',[StaffLoginController::class,'challenge'])->middleware('throttle:60,1');
 Route::post('/logout',[StaffLoginController::class,'logout'])->middleware('throttle:30,1,api-route-34');
 Route::post('/password', [StaffLoginController::class, 'changePassword'])->middleware('throttle:10,1,api-route-35');

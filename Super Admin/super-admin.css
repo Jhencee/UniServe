@@ -3450,6 +3450,9 @@ table.report-diff-table tbody tr:last-child td { border-bottom:1px solid var(--b
 .admin-account-summary strong { color:var(--text); font-size:.9rem; font-weight:600; overflow-wrap:anywhere; }
 .admin-account-status { flex-shrink:0; padding:5px 10px; border-radius:999px; background:var(--surface); color:var(--text-soft); font-size:.72rem; font-weight:600; }
 .admin-account-status.is-positive { background:var(--ok-bg); color:var(--ok); }
+.conf-access-form .service-confidentiality-permission-check { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:.8rem; font-weight:500; line-height:1.4; cursor:pointer; }
+.conf-access-form .service-confidentiality-permission-check input { flex:0 0 16px; width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
+.conf-access-form .service-confidentiality-permission-check + .field-hint { margin:6px 0 0; }
 .admin-action-copy { margin:0; color:var(--text-soft); font-size:.84rem; line-height:1.5; }
 .conf-access-form .field:last-child { margin-bottom:0; }
 .admin-account-summary + p { margin-top:0; }
