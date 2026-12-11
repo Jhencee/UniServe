@@ -2598,14 +2598,23 @@ function changeFeedbackPage(page) {
 
 async function renderServicesManage() {
   const requestedView=state_view;
+  const eligibilityRequest=window.adminServiceEligibilityRequest=(window.adminServiceEligibilityRequest||0)+1;
   window.adminServiceDeletionEligibilityAvailable = false;
+  if(requestedView!==state_view||state_view!=='services')return;
+  document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Service Catalog</h3></div><button class="btn btn-primary btn-sm" onclick="openServiceForm()">${icon('plus', 14)} Create service</button></div><div class="card-pad service-catalog-body"><div class="filter-bar service-catalog-toolbar"><div class="search-box">${icon('search',15)}<input id="svcManageSearch" type="search" placeholder="Search services" aria-label="Search services" value="${escapeHtml(svcManageSearch)}" oninput="svcManageSearch=this.value;renderSvcManageGrid()"></div></div><p id="svcDeletionEligibilityStatus" class="field-hint" role="status" aria-live="polite" hidden></p><div class="svc-manage-list" id="svcManageGrid"></div></div></div>`;
+  renderSvcManageGrid();
   try {
     SharedAppointments.cache(await SharedAppointments.request('/appointments?metadata=1'));
+    if(eligibilityRequest!==window.adminServiceEligibilityRequest||requestedView!==state_view||state_view!=='services')return;
     window.adminServiceDeletionEligibilityAvailable = true;
-  } catch (_) { /* Keep service editing available; hide destructive actions until eligibility can be checked. */ }
-  if(requestedView!==state_view||state_view!=='services')return;
-  document.getElementById('content').innerHTML = `<div class="card"><div class="card-head"><div><h3>Service Catalog</h3></div><button class="btn btn-primary btn-sm" onclick="openServiceForm()">${icon('plus', 14)} Create service</button></div><div class="card-pad service-catalog-body"><div class="filter-bar service-catalog-toolbar"><div class="search-box">${icon('search',15)}<input id="svcManageSearch" type="search" placeholder="Search services" aria-label="Search services" value="${escapeHtml(svcManageSearch)}" oninput="svcManageSearch=this.value;renderSvcManageGrid()"></div></div><div class="svc-manage-list" id="svcManageGrid"></div></div></div>`;
-  renderSvcManageGrid();
+    document.getElementById('svcDeletionEligibilityStatus')?.remove();
+    renderSvcManageGrid();
+  } catch (error) {
+    if(eligibilityRequest!==window.adminServiceEligibilityRequest||requestedView!==state_view||state_view!=='services')return;
+    const status=document.getElementById('svcDeletionEligibilityStatus');
+    if(status){status.hidden=false;status.textContent='Appointment availability could not be confirmed. Delete actions are hidden until eligibility can be checked; service information and editing remain available.';}
+    console.warn('Manage Services appointment eligibility refresh failed:', error);
+  }
 }
 let svcManageSearch = '';
 function hasActiveServiceAppointments(db,key) {
