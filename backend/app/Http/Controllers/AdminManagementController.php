@@ -78,7 +78,7 @@ class AdminManagementController extends Controller
             'artaAuthorityDesignation' => ['sometimes','nullable','string','min:3','max:160'],
             'artaAuthorityReference' => ['sometimes','nullable','string','min:8','max:500'],
         ], [
-            'username.regex' => 'Usernames may contain letters, numbers, periods, hyphens, and underscores only.',
+            'username.regex' => 'Use letters, numbers, periods, hyphens, or underscores only.',
             'username.unique' => 'That username is already taken.',
             'email.email' => 'Enter a valid email address.',
             'email.unique' => 'That email address is already in use.',

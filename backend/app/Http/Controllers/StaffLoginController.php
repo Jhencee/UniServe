@@ -42,7 +42,7 @@ class StaffLoginController extends Controller
             'email' => $emailChanged ? ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id')] : ['required', 'string'],
             'current_password' => ['nullable', 'string', 'max:255'],
             'new_password' => ['nullable', ...\App\Support\AccountPassword::rules(), 'confirmed'],
-        ], ['new_password.regex' => \App\Support\AccountPassword::HINT, 'username.regex' => 'Usernames may contain letters, numbers, periods, hyphens, and underscores only.', 'username.unique' => 'That username is already taken.', 'email.email' => 'Enter a valid email address.', 'email.unique' => 'That email address is already in use.']);
+        ], ['new_password.regex' => \App\Support\AccountPassword::HINT, 'username.regex' => 'Use letters, numbers, periods, hyphens, or underscores only.', 'username.unique' => 'That username is already taken.', 'email.email' => 'Enter a valid email address.', 'email.unique' => 'That email address is already in use.']);
         // A full-name change needs no password. Sign-in identifiers (username, email address) and the password are
         // sensitive and always require the current password; a supplied password is always verified.
         if (! $usernameChanged) $data['username'] = $user->username;

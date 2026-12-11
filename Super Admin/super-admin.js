@@ -1225,7 +1225,7 @@ function submitProfileAccount(){
   if(!form||!profileAccountChanged(values))return;
   if(!values.fullName||!values.username||!values.email){toast('Full name, username, and email address are required.','err');return;}
   const invalidField=profileAccountInvalidField(values);
-  if(invalidField){const invalid=document.getElementById(invalidField);toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Usernames may contain letters, numbers, periods, hyphens, and underscores.':'Complete the account details.','err');invalid?.focus();return;}
+  if(invalidField){const invalid=document.getElementById(invalidField);toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Use letters, numbers, periods, hyphens, or underscores only.':'Complete the account details.','err');invalid?.focus();return;}
   const db=loadDB();
   if(db.users.some(x=>x.id!==currentUser.id&&x.username.toLowerCase()===values.username.toLowerCase())){toast('That username is already taken.','err');return;}
   if(db.users.some(x=>x.id!==currentUser.id&&String(x.email||'').toLowerCase()===values.email.toLowerCase())){toast('That email address is already in use.','err');return;}
