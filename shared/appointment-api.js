@@ -290,7 +290,7 @@
       }
     }catch(e){toast(escapeHtml(e.message),'err');}
   };
-  if(typeof visitorView==='undefined') {
+  if(document.body?.dataset.portal==='admin') {
     const originalCalendar=renderCalendar;
     renderCalendar=async function(){try{cache(await request('/appointments?metadata=1'));if(state_view==='calendar')originalCalendar();}catch(e){if(state_view==='calendar')toast(escapeHtml(e.message),'err');}};
     const originalServices=renderServicesManage;

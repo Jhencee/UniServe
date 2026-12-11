@@ -83,6 +83,16 @@ function readArtaProcedureSteps(arta) {
  return {structured:false,steps:hasLegacyEntry?[{clientAction:'',procedure:raw,personnel:String(arta?.personnel||''),durationComponents:{workingDays:0,hours:0,minutes:0}}]:[]};
 }
 function artaServiceDuration(arta){return formatArtaDuration(normalizeArtaDuration(arta?.processingDuration,arta?.processingTime,arta?.processingUnit));}
+function artaServiceDurationMarkup(arta){
+ const duration=normalizeArtaDuration(arta?.processingDuration,arta?.processingTime,arta?.processingUnit);
+ if(!duration)return '—';
+ const parts=[['workingDays','working day'],['hours','hour'],['minutes','minute']].filter(([key])=>duration[key]>0);
+ if(!parts.length)return '—';
+ const format=([key,label])=>escapeHtml(duration[key]+' '+label+(duration[key]===1?'':'s'));
+ if(parts.length<2)return format(parts[0]);
+ const primary=parts.find(([key])=>key==='workingDays')||parts[0],secondary=parts.filter(part=>part!==primary);
+ return '<span class="arta-duration-primary">'+format(primary)+'</span><span class="arta-duration-secondary">'+secondary.map(format).join(', ')+'</span>';
+}
 function artaProcedureSummary(arta) {
  const parsed=readArtaProcedureSteps(arta);
  if(!parsed.steps.length)return 'Not specified';
@@ -118,10 +128,13 @@ async function renderArtaServices() {
  } catch(error){if(state_view==='services')content.innerHTML=`<div class="card"><div class="card-pad">${escapeHtml(error.message)}</div></div>`;}
 }
 
+function artaHasCompoundDurationStandards(){
+ return artaServices.some(service=>{const duration=normalizeArtaDuration(service.arta?.processingDuration,service.arta?.processingTime,service.arta?.processingUnit);return Boolean(duration&&Object.values(duration).filter(value=>value>0).length>1);});
+}
 function artaSystemDeadlineReady(){
  const ready=artaReadiness?.system?.ready===true||artaReadiness?.system?.localTestReady===true;
  if(!artaReadiness?.system||typeof artaReadiness.system.ready!=='boolean')return null;
- return ready;
+ return ready&&!artaHasCompoundDurationStandards();
 }
 function artaReadinessButtonState(){
  const ready=artaSystemDeadlineReady();
@@ -135,12 +148,12 @@ function artaReadinessStatusText(){
  const ready=artaSystemDeadlineReady();
  return ready===true?(artaReadiness?.system?.mock?'Ready for local testing':'Deadline configuration ready'):ready===false?'Deadline calculation unavailable':'Readiness information unavailable';
 }
-function artaReadinessItem(label,result,localLabel='Local mock data'){
+function artaReadinessItem(label,result,localLabel='Local mock data',detail=''){
  const localTest=result?.mock===true&&result?.localTestReady===true;
  const state=localTest?'ready':result&&typeof result.ready==='boolean'?(result.ready?'ready':'missing'):'unavailable';
  const text=localTest?localLabel:state==='ready'?'Ready':state==='missing'?'Needs attention':'Unavailable';
  const symbol=state==='ready'?'check-circle':'circle-alert';
- return `<div class="arta-readiness-row"><span>${escapeHtml(label)}</span><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${text}</span></span></div>`;
+ return `<div class="arta-readiness-row"><span>${escapeHtml(label)}</span><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${text}</span></span>${detail?`<p class="arta-readiness-detail">${escapeHtml(detail)}</p>`:''}</div>`;
 }
 function artaAuthorityItem(label,flag,readinessKey){
  const configured=Array.isArray(artaAuthorityUsers),users=(artaAuthorityUsers||[]).filter(user=>user.active===true&&user[flag]===true),designations=[...new Set(users.map(user=>String(user.artaAuthorityDesignation||'').trim()).filter(Boolean))];
@@ -154,10 +167,17 @@ function artaAuthorityItem(label,flag,readinessKey){
 }
 function renderArtaReadinessPopover(){
  const checks=artaReadiness?.system?.checks,systemReady=artaSystemDeadlineReady();
- const hasHourMinuteStandards=artaServices.some(service=>{const duration=normalizeArtaDuration(service.arta?.processingDuration,service.arta?.processingTime,service.arta?.processingUnit);return Boolean(duration&&(duration.hours||duration.minutes));});
- const limitCheck=checks?{ready:checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.ready===true),localTestReady:artaReadiness?.system?.mock===true&&checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.localTestReady===true),mock:artaReadiness?.system?.mock===true}:null;
+ const durations=artaServices.map(service=>normalizeArtaDuration(service.arta?.processingDuration,service.arta?.processingTime,service.arta?.processingUnit)).filter(Boolean);
+ const hasHourMinuteStandards=durations.some(duration=>duration.hours||duration.minutes),hasCompoundStandards=artaHasCompoundDurationStandards();
+ const limitCheck=checks?{ready:!hasCompoundStandards&&checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.ready===true),localTestReady:!hasCompoundStandards&&artaReadiness?.system?.mock===true&&checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.localTestReady===true),mock:artaReadiness?.system?.mock===true}:null;
+ const countingPolicyDetail=checks?.countingPolicy?.reason||'';
+ const countingPolicyLocation=checks?.countingPolicy?.ready===true?'':'Policy definitions belong in backend/config/arta.php and are activated with ARTA_COUNTING_POLICY_VERSION in the API environment. A registered policy needs official references, a confirmation reference, effective date, and reviewed receipt-day, after-hours, break, and limit-comparison rules.';
+ const limitReasons=[checks?.statutoryLimit?.ready===false?checks.statutoryLimit.reason:'',hasHourMinuteStandards&&checks?.timeUnitLimit?.ready===false?checks.timeUnitLimit.reason:''].filter(Boolean);
+ if(hasCompoundStandards)limitReasons.push('The current deadline calculator has no compound-unit rule. Official review and matching calculation support are required to combine working days, hours, and minutes; no fixed conversion is assumed.');
+ if(!limitReasons.length&&!checks?.statutoryLimit?.ready)limitReasons.push('The statutory working-day limit assessment is unavailable.');
+ const limitDetail=[...new Set(limitReasons)].join(' ');
  const overallClass=systemReady===true?'is-ready':systemReady===false?'is-missing':'is-unavailable';
- return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Deadline configuration">${artaReadinessItem('Citizen’s Charter',checks?.citizensCharter)}${artaReadinessItem('Working Calendar',checks?.workingCalendar)}${artaReadinessItem('Counting Policy',checks?.countingPolicy,'Local testing only')}${artaReadinessItem('Processing Limits',limitCheck,'Local testing convention')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
+ return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Deadline configuration">${artaReadinessItem('Citizen’s Charter',checks?.citizensCharter)}${artaReadinessItem('Working Calendar',checks?.workingCalendar)}${artaReadinessItem('Counting Policy',checks?.countingPolicy,'Local testing only',[countingPolicyDetail,countingPolicyLocation].filter(Boolean).join(' '))}${artaReadinessItem('Processing Limits',limitCheck,'Local testing convention',limitDetail)}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
  const button=document.getElementById('artaReadinessTrigger');
@@ -198,9 +218,9 @@ function renderArtaList() {
    &&(artaFilter==='all'||(artaFilter==='configured'?recorded:!recorded));
  });
  list.innerHTML=items.length?`<div class="table-wrap arta-service-table-wrap"><table class="arta-service-table"><thead><tr><th>Service</th><th>Classification</th><th>Processing Time</th><th>Status</th><th class="arta-action-heading">Action</th></tr></thead><tbody>${items.map(({s,i})=>{
-  const a=s.arta||{},recorded=artaStandardsVerified(a),readiness=artaReadiness?.services?.[s.key],status=artaServiceStatus(a,readiness),classification=['Simple','Complex','Highly Technical'].includes(a.classification)?a.classification:'—',processingTime=artaServiceDuration(a)||'—';
+  const a=s.arta||{},recorded=artaStandardsVerified(a),readiness=artaReadiness?.services?.[s.key],status=artaServiceStatus(a,readiness),classification=['Simple','Complex','Highly Technical'].includes(a.classification)?a.classification:'—',processingTime=artaServiceDurationMarkup(a);
   const details=`<dl>${artaDetail('Description',s.desc||'Not specified')}${artaDetail('Classification',recorded?a.classification:'Not Yet Recorded')}${artaDetail('Type of transaction',(ARTA_TRANSACTION_TYPES.find(([value])=>value===a.transactionType)||[])[1]||(recorded?'Not Yet Recorded — required when these standards are next verified':'Not Yet Recorded'))}${artaDetail('Document output',(ARTA_DOCUMENT_OUTPUTS.find(([value])=>value===a.documentOutput)||ARTA_DOCUMENT_OUTPUTS[0])[1])}${artaDetail('Processing time',recorded?(artaServiceDuration(a)||'Not Yet Recorded'):'Not Yet Recorded')}${artaDetail('Approved Citizen’s Charter reference',recorded?a.charterReference:'Not Yet Recorded')}${artaDetail('Walk-in requirements',artaRequirements(s,'walkin'))}${artaDetail('Appointment requirements',artaRequirements(s,'appointment'))}${a?artaDetail('Service procedures',artaProcedureSummary(a))+((a.paymentRequirement||'unverified')==='required'?artaDetail('Fees and payment details',a.fees):'')+artaDetail('Payment requirement',({required:'Required',not_required:'Not required',unverified:'Not verified'})[a.paymentRequirement]||'Not verified')+(a.requiredDocuments?artaDetail('Previous document notes',a.requiredDocuments):''):''}</dl>`;
-  return `<tr class="arta-row"><td class="arta-name"><div class="arta-service-cell"><span class="arta-service-icon" aria-hidden="true">${icon(artaServiceIconName(s),18)}</span><div class="arta-service-summary"><button type="button" class="arta-service-name" id="arta-service-name-${i}" aria-expanded="false" aria-controls="arta-details-${i}" onclick="toggleArtaDetails(${i})"><strong>${escapeHtml(s.label)}</strong></button><p>${escapeHtml(s.desc||'')}</p></div></div><span class="arta-mobile-label">Service</span></td><td data-label="Classification"><span class="arta-mobile-label">Classification</span><span class="arta-table-value">${escapeHtml(classification)}</span></td><td data-label="Processing Time"><span class="arta-mobile-label">Processing Time</span><span class="arta-table-value">${escapeHtml(processingTime)}</span></td><td data-label="Status"><span class="arta-mobile-label">Status</span><span class="arta-status-badge is-${status.key}">${escapeHtml(status.label)}</span></td><td class="arta-edit-cell"><span class="arta-mobile-label">Action</span><button type="button" class="icon-btn" title="Edit ${escapeHtml(s.label)}" aria-label="Edit ${escapeHtml(s.label)}" onclick="openArtaService(${i})">${icon('edit',16)}</button></td></tr><tr class="arta-details-row" id="arta-details-${i}" hidden><td colspan="5"><div class="arta-details">${details}</div></td></tr>`;
+  return `<tr class="arta-row"><td class="arta-name"><div class="arta-service-cell"><span class="arta-service-icon" aria-hidden="true">${icon(artaServiceIconName(s),18)}</span><div class="arta-service-summary"><button type="button" class="arta-service-name" id="arta-service-name-${i}" aria-expanded="false" aria-controls="arta-details-${i}" onclick="toggleArtaDetails(${i})"><strong>${escapeHtml(s.label)}</strong></button><p title="${escapeHtml(s.desc||'')}">${escapeHtml(s.desc||'')}</p></div></div><span class="arta-mobile-label">Service</span></td><td data-label="Classification"><span class="arta-mobile-label">Classification</span><span class="arta-table-value">${escapeHtml(classification)}</span></td><td data-label="Processing Time"><span class="arta-mobile-label">Processing Time</span><span class="arta-table-value arta-processing-time">${processingTime}</span></td><td data-label="Status"><span class="arta-mobile-label">Status</span><span class="arta-status-badge is-${status.key}">${escapeHtml(status.label)}</span></td><td class="arta-edit-cell"><span class="arta-mobile-label">Action</span><button type="button" class="icon-btn" title="Edit ${escapeHtml(s.label)}" aria-label="Edit ${escapeHtml(s.label)}" onclick="openArtaService(${i})">${icon('edit',16)}</button></td></tr><tr class="arta-details-row" id="arta-details-${i}" hidden><td colspan="5"><div class="arta-details">${details}</div></td></tr>`;
  }).join('')}</tbody></table></div>`:'<div class="arta-empty">No services found.</div>';
 }
 
