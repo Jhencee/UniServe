@@ -148,7 +148,12 @@ function renderArtaReadinessPopover(){
  return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Deadline configuration">${artaReadinessItem('Citizen’s Charter',checks?.citizensCharter)}${artaReadinessItem('Working Calendar',checks?.workingCalendar)}${artaReadinessItem('Counting Policy',checks?.countingPolicy,'Local testing only')}${artaReadinessItem('Processing Limits',limitCheck,'Local testing convention')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
- const button=document.getElementById('artaReadinessTrigger'),popover=document.getElementById('artaReadinessPopover');if(!button||!popover)return;
+ const button=document.getElementById('artaReadinessTrigger');
+ // While open the panel is moved to <body>. On close, return every copy to its place in the toolbar; copies
+ // left by an earlier render (their toolbar is gone) are removed, so no orphaned panel or duplicate id remains.
+ document.querySelectorAll('.arta-readiness-popover').forEach(panel=>{const detached=panel.__actionMenuPlaceholder&&!panel.__actionMenuPlaceholder.isConnected;if(!open||detached){panel.hidden=true;UniServeUX.restoreActionMenu(panel);}});
+ const popover=document.getElementById('artaReadinessPopover');
+ if(!button||!popover||!button.isConnected||button.closest('[hidden]')){button?.setAttribute('aria-expanded','false');return;}
  button.setAttribute('aria-expanded',String(open));popover.hidden=!open;
  if(open)UniServeUX.positionActionMenu(button,popover);
  else if(restoreFocus)button.focus();
@@ -158,7 +163,8 @@ function toggleArtaReadinessPopover(event){
 }
 function bindArtaReadinessPopoverEvents(){
  if(artaReadinessPopoverEventsBound)return;artaReadinessPopoverEventsBound=true;
- document.addEventListener('click',event=>{if(!event.target.closest('.arta-readiness-control'))setArtaReadinessPopover(false);});
+ // The open panel lives in <body>, so clicks inside it are not inside .arta-readiness-control.
+ document.addEventListener('click',event=>{if(!event.target.closest('.arta-readiness-control, .arta-readiness-popover'))setArtaReadinessPopover(false);});
  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.getElementById('artaReadinessTrigger')?.getAttribute('aria-expanded')==='true'){event.preventDefault();setArtaReadinessPopover(false,true);}});
  const reposition=()=>{if(document.getElementById('artaReadinessTrigger')?.getAttribute('aria-expanded')==='true')setArtaReadinessPopover(true);};
  window.addEventListener('resize',reposition,{passive:true});window.addEventListener('scroll',reposition,{passive:true,capture:true});

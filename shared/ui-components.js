@@ -311,6 +311,14 @@
     delete menu.__actionMenuPlaceholder;
     menu.style.position='';menu.style.left='';menu.style.right='';menu.style.top='';menu.style.bottom='';menu.style.maxHeight='';menu.style.overflowY='';
   }
+  // positionActionMenu moves an open menu to <body> (or the open modal). If the section holding its trigger is
+  // re-rendered or removed, the placeholder is detached and the menu would stay on screen with no way to close it.
+  function closeDetachedActionMenus(){
+    for(const host of [document.body,document.getElementById('activeModal')]){
+      if(!host)continue;
+      for(const menu of [...host.children]){const placeholder=menu.__actionMenuPlaceholder;if(placeholder&&!placeholder.isConnected){menu.hidden=true;restoreActionMenu(menu);}}
+    }
+  }
   function dateTimeText(value){
     const date=value instanceof Date?value:new Date(value);
     if(!Number.isFinite(date.getTime()))return 'Not recorded';
@@ -444,7 +452,8 @@
       const focusTarget=document.querySelector('.staff-filter-popover[open] > summary, .kebab-btn[aria-expanded="true"], .txn-detail-actions-trigger[aria-expanded="true"], #artaReadinessTrigger[aria-expanded="true"]');
       document.querySelectorAll('.staff-filter-popover[open]').forEach(details=>{details.open=false;details.querySelector('summary')?.setAttribute('aria-expanded','false');resetStaffFilterPanel(details);});
       root.closeKebabs?.();
-      if(document.getElementById('artaReadinessTrigger')?.getAttribute('aria-expanded')==='true')root.setArtaReadinessPopover?.(false);
+      root.setArtaReadinessPopover?.(false);
+      closeDetachedActionMenus();
       document.querySelectorAll('.ux-secondary-actions[open]').forEach(details=>{details.open=false;});
       root.dispatchEvent(new Event('uniserve:staff-popovers-dismissed'));
       if(restoreFocus&&focusTarget?.isConnected)focusTarget.focus();
@@ -463,7 +472,9 @@
       panel.style.left=`${left}px`;panel.style.top=`${Math.max(margin,Math.min(top,viewportHeight-margin-height))}px`;panel.style.maxHeight=`${height}px`;
     };
     root.UniServeUX.closeStaffPopovers=closeStaffPopoverSet;
+    root.UniServeUX.closeDetachedActionMenus=closeDetachedActionMenus;
     document.addEventListener('click',event=>{
+      closeDetachedActionMenus();
       const summary=event.target.closest?.('.staff-filter-popover > summary');
       const details=summary?.parentElement;
       if(summary){

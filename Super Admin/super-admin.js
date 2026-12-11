@@ -945,6 +945,8 @@ function markSuperSettingsSaved(section){
 }
 function activateSettingsTab(tabName){
  const host=document.getElementById('superSettings');if(!host)return;
+ // Floating panels are positioned outside their pane; close them so none stays over the newly shown tab.
+ UniServeUX.closeStaffPopovers?.();
  host.querySelectorAll('[data-settings-tab]').forEach(button=>{const selected=button.dataset.settingsTab===tabName;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;});
  host.querySelectorAll('[data-settings-pane]').forEach(pane=>{pane.hidden=pane.dataset.settingsPane!==tabName;});
 }
