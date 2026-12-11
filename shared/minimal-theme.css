@@ -265,24 +265,16 @@ body .field:has(> .verification-code-label) { margin-top:14px; margin-bottom:0; 
 body .field:has(> .verification-code-label) .code-boxes { margin:10px auto 8px; }
 body :is(.modal, .history-code-page):has(.verification-code-label) .resend-text { min-height:32px; padding:4px 10px; }
 
-/* Shared compact banner shape; icon and color communicate the message state. */
+/* Shared compact banner shape: text-only, aligned to one left edge; color communicates the message state. */
 :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) {
- box-sizing:border-box; position:relative; padding:8px 10px 8px 34px; border:0; border-radius:8px;
+ box-sizing:border-box; position:relative; padding:8px 10px; border:0; border-radius:8px;
  background:var(--banner-background,color-mix(in srgb,#2563eb 8%,var(--surface))) !important;
  color:var(--banner-foreground,#1d4ed8) !important; box-shadow:none;
  font-family:var(--font-body); font-size:.8rem; line-height:1.5; overflow-wrap:anywhere;
 }
-/* Compact inline indicator; message text remains fully visible and wraps naturally. */
-:is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner)::before {
- content:"i"; position:absolute; top:9px; left:10px; display:inline-flex; align-items:center; justify-content:center;
- width:15px; height:15px; box-sizing:border-box; border:1px solid currentColor; border-radius:50%;
- color:inherit; font-size:10px; font-weight:600; line-height:1;
-}
-body :is(.dup-warn, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner)::before,
-body :is(.info-banner, .alert-banner, .qd-closed):is(.warn, .warning)::before,
-body :is(.visitor-hub-office-notice, .visit-closed-notice)::before,
-body :is(.info-banner, .alert-banner, .qd-closed):is(.danger, .error)::before { content:"!" !important; }
-body :is(.info-banner, .alert-banner, .qd-closed):is(.success, .ok)::before { content:"✓" !important; }
+/* No leading glyphs: banners are text-only and reserve no icon space. */
+:is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner)::before,
+body .err-box::before, body .visit-closed-notice::before { content:none !important; display:none !important; }
 :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) :is(strong, b, h3) { font-family:var(--font-body); font-size:inherit; font-weight:600; color:inherit; }
 :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) :is(p, small) { font-size:inherit; line-height:inherit; color:inherit; }
 body :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) > svg,
@@ -292,14 +284,11 @@ body .overdue-followup-banner > summary > .waitlist-icon { display:none; }
 body :is(.info-banner, .alert-banner) > b { display:inline; margin:0; }
 body :is(.info-banner, .alert-banner) > :is(div, p) { min-width:0; overflow-wrap:anywhere; }
 body :is(.info-banner, .alert-banner) p { margin:2px 0 0; }
-body .err-box { position:relative; padding:8px 10px 8px 34px; border-radius:8px; overflow-wrap:anywhere; }
-body .err-box::before { content:"!"; position:absolute; top:9px; left:10px; display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; box-sizing:border-box; border:1px solid currentColor; border-radius:50%; color:inherit; font-size:10px; font-weight:600; line-height:1; }
+body .err-box { position:relative; padding:8px 10px; border-radius:8px; overflow-wrap:anywhere; }
 body .queue-service-notice .btn { margin-left:0; max-width:100%; }
 @media(max-width:600px) {
- :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) { padding:8px 10px 8px 32px; font-size:.78rem; }
- :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner)::before { left:9px; }
- body .err-box { padding:8px 10px 8px 32px; }
- body .err-box::before { left:9px; }
+ :is(#visitorApp, #landing, #publicDisplay, #content, #activeModal, body) :is(.dup-warn, .info-banner, .alert-banner, .visitor-hub-office-notice, .visitor-maint-banner, .maint-banner, .cf-notice, .qd-closed, .queue-service-notice, .staff-scheduling-notice, .reschedule-notice, .reschedule-pending-note, .dashboard-attention, .intake-hours-notice, .overdue-followup-banner) { padding:8px 10px; font-size:.78rem; }
+ body .err-box { padding:8px 10px; }
 }
 
 /* Preserve meaning while sharing the same banner layout. */
