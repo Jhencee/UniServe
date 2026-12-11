@@ -134,6 +134,8 @@ class CalendarController extends Controller
     public function index()
     {
         $calendar=OfficeCalendar::get();$public=$calendar;unset($public['artaCalendars'],$public['artaRevision'],$public['artaCalendarRevisionHistory']);
+        // Read-only holidays and closures from the Super Admin working calendar, for display and scheduling.
+        $public['workingCalendarDays']=OfficeCalendar::workingCalendarDays($calendar);
         return response()->json(['calendar' => $public, 'status' => OfficeCalendar::status(null,$calendar)]);
     }
 
@@ -212,6 +214,7 @@ class CalendarController extends Controller
                 'before' => json_encode($before), 'after' => json_encode($calendar), 'effects' => json_encode($data['effects']), 'created_at' => now()]);
             // Return the same public shape as index() so clients never send server-managed keys back.
             $public=$calendar;unset($public['artaCalendars'],$public['artaRevision'],$public['artaCalendarRevisionHistory']);
+            $public['workingCalendarDays']=OfficeCalendar::workingCalendarDays($calendar);
             return ['calendar' => $public, 'auditId' => $id];
         });
         return response()->json($result);

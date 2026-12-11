@@ -24,7 +24,8 @@ function renderCalendar() {
   calendarDisplayedConfig = cfg;
   const count = new Date(first.getUTCFullYear(), first.getUTCMonth() + 1, 0).getDate();
   const todayKey = OfficeCalendar.parts().date, names = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const upcoming = Object.entries(cfg.days).filter(([date, day]) => date >= todayKey && day.type !== 'open').sort(([a],[b]) => a.localeCompare(b)).slice(0, 6);
+  // Office exceptions take precedence over read-only working-calendar holidays and closures for the same date.
+  const upcoming = Object.entries({...(cfg.workingCalendarDays || {}), ...cfg.days}).filter(([date, day]) => date >= todayKey && day.type !== 'open').sort(([a],[b]) => a.localeCompare(b)).slice(0, 6);
   document.getElementById('content').innerHTML = `
     <div class="calendar-page">
       <div class="calendar-layout">
@@ -34,7 +35,8 @@ function renderCalendar() {
           <div class="calendar-grid">${names.map(n => `<span class="calendar-heading">${n}</span>`).join('')}${'<span class="calendar-empty"></span>'.repeat(first.getUTCDay())}${Array.from({length:count},(_,i) => {
             const date = `${calendarMonth}-${String(i+1).padStart(2,'0')}`, day = OfficeCalendar.day(date,cfg);
             const label = day.name || (day.type === 'special' ? OfficeCalendar.clock(day.start) + '–' + OfficeCalendar.clock(day.end) : day.open ? '' : 'Closed');
-            return `<button class="calendar-day cal-${day.type} ${date === todayKey ? 'cal-today' : ''}" onclick="calendarEditDay('${date}')" aria-label="${date}, ${escapeHtml(day.name || day.type)}" ${date === todayKey ? 'aria-current="date"' : ''}><span class="calendar-day-number">${i+1}</span><span class="calendar-day-label">${escapeHtml(label)}</span><span class="calendar-day-dot" aria-hidden="true"></span></button>`;
+            const managed = day.source === 'working-calendar' ? ' (set in the working calendar)' : '';
+            return `<button class="calendar-day cal-${day.type} ${date === todayKey ? 'cal-today' : ''}" onclick="calendarEditDay('${date}')" aria-label="${date}, ${escapeHtml((day.name || day.type) + managed)}"${managed ? ` title="${escapeHtml(day.name + managed)}"` : ''} ${date === todayKey ? 'aria-current="date"' : ''}><span class="calendar-day-number">${i+1}</span><span class="calendar-day-label">${escapeHtml(label)}</span><span class="calendar-day-dot" aria-hidden="true"></span></button>`;
           }).join('')}</div>
         </div>
         <div class="card calendar-upcoming"><div class="card-head"><div><h3>Coming up</h3><div class="desc">Upcoming holidays and changes</div></div></div><div class="card-pad">${upcoming.length ? upcoming.map(([date,day]) => `<div class="calendar-upcoming-item"><div class="calendar-upcoming-date">${new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{month:'short',day:'numeric',timeZone:'UTC'})} ${calendarStatusPill(day.type)}</div><div class="calendar-upcoming-name">${escapeHtml(day.name || 'Special hours')}</div>${day.type === 'special' ? `<div class="field-hint">${OfficeCalendar.clock(day.start)} &ndash; ${OfficeCalendar.clock(day.end)}</div>` : ''}</div>`).join('') : '<p class="muted">No upcoming exceptions.</p>'}</div></div>
@@ -126,6 +128,12 @@ function calendarToggleLunch() {
 function calendarEditDay(date) {
   const cfg = OfficeCalendar.get(), existing = cfg.days[date] || OfficeCalendar.day(date,cfg);
   const dateLabel=new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
+  // Holidays and closures from the Super Admin working calendar are read-only here.
+  if (!cfg.days[date] && cfg.workingCalendarDays?.[date]) {
+    const managed = cfg.workingCalendarDays[date];
+    openModal('Day details', `<div class="calendar-day-editor"><p class="calendar-editor-date">${escapeHtml(dateLabel)}</p><div>${calendarStatusPill(managed.type)}</div><p class="calendar-upcoming-name">${escapeHtml(managed.name)}</p><p class="field-hint">Managed by the Super Admin in the working calendar.</p></div>`, [{label:'Close',cls:'btn-ghost',action:closeModal}]);
+    return;
+  }
   openModal('Edit day', `
     <div class="calendar-day-editor"><p class="calendar-editor-date">${escapeHtml(dateLabel)}</p><p class="field-hint calendar-editor-help">Set the office status for this date.</p>
     <div class="field"><label for="calType">Day status</label><select id="calType" onchange="calendarUpdateDayFields()">${['open','closed','holiday','special'].map(type => `<option value="${type}" ${existing.type === type ? 'selected' : ''}>${type === 'special' ? 'Special hours' : type[0].toUpperCase()+type.slice(1)}</option>`).join('')}</select></div>

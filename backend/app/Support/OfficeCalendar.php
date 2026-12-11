@@ -29,10 +29,47 @@ class OfficeCalendar
         return json_decode(DB::table('office_calendar')->where('id', 1)->value('payload'), true);
     }
 
+    /**
+     * Holidays and closures from the Super Admin working calendar (the ARTA working-calendar versions, with
+     * verified national holidays applied by PhilippineHolidayCalendar). A date uses the latest verified version
+     * effective on that date, the same rule as ArtaDeadlineCalculator. Only non-working entries are returned;
+     * working-hour exceptions there govern ARTA counting, not office hours. Read-only: nothing here is stored.
+     */
+    public static function workingCalendarDays(array $calendar): array
+    {
+        static $cache = [];
+        $versions = is_array($calendar['artaCalendars'] ?? null) ? array_values(array_filter($calendar['artaCalendars'], 'is_array')) : [];
+        if (!$versions) return [];
+        $key = md5(json_encode($versions));
+        if (isset($cache[$key])) return $cache[$key];
+        $versions = PhilippineHolidayCalendar::applyToArtaVersions($versions);
+        usort($versions, fn ($a, $b) => strcmp($a['effectiveDate'] ?? '', $b['effectiveDate'] ?? ''));
+        $allowUnverified = ArtaReadiness::isLocalMockMode();
+        $days = [];
+        foreach ($versions as $index => $version) {
+            if (($version['verified'] ?? false) !== true && !$allowUnverified) continue;
+            $from = $version['effectiveDate'] ?? null;$until = $versions[$index + 1]['effectiveDate'] ?? null;
+            if (!is_string($from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) continue;
+            foreach (is_array($version['days'] ?? null) ? $version['days'] : [] as $date => $entry) {
+                $date = (string) $date;
+                if (!is_array($entry) || !in_array($entry['type'] ?? null, ['holiday', 'closed'], true) || $date < $from || ($until !== null && $date >= $until)) continue;
+                $days[$date] = ['type' => $entry['type'], 'name' => trim((string) ($entry['name'] ?? '')) ?: ($entry['type'] === 'holiday' ? 'Holiday' : 'Office closure'), 'source' => 'working-calendar'];
+            }
+        }
+        ksort($days);
+        return $cache[$key] = $days;
+    }
+
+    /** A date-specific office exception wins; otherwise a working-calendar holiday or closure applies. */
+    private static function exception(string $date, array $calendar): ?array
+    {
+        return $calendar['days'][$date] ?? self::workingCalendarDays($calendar)[$date] ?? null;
+    }
+
     public static function intervals(string $date, array $calendar): array
     {
         $weekly = $calendar['weekly'][CarbonImmutable::parse($date, 'Asia/Manila')->dayOfWeek];
-        $day = $calendar['days'][$date] ?? null;
+        $day = self::exception($date, $calendar);
         if ($day && in_array($day['type'], ['closed', 'holiday'])) return [];
         if (!$day && !$weekly['open']) return [];
         $start = $day['start'] ?? $weekly['start']; $end = $day['end'] ?? $weekly['end'];
@@ -47,7 +84,7 @@ class OfficeCalendar
         $calendar ??= self::get(); $date = $now->toDateString(); $time = $now->format('H:i');
         $ranges = self::intervals($date, $calendar);
         $open = count(array_filter($ranges, fn ($r) => $time >= $r[0] && $time < $r[1])) > 0;
-        $exception = $calendar['days'][$date] ?? null;
+        $exception = self::exception($date, $calendar);
         $weekly = $calendar['weekly'][$now->dayOfWeek];
         $dayOpen = $exception ? in_array($exception['type'], ['open', 'special']) : $weekly['open'];
         $start = $exception['start'] ?? $weekly['start']; $end = $exception['end'] ?? $weekly['end'];

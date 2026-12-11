@@ -106,3 +106,22 @@ it('preserves disability priority for student and guest walkins', function (stri
     $this->getJson('/api/visits/'.$q['visitId'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token('test@iskolarngbayan.pup.edu.ph')])->assertOk()->assertJsonPath('queue.isPWD',true);
     $this->getJson('/api/queue',calendarHeaders())->assertOk()->assertJsonFragment(['isPWD'=>true]);
 })->with(['Student','Guest']);
+
+it('applies verified working-calendar holidays read-only while office exceptions take precedence', function () {
+    $cfg = OfficeCalendar::get();
+    $weekday = '2030-03-12'; $override = '2030-03-13'; $unverified = '2031-03-12';
+    $cfg['days'][$override] = ['type' => 'special', 'name' => 'Office event', 'start' => '09:00', 'end' => '12:00'];
+    $cfg['artaCalendars'] = [
+        ['revision' => 1, 'effectiveDate' => '2030-01-01', 'timezone' => 'Asia/Manila', 'verified' => true, 'weekly' => $cfg['weekly'], 'breaks' => [],
+         'days' => [$weekday => ['type' => 'holiday', 'name' => 'Configured holiday', 'basis' => 'Synthetic test basis'], $override => ['type' => 'closed', 'name' => 'Configured closure', 'basis' => 'Synthetic test basis']]],
+        ['revision' => 2, 'effectiveDate' => '2031-01-01', 'timezone' => 'Asia/Manila', 'verified' => false, 'weekly' => $cfg['weekly'], 'breaks' => [],
+         'days' => [$unverified => ['type' => 'holiday', 'name' => 'Draft holiday', 'basis' => 'Synthetic test basis']]],
+    ];
+    DB::table('office_calendar')->where('id', 1)->update(['payload' => json_encode($cfg)]);
+    $days = $this->getJson('/api/calendar')->assertOk()->assertJsonMissingPath('calendar.artaCalendars')->json('calendar.workingCalendarDays');
+    expect($days[$weekday]['name'])->toBe('Configured holiday')->and($days)->not->toHaveKey($unverified);
+    $stored = OfficeCalendar::get();
+    expect(OfficeCalendar::intervals($weekday, $stored))->toBe([])
+        ->and(OfficeCalendar::intervals($override, $stored))->toBe([['09:00', '12:00']])
+        ->and($stored['days'])->not->toHaveKey($weekday);
+});

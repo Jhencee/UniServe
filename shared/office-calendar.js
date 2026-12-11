@@ -29,7 +29,9 @@
   function day(date, cfg = config) {
     // UTC midnight is the preceding day for +08:00; use noon for weekday.
     const w = new Date(date + 'T12:00:00+08:00').getUTCDay();
-    const schedule = cfg.weekly[w], exception = cfg.days[date];
+    // A date-specific office exception wins; otherwise a holiday or closure from the Super Admin working
+    // calendar (read-only, supplied by the server as workingCalendarDays) overrides the weekly schedule.
+    const schedule = cfg.weekly[w], exception = cfg.days[date] || cfg.workingCalendarDays?.[date];
     if (exception && ['closed', 'holiday'].includes(exception.type)) return {...exception, open: false};
     if (exception && ['open', 'special'].includes(exception.type)) return {...exception, open: true, start: exception.start || schedule.start, end: exception.end || schedule.end};
     return {...schedule, type: schedule.open ? 'open' : 'closed', name: schedule.open ? '' : 'Weekend'};
