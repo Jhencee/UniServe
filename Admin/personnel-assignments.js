@@ -16,7 +16,7 @@ function assignmentAppliedFilterCount(){return Number(!!assignmentServiceFilter)
 function updateAssignmentFilterCount(){const node=document.getElementById('assignmentFilterCount');if(!node)return;const count=assignmentAppliedFilterCount();node.textContent=String(count);node.hidden=!count;}
 function syncAssignmentFilterDraft(){const service=document.getElementById('assignmentServiceFilter'),processing=document.getElementById('assignmentArtaFilter');if(service)service.value=assignmentServiceFilter||'';if(processing)processing.value=assignmentArtaFilter||'all';}
 function resetAssignmentFilterDraft(){const service=document.getElementById('assignmentServiceFilter'),processing=document.getElementById('assignmentArtaFilter');if(service)service.value='';if(processing)processing.value='all';}
-function applyAssignmentFilters(){const popover=document.querySelector('.assignment-filter-popover');assignmentServiceFilter=document.getElementById('assignmentServiceFilter')?.value||'';assignmentArtaFilter=document.getElementById('assignmentArtaFilter')?.value||'all';assignmentPage=1;if(popover)popover.open=false;renderStaffAssignmentTable();}
+function applyAssignmentFilters(){if(typeof txnContextFilters!=='undefined')txnContextFilters=false;const popover=document.querySelector('.assignment-filter-popover');assignmentServiceFilter=document.getElementById('assignmentServiceFilter')?.value||'';assignmentArtaFilter=document.getElementById('assignmentArtaFilter')?.value||'all';assignmentPage=1;if(popover)popover.open=false;renderStaffAssignmentTable();}
 function assignmentArtaPill(item){const state=item?.state||'unavailable',tone=state==='overdue'||state==='completed_beyond_deadline'?'pill-danger':['approaching','due_today'].includes(state)?'pill-warn':['within_deadline','completed_within_deadline'].includes(state)?'pill-ok':state==='review_required'?'pill-gold':'pill-info',label=ArtaTiming.label(state)+(state==='overdue'?' - '+ArtaTiming.duration(item?.timing?.overdueWorkingSeconds):'');return `<span class="pill ${tone}">${escapeHtml(label)}</span>`;}
 function assignmentArtaCell(item){return (item?.state||'unavailable')==='unavailable'?'<span class="muted assignment-processing-unavailable">Unavailable</span>':assignmentArtaPill(item);}
 function openArtaNotice(id){const n=artaMonitor.notifications.find(item=>item.id===id);if(!n)return;if(n.kind==='transaction')openTransactionFromNotification(n.transactionId);else openAssignmentFromNotification(n.kind,n.transactionId);}
@@ -28,11 +28,11 @@ async function refreshStaffAssignments(){
 function assignmentForTransaction(id){return staffAssignments.find(t=>t.kind==='transaction'&&t.id===id);}
 function assignmentIsActive(t){return !['Completed','Cancelled','Declined','Disapproved','Resolved','Released','Claimed','Skipped','No-show','No Show'].includes(String(t.transactionStatus||t.status||'').trim());}
 function assignmentRowsForFilters({ownership=true}={}){
- const search=(document.getElementById('assignmentSearch')?.value??assignmentSearchValue).trim().toLocaleLowerCase();
+ const search=UniServeUX.searchTerms(document.getElementById('assignmentSearch')?.value??assignmentSearchValue);
  return staffAssignments.map((t,index)=>({t,index})).filter(({t})=>assignmentIsActive(t))
   .filter(({t})=>!assignmentServiceFilter||t.service===assignmentServiceFilter)
   .filter(({t})=>assignmentArtaFilter==='all'||(artaItem(t.kind,t.id)?.state||'unavailable')===assignmentArtaFilter)
-  .filter(({t})=>!search||[t.reference,t.service].some(value=>String(value||'').toLocaleLowerCase().includes(search)))
+  .filter(({t})=>UniServeUX.matchesSearch([t.reference,t.service,t.assignedName],search))
   .filter(({t})=>!ownership||assignmentFilter==='all'||(assignmentFilter==='mine'?t.assignedId===currentUser.id:!t.assignedId));
 }
 function renderStaffAssignments(){

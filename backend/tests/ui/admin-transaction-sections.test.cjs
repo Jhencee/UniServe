@@ -39,13 +39,12 @@ test('Active Assignments combines service and processing filters and includes tr
  c.setAssignmentArtaFilter('within_deadline');vm.runInContext("assignmentServiceFilter='Service B'",c);assert.equal(vm.runInContext('assignmentArtaFilter',c),'within_deadline');assert.equal(c.artaItem('appointment','ap-1')?.state,'within_deadline');assert.deepEqual(JSON.parse(JSON.stringify(c.assignmentRowsForFilters().map(({t})=>t.id))),['ap-1']);
 });
 
-test('All Transactions combines owner, transaction/document status, and processing filters',()=>{
+test('All Transactions combines transaction/document status and processing filters',()=>{
  const records=[{id:'t1',requestStatus:'Pending',pickupStatus:'Preparing'},{id:'t2',requestStatus:'Approved',pickupStatus:'Ready'},{id:'t3',requestStatus:'Pending',pickupStatus:null}];
- const c={txnFilter:'my',txnStatusFilter:'transaction:Pending',artaFilter:'overdue',currentUser:{id:'admin-1'},TXN_STATUSES:['Pending','Approved'],txnScope:db=>db.transactions,requestStatusLabel:r=>r.requestStatus,assignmentForTransaction:id=>id==='t1'?{assignedId:'admin-1'}:{assignedId:'admin-2'},artaItem:(kind,id)=>({state:id==='t1'?'overdue':'within_deadline'}),escapeHtml:String,document:{getElementById:()=>({value:''})}};
+ const c={txnStatusFilter:'transaction:Pending',artaFilter:'overdue',currentUser:{id:'admin-1'},TXN_STATUSES:['Pending','Approved'],txnScope:db=>db.transactions,requestStatusLabel:r=>r.requestStatus,assignmentForTransaction:id=>id==='t1'?{assignedId:'admin-1'}:{assignedId:'admin-2'},artaItem:(kind,id)=>({state:id==='t1'?'overdue':'within_deadline'}),escapeHtml:String,document:{getElementById:()=>({value:''})}};
  vm.createContext(c);vm.runInContext(admin.slice(admin.indexOf('function txnFilteredRows('),admin.indexOf('function setTxnService(')),c);
  assert.deepEqual(JSON.parse(JSON.stringify(c.txnFilteredRows({transactions:records}).map(r=>r.id))),['t1']);
- vm.runInContext("txnStatusFilter='document:ready';artaFilter='all';",c);assert.deepEqual(JSON.parse(JSON.stringify(c.txnFilteredRows({transactions:records}).map(r=>r.id))),[]);
- vm.runInContext("txnFilter='all';",c);assert.deepEqual(JSON.parse(JSON.stringify(c.txnFilteredRows({transactions:records}).map(r=>r.id))),['t2']);
+ vm.runInContext("txnStatusFilter='document:ready';artaFilter='all';",c);assert.deepEqual(JSON.parse(JSON.stringify(c.txnFilteredRows({transactions:records}).map(r=>r.id))),['t2']);
  const options=c.transactionStatusOptions({transactions:records});assert.match(options,/optgroup label="Transaction status"/);assert.match(options,/optgroup label="Document status"/);
 });
 

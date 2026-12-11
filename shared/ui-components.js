@@ -283,6 +283,8 @@
     const stamp=new Date(q.checkedInAt||q.createdAt);return !Number.isNaN(+stamp)&&OfficeCalendar.parts(stamp).date<OfficeCalendar.parts(now).date;
   }
   function statusLabel(status){return ({Requested:'Pending',Booked:'Approved','Checked-in':'Checked In','No-show':'No-Show',Processing:'In Progress',Rejected:'Declined','Pending review':'Pending Verification',Accepted:'Verified','Needs correction':'For Correction'})[status]||status;}
+  // Display-only names for stored service-request states; stored values and lifecycle rules are unchanged.
+  function transactionStatusLabel(status){const value=String(status??'').trim();return ({'Awaiting Compliance':'Awaiting Requirements','For Release':'Ready for Release',Released:'Completed',Declined:'Disapproved'})[value]||value;}
   function paginationIcon(direction){const path=direction==='previous'?'m15 18-6-6 6-6':'m9 18 6-6-6-6';return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
   function positionActionMenu(trigger,menu){
     if(!trigger||!menu)return;
@@ -435,11 +437,17 @@
     return visitStatus(appt);
   }
   function statusBadge(status){
-    const colors={Pending:'warn',Requested:'warn',Waiting:'warn',Unfinished:'warn','Under Review':'warn',Processing:'info',Serving:'info',Booked:'info',Scheduled:'info',Open:'info',Approved:'ok',Completed:'ok',Resolved:'ok',Called:'gold','Checked-in':'gold',Rejected:'danger',Declined:'danger',Cancelled:'danger','No-show':'danger',Skipped:'danger',Closed:'danger',Denied:'danger',Revoked:'danger',Expired:'danger'};
+    const colors={Pending:'warn',Requested:'warn',Waiting:'warn',Unfinished:'warn','Under Review':'warn',Processing:'info',Serving:'info',Booked:'info',Scheduled:'info',Open:'info',Approved:'ok',Completed:'ok',Resolved:'ok',Called:'gold','Checked-in':'gold',Rejected:'danger',Declined:'danger',Cancelled:'danger','No-show':'danger',Skipped:'danger',Closed:'danger',Denied:'danger',Revoked:'danger',Expired:'danger',Disapproved:'danger'};
     return `<span class="pill pill-${colors[status]||'info'}">${esc(statusLabel(status))}</span>`;
   }
   function install() {root.openModal=unifiedModal;root.closeModal=closeUnifiedModal;root.toast=unifiedToast;root.statusPill=statusBadge;}
-  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,restoreActionMenu,enhanceSelect,enhanceSelects,enhanceFilterSelects,refreshSelect:updateCustomSelect,dateTimeText,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
+  // Shared list search: trimmed, case- and accent-insensitive, partial matching. Every word typed must appear in at
+  // least one of the supplied fields, so "juan 2026" matches a name plus a reference. Callers pass only fields the
+  // signed-in user can see, so hidden or restricted values are never matched.
+  function searchText(value){return String(value??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().replace(/\s+/g,' ').trim();}
+  function searchTerms(query){return searchText(query).split(' ').filter(Boolean);}
+  function matchesSearch(fields,query){const terms=Array.isArray(query)?query:searchTerms(query);if(!terms.length)return true;const haystack=searchText([].concat(fields).filter(value=>value!==null&&value!==undefined&&value!=='').join(' '));return terms.every(term=>haystack.includes(term));}
+  root.UniServeUX={searchText,searchTerms,matchesSearch,statusLabel,transactionStatusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,restoreActionMenu,enhanceSelect,enhanceSelects,enhanceFilterSelects,refreshSelect:updateCustomSelect,dateTimeText,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
     ensureConnectionManager();
     const resetStaffFilterPanel=details=>{
@@ -553,7 +561,7 @@
       if(modal?.dataset.busy==='true'){event.preventDefault();return;}
       // Live search and filter boxes update as the user types. Enter there is not a submission, so it must not
       // activate the page's primary button (for example Create service in the card header).
-      if(input.closest('.search-box,.thread-search,.filter-bar,[role="search"]')||(!modal&&input.type==='search'))return;
+      if(input.closest('.search-box,.ux-search,.thread-search,.filter-bar,[role="search"]')||(!modal&&input.type==='search'))return;
       if(input.form)return; // Preserve native submission and validation.
       const scope=modal||input.closest('.card,.login-card,section');
       if(!scope)return;

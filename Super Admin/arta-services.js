@@ -237,7 +237,7 @@ function renderArtaList() {
  const list=document.getElementById('artaList');if(!list)return;
  const items=artaServices.map((s,i)=>({s,i})).filter(({s})=>{
   const recorded=artaStandardsVerified(s.arta);
-  return `${s.label||''} ${s.desc||''}`.toLowerCase().includes(artaSearch.trim().toLowerCase())
+  return UniServeUX.matchesSearch([s.label,s.desc],artaSearch)
    &&(artaFilter==='all'||(artaFilter==='configured'?recorded:!recorded));
  });
  list.innerHTML=items.length?`<div class="table-wrap arta-service-table-wrap"><table class="arta-service-table"><thead><tr><th>Service</th><th>Classification</th><th>Processing Time</th><th>Status</th><th class="arta-action-heading">Action</th></tr></thead><tbody>${items.map(({s,i})=>{

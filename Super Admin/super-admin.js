@@ -514,6 +514,7 @@ function navigate(key) {
   UniServeUX.closeStaffPopovers?.();
   if (key === 'accessreview') key = 'users';
   if (!TITLES[key]) key = 'dashboard';
+  if (key === 'transactions' && state_view !== 'transactions' && typeof clearPersonnelTxnContextFilters === 'function') clearPersonnelTxnContextFilters();
   state_view = key;
   sessionStorage.setItem('uniserve_super_view:'+currentUser.id,key);
   document.getElementById('pageTitle').textContent = TITLES[key][0];
@@ -769,17 +770,14 @@ function resetAuditFilterDraft(){for(const id of ['auditDraftFrom','auditDraftTo
 function applyAuditFilters(){const from=document.getElementById('auditDraftFrom'),to=document.getElementById('auditDraftTo');if(!from||!to)return;syncAuditDraftDateBounds();RANGES.audit={from:from.value||'',to:to.value||''};auditState.cat=document.getElementById('auditDraftCategory')?.value||'';auditState.user=document.getElementById('auditDraftUser')?.value||'';auditState.page=1;const popover=document.querySelector('.audit-filter-popover');if(popover)popover.open=false;updateAuditFilterCount();renderLogTable();}
 function auditFilterPopoverHtml(users){const count=auditAppliedFilterCount();return `<details class="staff-filter-popover txn-filter-popover super-transaction-filter-popover audit-filter-popover" ontoggle="if(this.open)syncAuditFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="auditFilterCount" class="staff-filter-count"${count?'':' hidden'}>${count}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="auditDraftFrom" type="date" aria-label="From date" onchange="syncAuditDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="auditDraftTo" type="date" aria-label="To date" onchange="syncAuditDraftDateBounds('to')"></label><label class="staff-filter-field staff-filter-field-full"><span>Category</span><select id="auditDraftCategory" aria-label="Category"><option value="">All categories</option>${AUDIT_CATEGORIES.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select></label><label class="staff-filter-field staff-filter-field-full"><span>User</span><select id="auditDraftUser" aria-label="User"><option value="">All users</option>${users.map(u=>`<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetAuditFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyAuditFilters()">Apply</button></div></div></details>`;}
 function auditFiltered(db) {
-  const q = auditState.q.toLowerCase(), r = RANGES.audit;
+  const q = UniServeUX.searchTerms(auditState.q), r = RANGES.audit;
   const from = auditDateBoundary(r.from, false), to = auditDateBoundary(r.to, true);
   return db.activityLog.filter(e => {
     if (auditState.cat && categoryOf(e) !== auditState.cat) return false;
     if (auditState.user && e.user !== auditState.user) return false;
     if (from && new Date(e.ts) < from) return false;
     if (to && new Date(e.ts) > to) return false;
-    if (q) {
-      const hay = [e.user, auditActionLabel(e.action), e.target || '', ...(e.changes || []).map(c => `${c.field} ${c.from} ${c.to}`)].join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (q.length && !UniServeUX.matchesSearch([e.user, auditActionLabel(e.action), e.target || '', ...(e.changes || []).map(c => `${c.field} ${c.from ?? ''} ${c.to ?? ''}`)], q)) return false;
     return true;
   }).sort((a,b)=>(Date.parse(b.ts)||0)-(Date.parse(a.ts)||0));
 }

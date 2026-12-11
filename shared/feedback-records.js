@@ -24,10 +24,11 @@
     const serviceValue=row.serviceKey||row.service;if(applied.service&&serviceValue!==applied.service)return false;
     const day=dateKey(row.date);if(applied.from&&(!day||day<applied.from))return false;if(applied.to&&(!day||day>applied.to))return false;
     if(applied.satisfaction&&String(row.satisfaction)!==applied.satisfaction)return false;
-    if(query){const priorLabels=row.kind==='csm'?'CSM v2 SQD0':'Legacy feedback legacy rating';const haystack=[row.reference,row.service,typeLabel(row),priorLabels,satisfactionText(row),row.source.suggestions,row.source.comment,row.source.clientType,row.source.region].join(' ').toLowerCase();if(!haystack.includes(query))return false;}
+    // Only values shown for the record are searched; internal form-version labels are not.
+    if(query.length&&!UniServeUX.matchesSearch([row.reference,row.service,typeLabel(row),satisfactionText(row),row.source.suggestions,row.source.comment,row.source.clientType,row.source.region],query))return false;
     return true;
   }
-  function buildFiltered(){const query=searchQuery.trim().toLowerCase();filtered=source.filter(row=>matches(row,query));page=Math.max(1,Math.min(page,Math.max(1,Math.ceil(filtered.length/PAGE_SIZE))));}
+  function buildFiltered(){const query=UniServeUX.searchTerms(searchQuery);filtered=source.filter(row=>matches(row,query));page=Math.max(1,Math.min(page,Math.max(1,Math.ceil(filtered.length/PAGE_SIZE))));}
   function serviceOptions(){const values=new Map();for(const row of source)values.set(row.serviceKey||row.service,row.service);return [...values].filter(([key])=>key).sort((a,b)=>a[1].localeCompare(b[1]));}
   function fieldOptions(items,selected){return items.map(([value,label])=>`<option value="${text(value)}" ${String(value)===String(selected)?'selected':''}>${text(label)}</option>`).join('');}
   function renderToolbar(){

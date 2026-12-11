@@ -871,7 +871,7 @@ function renderDocumentsPage() {
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
 }
 function openDocumentService(key){documentsServiceKey=key;renderDocumentsPage();const button=document.querySelector('#visitorSectionBar button');if(button){const label=key?'Back to all services':'Back to services';button.setAttribute('aria-label',label);button.title=label;}}
-function filterDocumentServices(value){const query=value.trim().toLowerCase(),rows=[...document.querySelectorAll('#documentsServiceList .svc-item')];rows.forEach(row=>row.hidden=!row.dataset.search.includes(query));const empty=document.getElementById('documentsServiceEmpty');if(empty){empty.hidden=rows.some(row=>!row.hidden);empty.textContent=rows.length?'No services match your search.':'No services are available.';}}
+function filterDocumentServices(value){const rows=[...document.querySelectorAll('#documentsServiceList .svc-item')];rows.forEach(row=>row.hidden=!UniServeUX.matchesSearch(row.dataset.search||'',value));const empty=document.getElementById('documentsServiceEmpty');if(empty){empty.hidden=rows.some(row=>!row.hidden);empty.textContent=rows.length?'No services match your search.':'No services are available.';}}
 async function openDocumentsPage(serviceKey='') {
   documentsServiceKey=serviceKey;renderDocumentsPage();
   const navigation=visitorNavigationVersion;
@@ -944,9 +944,8 @@ function renderVisitPicker() {
     </section>`;
 }
 function filterServices(v) {
-  const q = (v || '').trim().toLowerCase();
   let shown = 0;
-  document.querySelectorAll('#svcList .svc-item').forEach(el => { const ok = !q || el.dataset.q.includes(q); el.hidden = !ok; if (ok) shown++; });
+  document.querySelectorAll('#svcList .svc-item').forEach(el => { const ok = UniServeUX.matchesSearch(el.dataset.q || '', v || ''); el.hidden = !ok; if (ok) shown++; });
   const empty = document.getElementById('svcEmpty');
   if (empty) empty.hidden = shown > 0;
 }

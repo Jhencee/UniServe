@@ -1,7 +1,8 @@
 (() => {
   const esc=value=>escapeHtml(value==null?'':String(value));
   const day=value=>{if(!value)return '';if(/^\d{4}-\d{2}-\d{2}$/.test(String(value)))return String(value);const date=new Date(value);if(!Number.isFinite(+date))return '';return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);};
-  const inRange=(value,range)=>{const key=day(value);return !!key&&(!range.from||key>=range.from)&&(!range.to||key<=range.to);};
+  // With no dates selected ("All dates") every record is included; a date range includes both end dates (Philippine time).
+  const inRange=(value,range)=>{if(!range.from&&!range.to)return true;const key=day(value);return !!key&&(!range.from||key>=range.from)&&(!range.to||key<=range.to);};
   const pct=(part,total)=>total?`${(part/total*100).toFixed(1)}%`:'Not measurable';
   const band=value=>value==null?'Not measurable':value<60?'Poor':value<80?'Fair':value<90?'Satisfactory':value<95?'Very Satisfactory':'Outstanding';
   const statements=['I am satisfied with the service that I availed.','I spent a reasonable amount of time for my transaction.','The office followed the transaction requirements and steps based on the information provided.','The steps (including payment) I needed to do for my transaction were easy and simple.','I easily found information about my transaction from the office website.','I paid a reasonable amount of fees for my transaction.','I am confident my online transaction was secure.','The office online support was available, and support was quick to respond if I asked questions.','I got what I needed from the government office, or denial of request was sufficiently explained.'];

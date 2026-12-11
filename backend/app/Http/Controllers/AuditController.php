@@ -43,10 +43,21 @@ class AuditController extends Controller
             }
         }
         if (!empty($data['category'])) $query->where('category',$data['category']);
-        if (!empty($data['actor'])) $query->where('actor_name','like','%'.$data['actor'].'%');
+        if (!empty($data['actor'])) $query->where('actor_name','like','%'.addcslashes(trim($data['actor']),'\\%_').'%');
         if (!empty($data['from'])) $query->where('created_at','>=',\Carbon\CarbonImmutable::parse($data['from'],'Asia/Manila')->utc());
         if (!empty($data['to'])) $query->where('created_at','<',\Carbon\CarbonImmutable::parse($data['to'],'Asia/Manila')->addDay()->utc());
-        if (!empty($data['q'])) $query->where(fn($q)=>$q->where('action','like','%'.$data['q'].'%')->orWhere('target','like','%'.$data['q'].'%')->orWhere('actor_name','like','%'.$data['q'].'%'));
+        // Same behavior as the portal list search: trimmed, case-insensitive, partial, and every word must match one of
+        // the visible fields. Text is matched literally (% and _ are not wildcards) through bound parameters.
+        if (!empty($data['q'])) {
+            foreach (array_slice(preg_split('/\s+/u', trim($data['q']), -1, PREG_SPLIT_NO_EMPTY), 0, 8) as $term) {
+                $like = '%'.addcslashes($term, '\\%_').'%';
+                $legacy = self::legacyActionPatterns($term);
+                $query->where(function ($q) use ($like, $legacy) {
+                    $q->where('action', 'like', $like)->orWhere('target', 'like', $like)->orWhere('actor_name', 'like', $like);
+                    foreach ($legacy as $pattern) $q->orWhere('action', 'like', $pattern);
+                });
+            }
+        }
         if (!empty($data['review']) && isset($data['review_ids'])) $query->whereIn('id',$data['review_ids']);
         $page = $query->paginate(30); $page->getCollection()->transform(function($row){$changes=json_decode($row->changes,true);$row->changes=is_array($changes)?$changes:[];return $row;});
         $response=$page->toArray();
@@ -58,5 +69,34 @@ class AuditController extends Controller
             }
         }
         return response()->json($response);
+    }
+
+    /**
+     * Older entries were stored as raw requests (for example "POST api/login") and are shown with friendly names in the
+     * Audit Trail. Searching a word from a friendly name also finds those older entries. The patterns are fixed server
+     * constants; only the comparison with the typed word uses user input.
+     */
+    private const LEGACY_ACTIONS = [
+        'Signed in' => ['%api/login'], 'Signed out' => ['%api/logout'], 'Password changed' => ['%api/password'], 'Profile updated' => ['%api/profile'],
+        'Walk-in registered' => ['POST %api/visits'], 'Visitor feedback submitted' => ['%api/%/feedback%'], 'Appointment checked in' => ['%api/%/check-in%'],
+        'Visit cancelled' => ['%api/%/cancel%', '%api/queue/% Cancelled'], 'Next visitor called' => ['%api/queue/call-next%'],
+        'Visitor called' => ['%api/queue/% Called'], 'Service started' => ['%api/queue/% Serving'], 'Visitor skipped' => ['%api/queue/% Skipped'],
+        'Visit completed' => ['%api/queue/% Completed'], 'Visitor returned to waiting' => ['%api/queue/% Waiting'],
+        'Appointment requested' => ['% api/appointments', '% /api/appointments'], 'Appointment schedule updated' => ['%api/appointments/%'],
+        'Admin account created' => ['POST %api/admins%'], 'Admin account removed' => ['DELETE %api/admins%'], 'Admin account updated' => ['PATCH %api/admins%', 'PUT %api/admins%'],
+        'Office availability updated' => ['%api/calendar'], 'System settings updated' => ['%api/settings'],
+        'Service removed' => ['DELETE %api/services%'], 'Service updated' => ['POST %api/services%', 'PUT %api/services%', 'PATCH %api/services%'],
+        'Transaction updated' => ['%api/service-records%'], 'Message sent' => ['%api/chats/%/messages%'], 'Conversation deleted' => ['DELETE %api/chats%'],
+        'Confidential case updated' => ['%api/confidential%'], 'Appointment email queued' => ['POST %api/notifications%'], 'Pending emails cancelled' => ['DELETE %api/notifications%'],
+        'Saved records synchronized' => ['%api/import-browser%', 'Imported % legacy browser records'], 'Access denied' => ['Denied %'],
+    ];
+
+    private static function legacyActionPatterns(string $term): array
+    {
+        $patterns = [];
+        foreach (self::LEGACY_ACTIONS as $label => $list) {
+            if (mb_stripos($label, $term) !== false) array_push($patterns, ...$list);
+        }
+        return array_values(array_unique($patterns));
     }
 }

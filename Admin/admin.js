@@ -813,6 +813,9 @@ async function navigate(key) {
   const navigation=++staffNavigationVersion;
   rememberStaffView();
   if (!TITLES[key]) key = 'dashboard';
+  // Filters applied from a dashboard card or notification belong to that visit only: arriving at Transactions
+  // normally (sidebar or another page) returns the default view. A refresh of the same page keeps them.
+  if (key === 'transactions' && state_view !== 'transactions' && txnContextFilters) { txnContextFilters = false; resetTxnContextFilters(); }
   if (key !== 'queue') stopAdminQueuePolling();
   if (key !== 'messages') { stopMessagesPolling(); activeStaffChatId = null; }
   state_view = key; sessionStorage.setItem('uniserve_admin_view:'+currentUser.id,key); txnServiceFilter = staffViewMemory[key]?.txnServiceFilter;
@@ -889,10 +892,10 @@ function staffNotificationItems(db=loadDB()) {
     if(a.status!=='Cancelled')(a.followUpTasks||(a.followUpTask?[a.followUpTask]:[])).filter(t=>!t.completed&&t.dueDate<todayDate).forEach(t=>notifications.push({category:'followups',title:'Follow-up overdue',detail:detail+' · Due '+t.dueDate+(t.ownerName?' · '+t.ownerName:''),id:a.id,action:'View task',kind:'appointment'}));
   });
   (db.transactions||[]).filter(t=>t.caseStatus&&!['Resolved','Closed'].includes(t.caseStatus)).forEach(t=>notifications.push({category:'followups',title:'Case needs follow-up',detail:[t.code||t.id,t.caseStatus].filter(Boolean).join(' ? '),id:t.id,action:'View case',kind:'case'}));
-  (db.transactions||[]).filter(t=>t.pickupStatus==='Preparing').forEach(t=>notifications.push({category:'followups',title:'Document needs preparation',detail:t.code||'Service record',id:t.id,action:'View pending',kind:'document'}));
+  (db.transactions||[]).filter(t=>!t.restricted&&t.pickupStatus==='Preparing').forEach(t=>notifications.push({category:'followups',title:'Document needs preparation',detail:t.code||'Service record',id:t.id,action:'View pending',kind:'document'}));
   (db.transactions||[]).filter(t=>!t.restricted&&t.pickupStatus==='Ready').forEach(t=>{
     const format=t.deliveryFormat==='digital'?'Soft copy':t.deliveryFormat==='hard'?'Hard copy':'Format not selected';
-    notifications.push({category:'delivery',title:'Document For Release',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.pickupUpdatedAt});
+    notifications.push({category:'delivery',title:'Document Ready for Release',detail:[t.visitId||t.code,format,serviceLabel(db,t.service)].filter(Boolean).join(' ? '),id:'ready-'+String(t.id)+'-'+String(t.pickupUpdatedAt||'ready'),targetId:t.id,action:'View transaction',kind:'delivery',occurredAt:t.pickupUpdatedAt});
   });
   (db.transactions||[]).filter(t=>!t.restricted&&t.deliveryFormat&&t.deliveryFormatUpdatedAt).forEach(t=>{
     const digital=t.deliveryFormat==='digital';
@@ -991,7 +994,7 @@ function renderDashboard() {
     metric('Completed today',queueAvailable?completed:'&mdash;')+'</div></section>'+
     '<section class="dash-section admin-operational-overview" aria-labelledby="adminOperationsHeading"><h3 class="overview-section-title" id="adminOperationsHeading">Operational overview</h3><div class="dashboard-today-grid">'+
     '<div class="card"><div class="card-head"><div><h3>Queue status</h3></div></div><div class="card-pad">'+(queueAvailable?dashboardChart([{label:'Waiting',count:waiting.length},{label:'Called',count:called},{label:'Serving',count:serving},{label:'Completed today',count:completed}],'donut','Queue status: waiting '+waiting.length+', called '+called+', serving '+serving+', completed today '+completed):availability.queue==='failed'?emptyChart(queueMessage):UniServeUX.loadingStatus('Loading queue status'))+'</div></div>'+
-    '<div class="card"><div class="card-head"><div><h3>Open work</h3></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'For Release',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):'')+(availability.appointments==='failed'||availability.records==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</div></div>'+
+    '<div class="card"><div class="card-head"><div><h3>Open work</h3></div></div><div class="card-pad">'+(appointmentsAvailable||recordsAvailable||queueAvailable?dashboardBarChart([...(appointmentsAvailable?[{label:'Appointment requests',count:requests},{label:'Schedule changes',count:changes}]:[]),...(queueAvailable?[{label:'Unfinished visits',count:unfinished}]:[]),...(recordsAvailable?[{label:'Preparing documents',count:preparingDocuments},{label:'Ready for Release',count:readyDocuments},{label:'Pending transactions',count:pending}]:[])],'Open work by category'):'')+(availability.appointments==='failed'||availability.records==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</div></div>'+
     '<section class="card arta-current-deadlines" id="artaCurrentDeadlines" aria-label="Processing deadlines"><div class="card-head"><div><h3>Processing deadlines</h3></div></div><div class="card-pad"><div class="arta-deadline-counts" role="status">'+UniServeUX.loadingStatus('Loading processing deadlines')+'</div></div></section>'+
     '<section class="card arta-processing-status-card" aria-label="Transaction status"><div class="card-head"><div><h3>Transaction status</h3></div></div><div class="card-pad"><div id="artaProcessingStatusSlot" aria-live="polite">'+UniServeUX.loadingStatus('Loading transaction status')+'</div></div></section></div></section>'+
     '<section class="dash-section admin-transaction-activity" aria-labelledby="transactionActivityHeading"><div class="analytics-heading"><h3 class="overview-section-title" id="transactionActivityHeading">Transaction activity</h3><button type="button" class="analytics-link" onclick="navigate(\'reports\')">Open reports</button></div>'+adminAnalyticsTabs()+'<section class="card admin-activity-card"><div class="card-pad">'+(recordsAvailable?(txns.length?svgLineChart(trend,'Transaction activity in the selected period'):emptyChart('No transactions recorded in this period.')):(availability.records==='failed'?emptyChart('Transaction data is unavailable.'):'<p class="field-hint" role="status">Loading transaction activity&hellip;</p>'))+'</div></section></section><section class="dash-section admin-office-performance" aria-label="Service performance"><div id="artaPerformanceSlot"></div>'+adminOfficeInsightsHtml(db,dates,availability)+'</section>'+(availability.queue==='failed'||availability.records==='failed'||availability.appointments==='failed'?'<button type="button" class="btn btn-ghost btn-sm" onclick="renderDashboard()">Retry unavailable data</button>':'')+'</div>';
@@ -1437,7 +1440,7 @@ async function findArrivalVisitor(form) {
 function resetStaffTableFilters(kind) {
  if(kind==='appt'){if(staffViewMemory.appointments)staffViewMemory.appointments.apptFilter='all';apptFilter='all';RANGES.appt={from:'',to:''};renderAppointments(false);}
  if(kind==='log'){RANGES.log={from:'',to:''};renderVisitorLogbook(false);}
- if(kind==='txn'){txnStatusFilter='all';txnPage=1;artaFilter='all';txnServiceFilter=undefined;txnPrimaryTab='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';RANGES.txn={from:'',to:''};renderTxnCard(false);}
+ if(kind==='txn'){txnContextFilters=false;txnStatusFilter='all';txnPage=1;artaFilter='all';txnServiceFilter=undefined;txnPrimaryTab='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';RANGES.txn={from:'',to:''};renderTxnCard(false);}
 }
 function showAppointmentReviewFilter(filter) {
  apptFilter=filter;RANGES.appt={from:'',to:''};
@@ -1455,7 +1458,7 @@ function setApprovalDate(date){
 function renderApptTable() {
   const body=document.getElementById('apptBody');
   if(!body)return;
-  const db = loadDB(), q = (document.getElementById('apptSearch')?.value || '').toLowerCase();
+  const db = loadDB(), q = (document.getElementById('apptSearch')?.value || '').trim();
   const approvalDate=document.getElementById('approvalDate')?.value||'';
   const approvalSelectionEnabled=!!approvalDate&&apptFilter==='Requested';
   const selectAll=document.getElementById('selectAllAppointments');
@@ -1465,7 +1468,8 @@ function renderApptTable() {
   if (apptFilter === 'Requested' && approvalDate) rows = rows.filter(r => r.date === approvalDate);
   // Keep unresolved requests visible across dates; the date range narrows scheduled/history rows without hiding pending work.
   rows = rows.filter(r => r.status === 'Requested' || r.rescheduleRequested || r.calendarReview || UniServeUX.conflict(r) || inRange(r.date || r.createdAt, RANGES.appt));
-  if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || visitorCategoryLabel(r.type,r.guestClass).toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.visitId || '').toLowerCase().includes(q));
+  // Restricted rows show only their reference, so only the reference is searchable for them.
+  if (q) rows = rows.filter(r => UniServeUX.matchesSearch(r.restricted ? [r.code, r.visitId] : [r.name, r.email, visitorCategoryLabel(r.type,r.guestClass), r.code, r.visitId, serviceLabel(db, r.service)], q));
   body.innerHTML = rows.length ? rows.map((r, i) => {
     const linkedQ = r.queueId ? db.queues.find(x => x.id === r.queueId) : null;
     const readiness=appointmentReadiness(db,r);
@@ -1541,7 +1545,7 @@ async function editAppointmentRequestStatus(id) {
  const record=loadDB().appointments.find(a=>a.id===id);if(!record)return;
  const options=[['Under Review','Review'],['Approved','Approve'],['Awaiting Compliance','Return for Compliance'],['In Progress','Start Processing'],...(record.status==='Requested'?[['Declined','Decline']]:[])];
  let supervisors=[];try{supervisors=(await SharedAppointments.request('/arta-authorities/immediate-supervisors')).supervisors||[];}catch(error){toast(escapeHtml(error.message),'err');return;}
- openModal('Update service request','<p class="field-hint">Service request: '+escapeHtml(record.requestStatus||'Not recorded')+'</p><div class="field"><label for="apptRequestStatus">Action</label><select id="apptRequestStatus">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></div><div class="field"><label for="apptRequestReason">Note</label><textarea id="apptRequestReason" maxlength="1000" placeholder="Required when returning for compliance or declining"></textarea></div><div id="apptSupervisorApprovalFields" hidden><div class="field"><label for="apptSupervisorId">Immediate supervisor</label><select id="apptSupervisorId"><option value="">Select designated supervisor</option>'+supervisors.map(u=>'<option value="'+escapeHtml(u.id)+'">'+escapeHtml(u.full_name+' ('+u.arta_authority_designation+')')+'</option>').join('')+'</select></div><div class="field"><label for="apptSupervisorApprovalReference">Written approval evidence reference</label><input id="apptSupervisorApprovalReference" maxlength="500" placeholder="Official record or document reference"></div></div>',[
+ openModal('Update service request','<p class="field-hint">Service request: '+escapeHtml(requestStatusLabel(record))+'</p><div class="field"><label for="apptRequestStatus">Action</label><select id="apptRequestStatus">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></div><div class="field"><label for="apptRequestReason">Note</label><textarea id="apptRequestReason" maxlength="1000" placeholder="Required when returning for compliance or declining"></textarea></div><div id="apptSupervisorApprovalFields" hidden><div class="field"><label for="apptSupervisorId">Immediate supervisor</label><select id="apptSupervisorId"><option value="">Select designated supervisor</option>'+supervisors.map(u=>'<option value="'+escapeHtml(u.id)+'">'+escapeHtml(u.full_name+' ('+u.arta_authority_designation+')')+'</option>').join('')+'</select></div><div class="field"><label for="apptSupervisorApprovalReference">Written approval evidence reference</label><input id="apptSupervisorApprovalReference" maxlength="500" placeholder="Official record or document reference"></div></div>',[
   {label:'Cancel',cls:'btn-ghost',action:closeModal},
   {label:'Save',cls:'btn-primary',action:async()=>{try{const status=document.getElementById('apptRequestStatus').value,data={status,reason:document.getElementById('apptRequestReason').value.trim(),revision:record.revision};if(status==='Declined'){data.supervisorId=document.getElementById('apptSupervisorId').value;data.supervisorApprovalReference=document.getElementById('apptSupervisorApprovalReference').value.trim();if(!data.supervisorId||data.supervisorApprovalReference.length<8)throw Error('Select the authorized immediate supervisor and enter the written approval reference.');}const result=await SharedAppointments.request('/appointments/'+encodeURIComponent(id)+'/request-status','PATCH',data);SharedAppointments.cache(result);closeModal();await renderAppointments(true);toast('Service request updated.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
  ]);
@@ -1837,12 +1841,11 @@ function syncLogDraftDateBounds(changed){const from=document.getElementById('log
 function resetLogFilterDraft(){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo');if(from)from.value='';if(to)to.value='';syncLogDraftDateBounds();}
 function applyLogFilters(){const from=document.getElementById('logDraftFrom'),to=document.getElementById('logDraftTo'),popover=document.querySelector('.log-filter-popover');if(!from||!to)return;syncLogDraftDateBounds();RANGES.log={from:from.value||'',to:to.value||''};if(popover)popover.open=false;renderVisitorLogbook(true);}
 function logbookRows(db, ascending) {
-  const q=(document.getElementById('logSearch')?.value||'').toLowerCase(); return [...db.visitorLog].sort((a,b)=>ascending?new Date(a.timeIn)-new Date(b.timeIn):new Date(b.timeIn)-new Date(a.timeIn)).filter(r=>inRange(r.timeIn,RANGES.log)&&(!q||[r.name,visitorCategoryLabel(r.type,recordedGuestClass(db,r)),logIdentity(db,r),logEmail(db,r)].some(v=>String(v||'').toLowerCase().includes(q))));
+  const terms=UniServeUX.searchTerms(document.getElementById('logSearch')?.value||''); return [...db.visitorLog].sort((a,b)=>ascending?new Date(a.timeIn)-new Date(b.timeIn):new Date(b.timeIn)-new Date(a.timeIn)).filter(r=>inRange(r.timeIn,RANGES.log)&&UniServeUX.matchesSearch(r.restricted||r.confidentialCaseId?[r.visitId]:[r.name,r.visitId,visitorCategoryLabel(r.type,recordedGuestClass(db,r)),r.type==='Student'?r.idNumber:'',logIdentity(db,r),logEmail(db,r)],terms));
 }
 function renderLogbookTable() {
-  const db = loadDB(), q = (document.getElementById('logSearch')?.value || '').toLowerCase();
-  let rows = logbookRows(db, false);
-  if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || visitorCategoryLabel(r.type,recordedGuestClass(db,r)).toLowerCase().includes(q) || logIdentity(db, r).toLowerCase().includes(q) || logEmail(db, r).toLowerCase().includes(q));
+  const db = loadDB();
+  const rows = logbookRows(db, false);
   document.getElementById('logBody').innerHTML = rows.length ? rows.map((r, i) => `<tr><td class="row-num">${i + 1}</td>
     <td>${r.restricted?(r.confidentialCaseId?'<button type="button" class="log-file-access-link" data-case-id="'+escapeHtml(r.confidentialCaseId)+'" onclick="requestVisitorLogFiles(this.dataset.caseId)">Request file access</button>':'&mdash;'):escapeHtml(r.name)}${r.visitId ? `<div class="muted mono" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>` : ''}</td><td>${r.restricted?'&mdash;':escapeHtml(visitorCategoryLabel(r.type,recordedGuestClass(db,r)))}</td>
     <td>${r.restricted?'&mdash;':r.source === 'Appointment' ? '<span class="pill pill-info">Scheduled</span>' : '<span class="pill pill-gold">Walk-in</span>'}</td>
@@ -1911,7 +1914,7 @@ function renderChatThreadList() {
   const q = (document.getElementById('chatCodeSearch')?.value || '').trim().toLowerCase();
   const chatTime = c => { const time = new Date(c.updatedAt || c.createdAt || 0).getTime(); return Number.isNaN(time) ? 0 : time; };
   let rows = [...db.chats].sort((a, b) => chatTime(b) - chatTime(a) || String(a.id).localeCompare(String(b.id)));
-  if (q) rows = rows.filter(c => String(c.visitorName || '').toLowerCase().includes(q));
+  if (q) rows = rows.filter(c => UniServeUX.matchesSearch(c.visitorName, q));
   body.innerHTML = rows.length ? rows.map(c => {
     const last = c.messages[c.messages.length - 1];
     return `<div class="chat-thread-item ${activeStaffChatId === c.id ? 'active' : ''}" style="cursor:pointer;" onclick="openStaffChat('${c.id}')">
@@ -1986,11 +1989,11 @@ function maskName(name) {
   const p = String(name || '').trim().split(/\s+/).filter(Boolean);
   return p.length < 2 ? (p[0] || '—') : `${p[0]} ${p[p.length - 1][0].toUpperCase()}.`;
 }
-let txnFilter='all',txnStatusFilter='all',txnPage=1;
+let txnStatusFilter='all',txnPage=1;
 let txnPrimaryTab='all',assignmentFilter='all',assignmentPage=1,assignmentSearchValue='',assignmentServiceFilter='',assignmentArtaFilter='all';
 const TXN_PAGE_SIZE=10,ASSIGNMENT_PAGE_SIZE=10;
-const TXN_STATUSES = ['Pending', 'Under Review', 'Approved', 'Declined', 'Awaiting Compliance', 'In Progress', 'For Release', 'Released', 'Resolved', 'Completed', 'Cancelled'];
-function requestStatusLabel(record){return record.requestStatus || 'Not recorded';}
+// Standard display names; stored request statuses are mapped through UniServeUX.transactionStatusLabel.
+const TXN_STATUSES = ['Pending', 'Under Review', 'Awaiting Requirements', 'In Progress', 'Approved', 'Ready for Release', 'Completed', 'Disapproved', 'Cancelled'];
 const ESCALATABLE_SERVICES = ['incident_report', 'concern'];
 function txnRequirements(db, t) {
   if (t.attachments && t.attachments.length) return t.attachments;
@@ -2010,7 +2013,10 @@ function serviceSelectOptions(db) {
 function pickupEmailLabel(status) {
   return ({pending:'Email queued',queued:'Email queued',processing:'Email sending',uncertain:'Delivery needs review',sending:'Email sending',sent:'Email sent',retrying:'Email retrying',failed:'Email failed',paused:'Email paused',cancelled:'Email cancelled',superseded:'Email no longer needed'})[status]||'';
 }
-function documentPickupLabel(status) { return ({Preparing:'In Progress',Ready:'For Release',Claimed:'Released'})[status]||'—'; }
+// Mirrors ServiceRecordController::requestStatus and TransactionStatus::label: a stored "Resolved" is a legacy
+// case outcome, not fulfilment, so the document state decides, exactly as ARTA counting does.
+function requestStatusLabel(record){const stored=record.requestStatus&&record.requestStatus!=='Resolved'?record.requestStatus:({Claimed:'Released',Ready:'For Release'})[record.pickupStatus];return stored?UniServeUX.transactionStatusLabel(stored):'Not recorded';}
+function documentPickupLabel(status) { return ({Preparing:'In Progress',Ready:'Ready for Release',Claimed:'Released'})[status]||'—'; }
 function documentDeliveryFormatCell(record,locked=false) {
   if(locked)return '<span class="muted">&mdash;</span>';
   if(!record.deliveryFormat)return '<span class="muted">Not selected</span>';
@@ -2021,7 +2027,7 @@ function documentDeliveryStatusCell(record,locked=false) {
   if(locked)return '<span class="muted">&mdash;</span>';
   const digital=record.deliveryFormat==='digital';
   const emailStatus=digital?(String(record.digitalDeliveryStatus||'').toLowerCase()==='sent'?'Sent':pickupEmailLabel(String(record.digitalDeliveryStatus||'').toLowerCase())):'';
-  const status=emailStatus||(record.pickupStatus==='Ready'?'For Release':record.pickupStatus==='Preparing'?'In Progress':record.pickupStatus?documentPickupLabel(record.pickupStatus):record.deliveryFormat?'Preference selected':'\u2014');
+  const status=emailStatus||(record.pickupStatus==='Ready'?'Ready for Release':record.pickupStatus==='Preparing'?'In Progress':record.pickupStatus?documentPickupLabel(record.pickupStatus):record.deliveryFormat?'Preference selected':'\u2014');
   if(status==='\u2014')return '<span class="muted">&mdash;</span>';
   const tone=['Ready','Sent','Claimed'].includes(status)?'pill-ok':/failed|cancelled|no longer/i.test(status)?'pill-danger':/queued|sending|retrying/i.test(status)?'pill-info':'pill-warn';
   return `<span class="pill ${tone} document-delivery-status">${escapeHtml(status)}</span>`;
@@ -2074,7 +2080,7 @@ function runTransactionRowAction(button) {
 }
 function renderTransactions() {
   const saved=staffViewMemory.transactions;
-  txnFilter='all';txnStatusFilter=saved?.txnStatusFilter||'all';txnPage=saved?.txnPage||1;txnPrimaryTab=saved?.txnPrimaryTab||'all';assignmentFilter=saved?.assignmentFilter||'all';assignmentPage=saved?.assignmentPage||1;assignmentSearchValue=saved?.fields?.assignmentSearch||'';assignmentServiceFilter=saved?.assignmentServiceFilter||'';assignmentArtaFilter=saved?.assignmentArtaFilter||'all';
+  txnStatusFilter=saved?.txnStatusFilter||'all';txnPage=saved?.txnPage||1;txnPrimaryTab=saved?.txnPrimaryTab||'all';assignmentFilter=saved?.assignmentFilter||'all';assignmentPage=saved?.assignmentPage||1;assignmentSearchValue=saved?.fields?.assignmentSearch||'';assignmentServiceFilter=saved?.assignmentServiceFilter||'';assignmentArtaFilter=saved?.assignmentArtaFilter||'all';
   renderTxnCard(false);refreshStaffAssignments();
 }
 function renderTxnCard(keepSearch) {
@@ -2114,8 +2120,7 @@ async function openTransactionFromNotification(id){await openTransactionTabFromN
 async function openAssignmentFromNotification(kind,id){if(kind==='transaction')return openTransactionFromNotification(id);await openTransactionTabFromNotification('assignments');if(kind==='appointment')openApptDetail(id,true);else if(kind==='queue')openQueueVisitDetail(id);}
 function txnFilteredRows(db,{status=true,search=true,processing=true}={}){
  let rows=[...txnScope(db)].sort((a,b)=>b.createdAt-a.createdAt);
- if(txnFilter==='my')rows=rows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id);
- if(search){const query=(document.getElementById('txnSearch')?.value||'').trim().toLocaleLowerCase();if(query)rows=rows.filter(record=>{if(isTxnLocked(record))return String(record.code||'').toLocaleLowerCase().includes(query);return [record.name,record.code,record.visitId].some(value=>String(value||'').toLocaleLowerCase().includes(query));});}
+ if(search){const terms=UniServeUX.searchTerms(document.getElementById('txnSearch')?.value||'');if(terms.length)rows=rows.filter(record=>UniServeUX.matchesSearch(isTxnLocked(record)?[record.code]:[record.name,record.code,record.visitId,serviceLabel(db,record.service)],terms));}
  if(processing&&typeof artaFilter!=='undefined'&&artaFilter!=='all')rows=rows.filter(record=>(artaItem('transaction',record.id)?.state||'unavailable')===artaFilter);
  if(status&&txnStatusFilter!=='all'){
   if(txnStatusFilter==='document:preparing')rows=rows.filter(record=>record.pickupStatus==='Preparing');
@@ -2126,19 +2131,30 @@ function txnFilteredRows(db,{status=true,search=true,processing=true}={}){
 }
 function transactionStatusOptions(db){
  const base=txnFilteredRows(db,{status:false}),count=predicate=>base.filter(predicate).length;
- return `<option value="all">All statuses (${base.length})</option><optgroup label="Transaction status">${TXN_STATUSES.map(status=>`<option value="transaction:${escapeHtml(status)}">${escapeHtml(status)} (${count(record=>requestStatusLabel(record)===status)})</option>`).join('')}</optgroup><optgroup label="Document status"><option value="document:preparing">In Progress (documents) (${count(record=>record.pickupStatus==='Preparing')})</option><option value="document:ready">For Release (${count(record=>record.pickupStatus==='Ready')})</option></optgroup>`;
+ return `<option value="all">All statuses (${base.length})</option><optgroup label="Transaction status">${TXN_STATUSES.map(status=>`<option value="transaction:${escapeHtml(status)}">${escapeHtml(status)} (${count(record=>requestStatusLabel(record)===status)})</option>`).join('')}</optgroup><optgroup label="Document status"><option value="document:preparing">In Progress (documents) (${count(record=>record.pickupStatus==='Preparing')})</option><option value="document:ready">Ready for Release (${count(record=>record.pickupStatus==='Ready')})</option></optgroup>`;
 }
 function txnAppliedFilterCount(){return Number(Boolean(RANGES.txn.from||RANGES.txn.to))+Number(!!txnServiceFilter)+Number(txnStatusFilter!=='all')+Number(typeof artaFilter!=='undefined'&&artaFilter!=='all');}
 function updateTxnFilterCount(){const node=document.getElementById('txnFilterCount');if(!node)return;const count=txnAppliedFilterCount();node.textContent=String(count);node.hidden=!count;}
 function syncTxnFilterDraft(){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo'),service=document.getElementById('txnSvcSelect'),status=document.getElementById('txnStatusSelect'),processing=document.getElementById('txnArtaSelect');if(!from||!to)return;from.value=RANGES.txn.from||'';to.value=RANGES.txn.to||'';if(service)service.value=txnServiceFilter||'';if(status)status.value=txnStatusFilter;if(processing)processing.value=typeof artaFilter==='undefined'?'all':artaFilter;syncTxnDraftDateBounds();}
 function syncTxnDraftDateBounds(changed){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;if(from.value&&to.value&&from.value>to.value){if(changed==='from')to.value=from.value;else from.value=to.value;}from.max=to.value||'';to.min=from.value||'';}
 function resetTxnFilterDraft(){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo'),service=document.getElementById('txnSvcSelect'),status=document.getElementById('txnStatusSelect'),processing=document.getElementById('txnArtaSelect');if(from)from.value='';if(to)to.value='';if(service)service.value='';if(status)status.value='all';if(processing)processing.value='all';syncTxnDraftDateBounds();}
-function applyTxnFilters(){const popover=document.querySelector('.txn-filter-popover'),from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;syncTxnDraftDateBounds();RANGES.txn={from:from.value||'',to:to.value||''};txnServiceFilter=document.getElementById('txnSvcSelect')?.value||undefined;txnStatusFilter=document.getElementById('txnStatusSelect')?.value||'all';artaFilter=document.getElementById('txnArtaSelect')?.value||'all';txnPage=1;if(popover)popover.open=false;renderTxnTable();}
+function applyTxnFilters(){txnContextFilters=false;const popover=document.querySelector('.txn-filter-popover'),from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;syncTxnDraftDateBounds();RANGES.txn={from:from.value||'',to:to.value||''};txnServiceFilter=document.getElementById('txnSvcSelect')?.value||undefined;txnStatusFilter=document.getElementById('txnStatusSelect')?.value||'all';artaFilter=document.getElementById('txnArtaSelect')?.value||'all';txnPage=1;if(popover)popover.open=false;renderTxnTable();}
 function setTxnService(key) { txnServiceFilter = key || undefined; txnPage=1; renderTxnCard(true); }
-function setTxnFilter(filter){txnFilter=filter==='my'?'my':'all';txnPage=1;renderTxnTable();}
 function setTxnStatusFilter(value){txnStatusFilter=value||'all';txnPage=1;renderTxnTable();}
 function changeTxnPage(page){txnPage=Math.max(1,page);renderTxnTable();}
-async function openPendingDocuments() { navigate('transactions'); RANGES.txn={from:'',to:''};txnServiceFilter=undefined;txnPrimaryTab='all';txnStatusFilter='document:preparing';txnPage=1;staffViewMemory.transactions={fields:{},txnStatusFilter:'document:preparing',txnPage:1,txnServiceFilter:undefined,txnPrimaryTab:'all'};await renderTransactions(); }
+let txnContextFilters=false;
+function resetTxnContextFilters(){RANGES.txn={from:'',to:''};txnServiceFilter=undefined;txnStatusFilter='all';txnPrimaryTab='all';txnPage=1;if(typeof artaFilter!=='undefined')artaFilter='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';staffViewMemory.transactions={fields:{},txnStatusFilter:'all',txnPage:1,txnServiceFilter:undefined,txnPrimaryTab:'all',assignmentFilter:'all',assignmentPage:1,assignmentServiceFilter:'',assignmentArtaFilter:'all'};}
+// Admin deadline counts cover the signed-in Admin's own assignments at every stage (appointment, queue or
+// transaction, counted once per request), which is exactly the "Assigned to Me" list in Assigned Transactions.
+async function openAssignmentsWithContext({processing='all',service=''}={}){
+ txnContextFilters=false;resetTxnContextFilters();
+ const memory=staffViewMemory.transactions;memory.txnPrimaryTab='assignments';memory.assignmentFilter='mine';memory.assignmentArtaFilter=processing;memory.assignmentServiceFilter=service||'';
+ await navigate('transactions');if(state_view!=='transactions')return;
+ const search=document.getElementById('assignmentSearch');if(search)search.value='';assignmentSearchValue='';
+ assignmentFilter='mine';assignmentArtaFilter=processing;assignmentServiceFilter=service||'';assignmentPage=1;
+ setTxnPrimaryTab('assignments');setAssignmentFilter('mine');renderStaffAssignments();
+ txnContextFilters=true;
+}
 function txnProcessingStatusText(item){
  if(!item)return '';
  if(item.state==='unavailable'){
@@ -2201,7 +2217,7 @@ function openTxnDetail(id) {
   const sensitive = isConfidentialTxn(r), linkedQueue = r.queueId ? db.queues.find(x => x.id === r.queueId) : null, linkedAppt = r.appointmentId ? db.appointments.find(x => x.id === r.appointmentId) : null;
   const files = txnRequirements(db, r), isVisit = !!(linkedQueue || r.visitId), canEscalate = r.permissions?.editCase===true && ESCALATABLE_SERVICES.includes(r.service);
   const assignment=assignmentForTransaction(id);
-  const canUpdateRequestStatus=r.shared&&r.permissions?.editCase===true&&['Not recorded','Pending','Under Review','Awaiting Compliance','In Progress',...(globalThis.window?.UniServeLifecycleIntegration?['Approved','For Release']:[])].includes(requestStatusLabel(r));
+  const canUpdateRequestStatus=r.shared&&r.permissions?.editCase===true&&['Not recorded','Pending','Under Review','Awaiting Compliance','In Progress',...(globalThis.window?.UniServeLifecycleIntegration?['Approved','For Release']:[])].includes(r.requestStatus||'Not recorded');
   const canRecordReceipt=r.shared&&r.permissions?.editCase===true;
   // Action availability mirrors the backend eligibility returned with the ARTA monitor.
   // Without it, only read-only history is offered; each modal re-checks with the server.
@@ -2422,7 +2438,7 @@ function sendDigitalDocument(id){
 function pickupRecordAction(id,status) {
   const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
   if(!['Preparing','Ready'].includes(status))return;
-  openModal(status==='Preparing'?'In Progress':'For Release',status==='Preparing'?'<p class="field-hint">Add this document to pending documents. Mark it ready when it can be collected.</p>':'<p class="field-hint">Confirm the document is ready. The visitor will be notified by email if an address is available.</p>',[
+  openModal(status==='Preparing'?'In Progress':'Ready for Release',status==='Preparing'?'<p class="field-hint">Add this document to pending documents. Mark it ready when it can be collected.</p>':'<p class="field-hint">Confirm the document is ready. The visitor will be notified by email if an address is available.</p>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:status==='Preparing'?'Start Processing':'Mark as Ready for Release',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/pickup','PATCH',{status});await SharedAppointments.reloadRecords();closeModal();if(state_view==='transactions')renderTxnCard(true);const message=status==='Preparing'?'Document processing started.':(result.emailQueued?'Document For Release. Notification email queued.':result.emailAvailable?'Document For Release. No new email was queued.':'Document For Release. No email address is available; notify the visitor another way.');toast(message,status==='Ready'&&!result.emailAvailable?'warn':'ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
   ]);
@@ -2624,8 +2640,7 @@ function hasActiveServiceAppointments(db,key) {
 function renderSvcManageGrid() {
   const db = loadDB(), grid = document.getElementById('svcManageGrid');
   if (!db.services.length) { grid.innerHTML = `<div class="helper-empty">${icon('folder', 30)}<p>No services yet. Create one to get started.</p></div>`; return; }
-  const query=svcManageSearch.trim().toLocaleLowerCase();
-  const services=db.services.filter(service=>`${service.label||''} ${service.desc||''}`.toLocaleLowerCase().includes(query));
+  const services=db.services.filter(service=>UniServeUX.matchesSearch([service.label,service.desc],svcManageSearch));
   if(!services.length){grid.innerHTML='<div class="helper-empty service-catalog-empty"><p>No matching services.</p></div>';return;}
   grid.innerHTML = services.map(s => {
     const count=countTxnForService(db,s.key),serviceKey=escapeHtml(s.key),canDelete=window.adminServiceDeletionEligibilityAvailable===true&&!isConfidentialService(s)&&!hasActiveServiceAppointments(db,s.key);
@@ -2860,12 +2875,13 @@ function selectAdminReport(type) {
   if(type==='csm')return openCsmReport();
 }
 function openCsmReportPage(){reportTypeSelection='csm';navigate('reports');}
+let csmReportRevision=0;
 async function openCsmReport(){
- const root=document.getElementById('reportTypeContent');if(!root||!window.CsmReport)return;
+ const root=document.getElementById('reportTypeContent');if(!root||!window.CsmReport)return;const revision=++csmReportRevision;
  const period=reportRangeText(reportBounds()),service=reportExtraFilters.csm?.service||'',serviceLabel=(loadDB().services||[]).find(item=>item.key===service)?.label||'';
  root.innerHTML=`<div class="report-csm-context">${reportFilterPopoverHtml()}<span class="report-context-range">${escapeHtml(period)}${serviceLabel?` · ${escapeHtml(serviceLabel)}`:''}</span></div><div id="adminCsmReportPreview" aria-live="polite"><div class="card card-pad" role="status">Loading CSM report…</div></div>`;
- try{const data=await window.CsmReport.model({...reportBounds(),service});const target=document.getElementById('adminCsmReportPreview');if(target&&reportTypeSelection==='csm')target.innerHTML=window.CsmReport.preview(data,period,serviceLabel);}
- catch(error){const target=document.getElementById('adminCsmReportPreview');if(target)target.innerHTML=`<div class="err-box" role="alert">${escapeHtml(error.message||'The CSM report could not be loaded.')}</div>`;}
+ try{const data=await window.CsmReport.model({...reportBounds(),service});if(revision!==csmReportRevision)return;const target=document.getElementById('adminCsmReportPreview');if(target&&reportTypeSelection==='csm')target.innerHTML=window.CsmReport.preview(data,period,serviceLabel);}
+ catch(error){if(revision!==csmReportRevision)return;const target=document.getElementById('adminCsmReportPreview');if(target)target.innerHTML=`<div class="err-box" role="alert">${escapeHtml(error.message||'The CSM report could not be loaded.')}</div>`;}
 }
 async function runCsmAdminReport(kind){
  if(!reportOutputActive)return authorizedReportOutput({kind:'combined',includeConf:false},()=>runCsmAdminReport(kind));
@@ -2907,7 +2923,8 @@ function reportAppointmentStatusRows(appointments) {
 }
 function reportTransactionStatusRows(records) {
   const counts=new Map(['Pending','Under Review','Awaiting Requirements','In Progress','Approved','Ready for Release','Completed','Disapproved','Cancelled','Not recorded'].map(label=>[label,0]));
-  for(const record of records){const label=record.transactionStatus||'Not recorded';counts.set(label,(counts.get(label)||0)+1);}
+  // transactionStatus is the server's standard label; a recorded status without one (for example Resolved) is shown as recorded rather than as "Not recorded".
+  for(const record of records){const label=record.transactionStatus?UniServeUX.transactionStatusLabel(record.transactionStatus):requestStatusLabel(record);counts.set(label,(counts.get(label)||0)+1);}
   return Array.from(counts);
 }
 function reportAppointmentSummary(db,startDate,endDate) {

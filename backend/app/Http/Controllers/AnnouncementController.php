@@ -36,7 +36,14 @@ class AnnouncementController extends Controller
         $data = $request->validate(['q' => 'nullable|string|max:160', 'status' => 'nullable|in:all,draft,scheduled,published,unpublished,expired,archived', 'page' => 'nullable|integer|min:1', 'perPage' => 'nullable|integer|min:1|max:50']);
         $query = DB::table('oss_announcements as a')->leftJoin('staff_users as s', 's.id', '=', 'a.created_by')->leftJoin('staff_users as p', 'p.id', '=', 'a.published_by')
             ->select('a.*', 's.full_name as author_name', 'p.full_name as publisher_name');
-        if (!empty($data['q'])) $query->where(fn($q) => $q->where('a.title', 'like', '%'.$data['q'].'%')->orWhere('a.content', 'like', '%'.$data['q'].'%'));
+        // Search text is matched literally (% and _ are not wildcards) through bound parameters.
+        if (!empty($data['q'])) {
+            // Every word must appear in the title or content, matching the portal list search.
+            foreach (array_slice(preg_split('/\s+/u', trim($data['q']), -1, PREG_SPLIT_NO_EMPTY), 0, 8) as $term) {
+                $like = '%'.addcslashes($term, '\\%_').'%';
+                $query->where(fn($q) => $q->where('a.title', 'like', $like)->orWhere('a.content', 'like', $like));
+            }
+        }
         $status = $data['status'] ?? 'all';
         $now = now(self::ZONE)->utc()->format('Y-m-d H:i:s');
         if ($status === 'scheduled') $query->where('a.status', 'scheduled')->where('a.publish_at', '>', $now)->where(fn($q) => $q->whereNull('a.expires_at')->orWhere('a.expires_at', '>', $now));

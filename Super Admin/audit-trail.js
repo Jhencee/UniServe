@@ -5,7 +5,7 @@ let centralAuditFilterTimer;
 let centralAuditSearch='';
 let centralAuditAppliedFilters={from:'',to:'',category:''};
 let centralAuditDraftFilters={...centralAuditAppliedFilters};
-function queueCentralAuditFilter(){centralAuditSearch=document.getElementById('centralAuditQ')?.value||'';clearTimeout(centralAuditFilterTimer);centralAuditRequest++;centralAuditPage=1;centralAuditFilterTimer=setTimeout(loadCentralAudit,350);}
+function queueCentralAuditFilter(){centralAuditSearch=(document.getElementById('centralAuditQ')?.value||'').trim();clearTimeout(centralAuditFilterTimer);centralAuditRequest++;centralAuditPage=1;centralAuditFilterTimer=setTimeout(loadCentralAudit,350);}
 function centralAuditFilterCount(){return Number(Boolean(centralAuditAppliedFilters.from||centralAuditAppliedFilters.to))+Number(Boolean(centralAuditAppliedFilters.category));}
 function updateCentralAuditFilterCount(){const badge=document.querySelector('.central-audit-filter-popover .staff-filter-count'),count=centralAuditFilterCount();if(badge){badge.textContent=count||'';badge.hidden=!count;}}
 function syncCentralAuditFilterDraft(){centralAuditDraftFilters={...centralAuditAppliedFilters};for(const [key,id]of [['from','centralAuditDraftFrom'],['to','centralAuditDraftTo'],['category','centralAuditDraftCategory']]){const field=document.getElementById(id);if(field)field.value=centralAuditDraftFilters[key]||'';}}

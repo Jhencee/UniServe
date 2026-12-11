@@ -2,6 +2,13 @@ let personnelTransactions=[], assignmentPersonnel=[], superArtaMonitor=[];
 const PERSONNEL_TXN_PAGE_SIZE=25;
 let personnelTxnPage=1, personnelTxnSearch='';
 let personnelTxnAppliedFilters={source:'all',assignment:'all',timing:'all'};
+// Filters applied from a dashboard card belong to that visit only; normal navigation back to this page shows the default view.
+let personnelTxnContextFilters=false;
+function clearPersonnelTxnContextFilters(){if(!personnelTxnContextFilters)return;personnelTxnContextFilters=false;personnelTxnAppliedFilters={source:'all',assignment:'all',timing:'all'};personnelTxnSearch='';personnelTxnPage=1;}
+function openPersonnelTransactionsWithContext({timing='all',assignment='all'}={}){
+ personnelTxnContextFilters=false;personnelTxnAppliedFilters={source:'all',assignment,timing};personnelTxnSearch='';personnelTxnPage=1;
+ navigate('transactions');personnelTxnContextFilters=true;
+}
 async function renderPersonnelTransactions(){
  const content=document.getElementById('content'),existing=content.querySelector('.super-transaction-card'),refreshPage=existing?personnelTxnPage:1;
  if(existing){existing.setAttribute('aria-busy','true');if(!existing.querySelector('.ux-background-refresh'))existing.querySelector('.card-head')?.insertAdjacentHTML('beforeend',`<span class="ux-background-refresh">${UniServeUX.loadingStatus('Updating',13)}</span>`);}
@@ -13,6 +20,8 @@ async function renderPersonnelTransactions(){
   content.innerHTML=`<div class="card super-transaction-card"><div class="card-head"><div><h3>Transaction Management</h3><div class="desc">Walk-in and appointment transactions</div></div></div><div class="filter-bar txn-filter-row-primary super-transaction-toolbar"><div class="search-box">${icon('search',15)}<input id="personnelTxnSearch" type="search" aria-label="Search transactions by reference, service, or assigned personnel" placeholder="Search transactions..." value="${escapeHtml(personnelTxnSearch)}" oninput="personnelTxnSearch=this.value;personnelTxnPage=1;renderPersonnelRows()"></div><details class="staff-filter-popover txn-filter-popover super-transaction-filter-popover" ontoggle="if(this.open)syncPersonnelTransactionFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="personnelTxnFilterCount" class="staff-filter-count" hidden>0</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><label class="staff-filter-field staff-filter-field-full"><span>Transaction source</span><select id="transactionSourceFilter" aria-label="Transaction source"></select></label><label class="staff-filter-field staff-filter-field-full"><span>Processing status</span><select id="superArtaFilter" aria-label="Processing status">${[['all','All Processing Statuses'],['approaching','Approaching Deadline'],['due_today','Due Today'],['overdue','Overdue'],['completed_within_deadline','Completed Within Deadline'],['completed_beyond_deadline','Completed Beyond Deadline'],['review_required','For Verification'],['unavailable','Processing Status Unavailable']].map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label class="staff-filter-field staff-filter-field-full"><span>Assignment</span><select id="assignmentFilter" aria-label="Assignment filter"><option value="all">All transactions</option><option value="assigned">Assigned</option><option value="unassigned">Unassigned</option>${assignmentPersonnel.map(p=>`<option value="person:${escapeHtml(p.id)}">${escapeHtml(p.full_name)}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetPersonnelTransactionFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyPersonnelTransactionFilters()">Apply</button></div></div></details></div><div class="table-wrap super-transaction-table-wrap"><table><thead><tr><th>Transaction</th><th>Source</th><th>Transaction status</th><th>Classification</th><th>Personnel</th><th>Processing status</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="assignmentRows"></tbody></table></div><div id="personnelTxnPagination" class="assignment-pagination" aria-label="Transaction pages"></div></div>`;
   const sourceOptions=[...new Set(personnelTransactions.map(t=>String(t.source||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   document.getElementById('transactionSourceFilter').innerHTML='<option value="all">All sources</option>'+sourceOptions.map(value=>`<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join('');
+  // Rebuilt selects start at "All"; restore the applied filters before the rows read them, so a refresh keeps them.
+  syncPersonnelTransactionFilterDraft();
   renderPersonnelRows();
  }catch(error){const current=content.querySelector('.super-transaction-card');if(current){current.removeAttribute('aria-busy');current.querySelector('.ux-background-refresh')?.remove();if(!current.querySelector('.ux-refresh-warning'))current.insertAdjacentHTML('afterbegin','<p class="ux-refresh-warning" role="status">Updates are temporarily unavailable. The displayed information may not be current.</p>');}else content.innerHTML=`<div class="card"><div class="card-pad" role="alert">${escapeHtml(error.message||'Transactions could not be loaded.')} <button type="button" class="btn btn-ghost btn-sm" onclick="renderPersonnelTransactions()">Try Again</button></div></div>`;}
 }
@@ -27,7 +36,7 @@ function resetPersonnelTransactionFilterDraft(){
  if(source)source.value='all';if(assignment)assignment.value='all';if(timing)timing.value='all';
 }
 function applyPersonnelTransactionFilters(){
- personnelTxnAppliedFilters={source:document.getElementById('transactionSourceFilter')?.value||'all',assignment:document.getElementById('assignmentFilter')?.value||'all',timing:document.getElementById('superArtaFilter')?.value||'all'};
+ personnelTxnContextFilters=false;personnelTxnAppliedFilters={source:document.getElementById('transactionSourceFilter')?.value||'all',assignment:document.getElementById('assignmentFilter')?.value||'all',timing:document.getElementById('superArtaFilter')?.value||'all'};
  personnelTxnPage=1;const popover=document.querySelector('.super-transaction-filter-popover');if(popover)popover.open=false;renderPersonnelRows();
 }
 function changePersonnelTxnPage(page){personnelTxnPage=Math.max(1,page);renderPersonnelRows();}
@@ -38,16 +47,16 @@ function personnelDisclosureHtml(title,content,hasRecords=false,emptyMessage='No
 function renderPersonnelRows(){
  document.querySelector('.super-transaction-card')?.removeAttribute('aria-busy');
  if(!document.querySelector('.super-transaction-filter-popover')?.open){const source=document.getElementById('transactionSourceFilter'),assignment=document.getElementById('assignmentFilter'),timing=document.getElementById('superArtaFilter');if(source&&assignment&&timing)personnelTxnAppliedFilters={source:source.value||'all',assignment:assignment.value||'all',timing:timing.value||'all'};}
- const query=personnelTxnSearch.trim().toLocaleLowerCase(),{source:sourceFilter,assignment:filter,timing:timingFilter}=personnelTxnAppliedFilters;
+ const query=UniServeUX.searchTerms(personnelTxnSearch),{source:sourceFilter,assignment:filter,timing:timingFilter}=personnelTxnAppliedFilters;
  const rows=personnelTransactions.map((t,i)=>({t,i,monitor:superArtaMonitor.find(m=>(t.key&&m.key===t.key)||(m.kind===t.kind&&m.id===t.id))})).filter(({t,monitor})=>
   (sourceFilter==='all'||String(t.source||'')===sourceFilter)&&
   (filter==='all'||(filter==='assigned'?!!t.assignedId:filter==='unassigned'?!t.assignedId:t.assignedId===filter.slice(7)))&&
   (timingFilter==='all'||(monitor?.state||'unavailable')===timingFilter)&&
-  (!query||[t.reference,t.service,t.assignedName].some(value=>String(value||'').toLocaleLowerCase().includes(query)))
+  UniServeUX.matchesSearch([t.reference,t.service,t.assignedName],query)
  );
  const count=rows.length,pages=Math.max(1,Math.ceil(count/PERSONNEL_TXN_PAGE_SIZE));personnelTxnPage=Math.min(personnelTxnPage,pages);const start=(personnelTxnPage-1)*PERSONNEL_TXN_PAGE_SIZE,visible=rows.slice(start,start+PERSONNEL_TXN_PAGE_SIZE);
  const body=document.getElementById('assignmentRows');if(body)body.innerHTML=visible.map(({t,i,monitor:m})=>{
-  const status=String(t.transactionStatus||'Not recorded'),statusClass=/complete/i.test(status)?'pill-ok':/declin|cancel/i.test(status)?'pill-danger':/review|require/i.test(status)?'pill-info':/pending|progress|approved/i.test(status)?'pill-warn':'pill-info';
+  const status=String(t.transactionStatus||'Not recorded'),statusClass=/complete/i.test(status)?'pill-ok':/declin|disapprov|cancel/i.test(status)?'pill-danger':/review|require/i.test(status)?'pill-info':/pending|progress|approved/i.test(status)?'pill-warn':'pill-info';
   const processingLabel=m?.state==='unavailable'?'Unavailable':ArtaTiming.label(m?.state);
   const processing=m?`<span class="pill ${personnelTxnStateClass(m.state)}">${escapeHtml(processingLabel)}</span>${m.state==='overdue'&&m.timing?.overdueWorkingSeconds?`<div class="muted super-txn-overdue-time">${escapeHtml(ArtaTiming.duration(m.timing.overdueWorkingSeconds))}</div>`:''}`:'<span class="muted">Unavailable</span>';
   const menuKey=`personnel_txn_${i}`;
@@ -56,7 +65,7 @@ function renderPersonnelRows(){
  const pagination=document.getElementById('personnelTxnPagination');if(pagination)pagination.innerHTML=count?`<span>${start+1}–${Math.min(start+PERSONNEL_TXN_PAGE_SIZE,count)} of ${count} records</span><div><button type="button" class="pagination-icon-button" ${personnelTxnPage<=1?'disabled':''} onclick="changePersonnelTxnPage(${personnelTxnPage-1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${personnelTxnPage} / ${pages}</span><button type="button" class="pagination-icon-button" ${personnelTxnPage>=pages?'disabled':''} onclick="changePersonnelTxnPage(${personnelTxnPage+1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`:'<span>0 records</span>';
  const countNode=document.getElementById('personnelTxnFilterCount');if(countNode){const active=Object.values(personnelTxnAppliedFilters).filter(value=>value!=='all').length;countNode.textContent=String(active);countNode.hidden=!active;}
 }
-async function openSuperArtaNotice(kind,id){await navigate('reports');await renderPersonnelTransactions();let index=personnelTransactions.findIndex(t=>t.kind===kind&&t.id===id);if(index<0){const item=superArtaMonitor.find(t=>t.kind===kind&&t.id===id);if(item){index=personnelTransactions.push({...item,service:'Transaction'})-1;}}if(index>=0)await openPersonnelTiming(index);else toast('Transaction details are unavailable.','warn');}
+async function openSuperArtaNotice(kind,id){navigate('transactions');await renderPersonnelTransactions();let index=personnelTransactions.findIndex(t=>t.kind===kind&&t.id===id);if(index<0){const item=superArtaMonitor.find(t=>t.kind===kind&&t.id===id);if(item){index=personnelTransactions.push({...item,service:'Transaction'})-1;}}if(index>=0)await openPersonnelTiming(index);else toast('Transaction details are unavailable.','warn');}
 async function openPersonnelTiming(index){
  const t=personnelTransactions[index],path='/deadline-corrections/'+encodeURIComponent(t.kind)+'/'+encodeURIComponent(t.id),extensionPath='/arta-extensions/'+encodeURIComponent(t.kind)+'/'+encodeURIComponent(t.id),suspensionPath='/arta-suspensions/'+encodeURIComponent(t.kind)+'/'+encodeURIComponent(t.id);let info,timing,delays,extensions,suspensions;
  try{[info,timing,delays,extensions,suspensions]=await Promise.all([UniServeUX.request(path),UniServeUX.request('/personnel-assignments/'+encodeURIComponent(t.kind)+'/'+encodeURIComponent(t.id)+'/timing'),UniServeUX.request('/arta-delays/'+encodeURIComponent(t.kind)+'/'+encodeURIComponent(t.id)),UniServeUX.request(extensionPath),UniServeUX.request(suspensionPath)]);}catch(e){toast(escapeHtml(e.message),'err');return;}
