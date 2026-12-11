@@ -1173,7 +1173,7 @@ function renderProfile() {
         <h4 class="profile-section-title">Account details</h4>
         <div class="profile-edit-grid">
           <div class="field profile-edit-field profile-edit-field-full"><label for="pfName">Full name</label><input id="pfName" name="fullName" autocomplete="name" maxlength="120" value="${escapeHtml(u.fullName)}" required></div>
-          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="off" maxlength="50" pattern="[A-Za-z0-9_.-]+" value="${escapeHtml(u.username)}" required></div>
+          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="off" maxlength="50" value="${escapeHtml(u.username)}" required></div>
           <div class="field profile-edit-field"><label for="pfEmail">Email address</label><input id="pfEmail" name="email" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(u.email || '')}" required></div>
         </div>
         <div class="profile-account-footer"><span id="profileEditStatus" class="field-hint" role="status" aria-live="polite">No unsaved changes</span><div class="profile-account-actions"><button type="button" class="btn btn-ghost" onclick="resetProfileEdits()">Cancel</button><button id="saveProfileChanges" type="submit" class="btn btn-primary" disabled>Save Changes</button></div></div>
@@ -1199,9 +1199,17 @@ function renderProfile() {
 let profileSaving = false, profilePasswordSaving = false;
 function profileFormValues(){return {fullName:document.getElementById('pfName')?.value.trim()||'',username:document.getElementById('pfUser')?.value.trim()||'',email:document.getElementById('pfEmail')?.value.trim()||''};}
 function profileAccountChanged(values=profileFormValues()){return values.fullName!==currentUser.fullName||values.username!==currentUser.username||values.email!==(currentUser.email||'');}
+// Format rules apply only to a changed username or email address, so legacy values stay usable unchanged.
+function profileAccountInvalidField(values=profileFormValues()){
+  if(!values.fullName)return 'pfName';
+  if(!values.username||(values.username!==currentUser.username&&!/^[A-Za-z0-9_.-]{1,50}$/.test(values.username)))return 'pfUser';
+  const email=document.getElementById('pfEmail');
+  if(!values.email||(values.email.toLowerCase()!==(currentUser.email||'').trim().toLowerCase()&&email&&!email.checkValidity()))return 'pfEmail';
+  return '';
+}
 function updateProfileEditState(){
   const form=document.getElementById('superProfileForm');if(!form)return;
-  const changed=profileAccountChanged(),valid=form.checkValidity();
+  const changed=profileAccountChanged(),valid=!profileAccountInvalidField();
   const button=document.getElementById('saveProfileChanges'),status=document.getElementById('profileEditStatus');
   if(button)button.disabled=profileSaving||!changed||!valid;
   if(status)status.textContent=changed?'Unsaved changes':'No unsaved changes';
@@ -1216,12 +1224,13 @@ function submitProfileAccount(){
   const form=document.getElementById('superProfileForm'),values=profileFormValues();
   if(!form||!profileAccountChanged(values))return;
   if(!values.fullName||!values.username||!values.email){toast('Full name, username, and email address are required.','err');return;}
-  if(!form.checkValidity()){const invalid=form.querySelector(':invalid');toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Usernames may contain letters, numbers, periods, hyphens, and underscores.':'Complete the account details.','err');invalid?.focus();return;}
+  const invalidField=profileAccountInvalidField(values);
+  if(invalidField){const invalid=document.getElementById(invalidField);toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Usernames may contain letters, numbers, periods, hyphens, and underscores.':'Complete the account details.','err');invalid?.focus();return;}
   const db=loadDB();
   if(db.users.some(x=>x.id!==currentUser.id&&x.username.toLowerCase()===values.username.toLowerCase())){toast('That username is already taken.','err');return;}
   if(db.users.some(x=>x.id!==currentUser.id&&String(x.email||'').toLowerCase()===values.email.toLowerCase())){toast('That email address is already in use.','err');return;}
   // Sign-in identifiers are sensitive: confirm with the current password in a separate dialog.
-  if(values.username===currentUser.username&&values.email===(currentUser.email||'')){saveProfileAccount(values,null);return;}
+  if(values.username===currentUser.username&&values.email.toLowerCase()===(currentUser.email||'').trim().toLowerCase()){saveProfileAccount(values,null);return;}
   openModal('Confirm account change',`<form id="profileConfirmForm" novalidate onsubmit="event.preventDefault();confirmProfileAccountChange()"><div class="field"><label for="pfConfirmPass">Current Password</label><div class="profile-password-input"><input id="pfConfirmPass" type="password" autocomplete="current-password" value="" required><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfConfirmPass',this)">${profilePasswordEye(true)}</button></div></div></form>`,[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Confirm',cls:'btn-primary',action:confirmProfileAccountChange}

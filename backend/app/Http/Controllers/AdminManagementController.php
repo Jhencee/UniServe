@@ -53,7 +53,18 @@ class AdminManagementController extends Controller
             $names=$request->validate(['firstName'=>'required|string|max:60','lastName'=>'required|string|max:60']);
             $request->merge(['fullName'=>mb_convert_case(trim($names['firstName']),MB_CASE_TITLE,'UTF-8').' '.mb_convert_case(trim($names['lastName']),MB_CASE_TITLE,'UTF-8')]);
         }
-        if($request->has('username')){$username=trim($request->input('username'));$request->merge(['username'=>ucfirst($username)]);}
+        // An unchanged username or email address is not re-validated or rewritten, so legacy values that predate the
+        // current format rules stay as they are. Format rules apply only when creating an account or actually changing them.
+        $existing = $id !== null ? DB::table('staff_users')->where('id', $id)->first(['username','email']) : null;
+        if($request->has('username')){
+            $username=trim((string)$request->input('username'));
+            if($existing && $username===(string)$existing->username) $request->request->remove('username');
+            else $request->merge(['username'=>$creating?ucfirst($username):$username]);
+        }
+        if($existing && $request->has('email')){
+            $email=trim((string)$request->input('email'));
+            if(mb_strtolower($email)===mb_strtolower(trim((string)($existing->email??'')))) $request->request->remove('email');
+        }
         $data = $request->validate([
             'fullName' => [$creating ? 'required' : 'sometimes', 'required', 'string', 'max:120'],
             'username' => [$creating ? 'required' : 'sometimes', 'required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($id, 'id')],
@@ -66,6 +77,11 @@ class AdminManagementController extends Controller
             'artaAgencyHead' => ['sometimes','boolean'],
             'artaAuthorityDesignation' => ['sometimes','nullable','string','min:3','max:160'],
             'artaAuthorityReference' => ['sometimes','nullable','string','min:8','max:500'],
+        ], [
+            'username.regex' => 'Usernames may contain letters, numbers, periods, hyphens, and underscores only.',
+            'username.unique' => 'That username is already taken.',
+            'email.email' => 'Enter a valid email address.',
+            'email.unique' => 'That email address is already in use.',
         ]);
         if (array_key_exists('artaImmediateSupervisor',$data) || array_key_exists('artaAgencyHead',$data)) {
             abort_unless($id !== null && $id !== $actor->id, 422, 'Authority must be assigned to a different staff account.');

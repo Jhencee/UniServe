@@ -47,6 +47,19 @@ it('creates edits disables resets and removes a database admin', function () {
     expect(DB::table('staff_users')->where('id', $id)->exists())->toBeFalse();
 });
 
+it('keeps an unchanged legacy username and email when only the full name is edited', function () {
+    $headers = superAdminHeaders();
+    $id = $this->postJson('/api/admins', ['fullName' => 'Legacy Admin', 'username' => 'legacy.admin', 'email' => 'legacy.admin@example.com', 'password' => 'OriginalPassword123!'], $headers)->assertCreated()->json('user.id');
+    DB::table('staff_users')->where('id', $id)->update(['username' => 'legacy admin@oss']);
+    $this->patchJson('/api/admins/'.$id, ['firstName' => 'Renamed', 'lastName' => 'Admin', 'fullName' => 'Renamed Admin', 'username' => 'legacy admin@oss', 'email' => 'Legacy.Admin@example.com'], $headers)
+        ->assertOk()->assertJsonPath('user.fullName', 'Renamed Admin');
+    expect(DB::table('staff_users')->where('id', $id)->value('username'))->toBe('legacy admin@oss');
+    expect(DB::table('staff_users')->where('id', $id)->value('email'))->toBe('legacy.admin@example.com');
+    $this->patchJson('/api/admins/'.$id, ['username' => 'still invalid@oss'], $headers)->assertUnprocessable()->assertJsonValidationErrors('username');
+    $this->patchJson('/api/admins/'.$id, ['username' => 'lowercase.name'], $headers)->assertOk();
+    expect(DB::table('staff_users')->where('id', $id)->value('username'))->toBe('lowercase.name');
+});
+
 it('validates duplicate accounts and protects reserved super admin identifiers', function () {
     $data = ['fullName' => 'Test', 'username' => 'admin', 'password' => '1234'];
     $this->postJson('/api/admins', $data, superAdminHeaders())->assertUnprocessable();

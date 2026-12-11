@@ -7,7 +7,7 @@ async function adminRequest(path = '', method = 'GET', data) {
     ...(data === undefined ? {} : { body: JSON.stringify(data) })
   });
   const result = await response.json();
-  if (!response.ok) {const error=new Error(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Account action failed.');error.status=response.status;throw error;}
+  if (!response.ok) {const error=new Error(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Account action failed.');error.status=response.status;error.errors=result.errors||null;throw error;}
   return result;
 }
 function cacheAdmins(users) {
@@ -83,6 +83,8 @@ async function saveAdminAction(id, data, action, remove = false) {
       confirmStaffAction(() => saveAdminAction(id, data, action, remove));
       return;
     }
+    const fieldErrors=error.errors&&!remove?Object.entries(error.errors):[];
+    if(fieldErrors.length&&document.getElementById('mUsFirst')){const [field,messages]=fieldErrors[0];markAdminFormError(field,[].concat(messages)[0]||error.message);return;}
     toast(escapeHtml(error instanceof TypeError ? 'Cannot connect to UniServe. Check your connection and try again.' : error.message), 'err');
   }
   finally {
@@ -180,6 +182,15 @@ function openEditUserModal(id) {
   }).catch(()=>{if(target.isConnected)target.textContent='Sign-in history unavailable';});
 }
 function accountCapital(value) { return value.replace(/(^|[\s-])([\p{L}])/gu, (_,gap,letter)=>gap+letter.toLocaleUpperCase()); }
+function accountUsernameValid(value) { return /^[A-Za-z0-9_.-]{1,50}$/.test(value); }
+// Marks the failing field in the open account modal; the modal and entered values stay in place.
+function markAdminFormError(field,message) {
+  const ids={username:'mUsUser',email:'mUsEmail',firstName:'mUsFirst',lastName:'mUsLast',fullName:'mUsFirst',password:'mUsPass'};
+  const input=document.getElementById(ids[field]||'');
+  if(input){input.setAttribute('aria-invalid','true');input.addEventListener('input',()=>input.removeAttribute('aria-invalid'),{once:true});input.focus();}
+  toast(escapeHtml(message),'err');
+  return Boolean(input);
+}
 function capitalizeAccountInput(input) { const start=input.selectionStart,end=input.selectionEnd; input.value=accountCapital(input.value); if(start!==null)input.setSelectionRange(start,end); }
 function toggleAccountPassword(id,button) { const input=document.getElementById(id),show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',show?'Hide password':'Show password');button.innerHTML=profilePasswordEye(!show); }
 function secureAccountRandomInt(max) { const range=0x100000000,limit=range-(range%max),buffer=new Uint32Array(1);do{crypto.getRandomValues(buffer);}while(buffer[0]>=limit);return buffer[0]%max; }
@@ -198,7 +209,7 @@ function openAdminForm(user) {
     <div class="admin-create-account ${user?'admin-edit-account':''}">
     <div class="form-row"><div class="field"><label for="mUsFirst">First name</label><input id="mUsFirst" autocomplete="given-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter first name" value="${escapeHtml(first)}"></div><div class="field"><label for="mUsLast">Last name</label><input id="mUsLast" autocomplete="family-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter last name" value="${escapeHtml(last)}"></div></div>
     <div class="form-row">
-      <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" oninput="capitalizeAccountInput(this)" autocomplete="off" maxlength="50" placeholder="Enter username" value="${escapeHtml(user?.username || '')}"></div>
+      <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" ${user?'':'oninput="capitalizeAccountInput(this)" '}autocomplete="off" maxlength="50" placeholder="Enter username" value="${escapeHtml(user?.username || '')}"></div>
       <div class="field"><label for="mUsEmail">Email address</label><input id="mUsEmail" type="email" autocomplete="email" maxlength="120" placeholder="Enter email address" ${user?'':'required'} value="${escapeHtml(user?.email || '')}"></div>
     </div>
     ${user ? `</div></section><div class="admin-edit-divider" role="separator"></div><section class="admin-authority-section"><div class="admin-authority-heading"><h4>Authority Designation</h4></div><div class="admin-authority-options"><label class="check-row"><input id="mArtaSupervisor" type="checkbox" ${user.artaImmediateSupervisor?'checked':''}><span>Immediate supervisor</span></label><label class="check-row"><input id="mArtaHead" type="checkbox" ${user.artaAgencyHead?'checked':''}><span>Agency head</span></label></div><div class="admin-authority-fields" id="mArtaFields" ${user.artaImmediateSupervisor||user.artaAgencyHead?'':'hidden'}><div class="field"><label for="mArtaDesignation">Official designation</label><input id="mArtaDesignation" maxlength="160" value="${escapeHtml(user.artaAuthorityDesignation||'')}" placeholder="As stated in the official appointment or delegation"></div><div class="field"><label for="mArtaReference">Appointment or delegation reference</label><input id="mArtaReference" maxlength="500" value="${escapeHtml(user.artaAuthorityReference||'')}" placeholder="Appointment or delegation reference"></div><p class="field-hint">Use only institutionally verified designations and references.</p></div></section>` : ''}
@@ -208,24 +219,30 @@ function openAdminForm(user) {
     { label: user ? 'Save Changes' : 'Create Account', cls: 'btn-primary', action: () => {
       const firstName=accountCapital(document.getElementById('mUsFirst').value.trim()),lastName=accountCapital(document.getElementById('mUsLast').value.trim());
       if(!firstName||!lastName){toast('First name and last name are required.','err');return;}
-      const data = { firstName,lastName,fullName: firstName+' '+lastName, username: accountCapital(document.getElementById('mUsUser').value.trim()), email: document.getElementById('mUsEmail').value.trim() || null };
+      // Existing usernames (including legacy ones) are kept exactly as stored: an unchanged username or email address is not sent.
+      const usernameInput=document.getElementById('mUsUser').value.trim(),emailInput=document.getElementById('mUsEmail').value.trim();
+      const usernameChanged=!user||usernameInput!==(user.username||''),emailChanged=!user||emailInput.toLowerCase()!==(user.email||'').trim().toLowerCase();
+      const data = { firstName,lastName,fullName: firstName+' '+lastName };
+      if(usernameChanged)data.username=user?usernameInput:accountCapital(usernameInput);
+      if(emailChanged)data.email=emailInput||null;
       if(user){data.artaImmediateSupervisor=document.getElementById('mArtaSupervisor').checked;data.artaAgencyHead=document.getElementById('mArtaHead').checked;data.artaAuthorityDesignation=document.getElementById('mArtaDesignation').value.trim();data.artaAuthorityReference=document.getElementById('mArtaReference').value.trim();if((data.artaImmediateSupervisor||data.artaAgencyHead)&&(data.artaAuthorityDesignation.length<3||data.artaAuthorityReference.length<8)){toast('Enter the official authority designation and reference.','err');return;}}
-      if (!data.fullName || !data.username) { toast('Name and username are required.', 'err'); return; }
-      if (!document.getElementById('mUsEmail').checkValidity()) { toast('Enter a valid email.', 'err'); return; }
+      if (!data.fullName || !usernameInput) { toast('Name and username are required.', 'err'); return; }
+      if (usernameChanged && !accountUsernameValid(usernameInput)) { markAdminFormError('username','Usernames may contain letters, numbers, periods, hyphens, and underscores only.'); return; }
+      if (emailChanged && !document.getElementById('mUsEmail').checkValidity()) { markAdminFormError('email','Enter a valid email address.'); return; }
       if (!user) { data.password = document.getElementById('mUsPass').value; data.confidentialAccess = false; }
-      return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.username}`);
+      return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.username || user?.username || ''}`);
     } }
   ]);
   if(user){
     const modal=document.getElementById('activeModal'),content=modal?.querySelector('.modal-body'),saveButton=modal?.querySelector('[data-modal-action="1"]');
     const supervisor=document.getElementById('mArtaSupervisor'),agencyHead=document.getElementById('mArtaHead'),authorityFields=document.getElementById('mArtaFields');
     if(!content||!saveButton||!supervisor||!agencyHead||!authorityFields)return;
-    const initial={first:accountCapital(first),last:accountCapital(last),username:accountCapital(user.username||''),email:(user.email||'').trim(),supervisor:!!user.artaImmediateSupervisor,agencyHead:!!user.artaAgencyHead,designation:(user.artaAuthorityDesignation||'').trim(),reference:(user.artaAuthorityReference||'').trim()};
-    const current=()=>({first:accountCapital(document.getElementById('mUsFirst').value.trim()),last:accountCapital(document.getElementById('mUsLast').value.trim()),username:accountCapital(document.getElementById('mUsUser').value.trim()),email:document.getElementById('mUsEmail').value.trim(),supervisor:supervisor.checked,agencyHead:agencyHead.checked,designation:document.getElementById('mArtaDesignation').value.trim(),reference:document.getElementById('mArtaReference').value.trim()});
+    const initial={first:accountCapital(first),last:accountCapital(last),username:user.username||'',email:(user.email||'').trim().toLowerCase(),supervisor:!!user.artaImmediateSupervisor,agencyHead:!!user.artaAgencyHead,designation:(user.artaAuthorityDesignation||'').trim(),reference:(user.artaAuthorityReference||'').trim()};
+    const current=()=>({first:accountCapital(document.getElementById('mUsFirst').value.trim()),last:accountCapital(document.getElementById('mUsLast').value.trim()),username:document.getElementById('mUsUser').value.trim(),email:document.getElementById('mUsEmail').value.trim().toLowerCase(),supervisor:supervisor.checked,agencyHead:agencyHead.checked,designation:document.getElementById('mArtaDesignation').value.trim(),reference:document.getElementById('mArtaReference').value.trim()});
     const updateAuthorityFields=()=>{authorityFields.hidden=!(supervisor.checked||agencyHead.checked);};
     const updateSaveState=()=>{
       updateAuthorityFields();const value=current(),changed=Object.keys(initial).some(key=>value[key]!==initial[key]);
-      const accountValid=Boolean(value.first&&value.last&&value.username)&&document.getElementById('mUsEmail').checkValidity();
+      const accountValid=Boolean(value.first&&value.last&&value.username)&&(value.username===initial.username||accountUsernameValid(value.username))&&(value.email===initial.email||document.getElementById('mUsEmail').checkValidity());
       const authorityValid=!(value.supervisor||value.agencyHead)||(value.designation.length>=3&&value.reference.length>=8);
       saveButton.disabled=!(changed&&accountValid&&authorityValid);
     };

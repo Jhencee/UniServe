@@ -33,16 +33,21 @@ class StaffLoginController extends Controller
     public function profile(Request $request): JsonResponse
     {
         $user = StaffAuth::user($request, 'SUPER_ADMIN');
+        // Format rules apply only to a changed username or email address; existing legacy values are kept unchanged.
+        $usernameChanged = trim((string) $request->input('username')) !== (string) $user->username;
+        $emailChanged = mb_strtolower(trim((string) $request->input('email'))) !== mb_strtolower(trim((string) ($user->email ?? '')));
         $data = $request->validate([
             'fullName' => ['required', 'string', 'max:120'],
-            'username' => ['required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($user->id, 'id')],
-            'email' => ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id')],
+            'username' => $usernameChanged ? ['required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($user->id, 'id')] : ['required', 'string'],
+            'email' => $emailChanged ? ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id')] : ['required', 'string'],
             'current_password' => ['nullable', 'string', 'max:255'],
             'new_password' => ['nullable', ...\App\Support\AccountPassword::rules(), 'confirmed'],
-        ]);
+        ], ['new_password.regex' => \App\Support\AccountPassword::HINT, 'username.regex' => 'Usernames may contain letters, numbers, periods, hyphens, and underscores only.', 'username.unique' => 'That username is already taken.', 'email.email' => 'Enter a valid email address.', 'email.unique' => 'That email address is already in use.']);
         // A full-name change needs no password. Sign-in identifiers (username, email address) and the password are
         // sensitive and always require the current password; a supplied password is always verified.
-        $sensitive = $data['username'] !== $user->username || $data['email'] !== (string) ($user->email ?? '') || ! empty($data['new_password']);
+        if (! $usernameChanged) $data['username'] = $user->username;
+        if (! $emailChanged) $data['email'] = (string) ($user->email ?? '');
+        $sensitive = $usernameChanged || $emailChanged || ! empty($data['new_password']);
         if ($sensitive && empty($data['current_password'])) {
             return response()->json(['message' => 'Enter your current password to change your username, email address, or password.', 'errors' => ['current_password' => ['Enter your current password to change your username, email address, or password.']]], 422);
         }
