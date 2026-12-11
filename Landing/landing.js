@@ -654,7 +654,7 @@ function renderServicesPreview() {
     <a class="svc-preview-card svc-preview-link" href="../User/user.html?service=${encodeURIComponent(s.key)}" aria-label="View requirements for ${escapeHtml(s.label)}">
       <div class="svc-preview-head">
         <span class="svc-preview-ic">${icon(s.icon || 'home', 22)}</span>
-        <div class="svc-preview-copy"><h3>${escapeHtml(s.label)}</h3><p class="svc-preview-description">${escapeHtml(s.desc || '')}</p></div>
+        <div class="svc-preview-copy"><h3>${escapeHtml(s.label)}</h3></div>
         <span class="svc-preview-arrow" aria-hidden="true">&#8250;</span>
       </div>
     </a>`).join('')

@@ -553,3 +553,60 @@ body #landing #services .svc-preview-grid .svc-preview-description {
  line-height:1.2;
 }
 body #landing #services .svc-preview-grid .svc-preview-arrow { align-self:center; }
+
+/* Minimal service tiles use the step-card dimensions and responsive columns. */
+body #landing #services .svc-preview-grid {
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ grid-auto-rows:1fr;
+ gap:16px;
+}
+body #landing #services .svc-preview-grid > .svc-preview-card {
+ display:flex;
+ box-sizing:border-box;
+ min-height:112px;
+ height:100%;
+ padding:14px 16px;
+ border-radius:14px;
+ overflow:visible;
+ transition:transform .2s ease,border-color .15s ease,background-color .15s ease;
+}
+body #landing #services .svc-preview-grid .svc-preview-head {
+ display:grid;
+ grid-template-columns:40px minmax(0,1fr) 16px;
+ align-items:center;
+ width:100%;
+ min-height:0;
+ gap:12px;
+ margin:0;
+ flex:1 1 auto;
+}
+body #landing #services .svc-preview-grid .svc-preview-ic { width:40px; height:40px; border-radius:13px; }
+body #landing #services .svc-preview-grid .svc-preview-ic svg { width:20px; height:20px; }
+body #landing #services .svc-preview-grid .svc-preview-head > .svc-preview-copy { display:block; align-self:center; min-width:0; overflow:visible; }
+body #landing #services .svc-preview-grid .svc-preview-copy h3 {
+ display:block;
+ margin:0;
+ overflow:visible;
+ -webkit-line-clamp:unset;
+ line-clamp:unset;
+ line-height:1.4;
+ overflow-wrap:anywhere;
+ hyphens:auto;
+}
+body #landing #services .svc-preview-description { display:none; }
+body #landing #services .svc-preview-grid .svc-preview-arrow { align-self:center; justify-self:center; }
+body #landing #services .svc-preview-grid > .svc-preview-card:hover {
+ transform:translateY(-3px);
+ border-color:color-mix(in srgb,var(--accent) 30%,var(--border));
+ background:color-mix(in srgb,var(--accent) 3%,var(--surface));
+}
+@media (min-width:601px) and (max-width:960px) {
+ body #landing #services .svc-preview-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+}
+@media (max-width:600px) {
+ body #landing #services .svc-preview-grid { grid-template-columns:minmax(0,1fr); gap:14px; }
+}
+@media(prefers-reduced-motion:reduce) {
+ body #landing #services .svc-preview-grid > .svc-preview-card { transition:none; }
+ body #landing #services .svc-preview-grid > .svc-preview-card:hover { transform:none; }
+}
