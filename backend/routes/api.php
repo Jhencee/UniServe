@@ -47,6 +47,7 @@ Route::post('/chats/{id}/read',[SharedFlowController::class,'readChat'])->middle
 Route::patch('/chats/{id}',[SharedFlowController::class,'manageChat'])->middleware('throttle:30,1,api-route-11');
 Route::delete('/chats/{id}',[SharedFlowController::class,'deleteChat'])->middleware('throttle:10,1,api-route-12');
 Route::post('/queue/{id}/feedback',[SharedFlowController::class,'feedback'])->middleware('throttle:10,1,api-route-13');
+Route::post('/feedback-link',[SharedFlowController::class,'feedbackLink'])->middleware('throttle:20,1,feedback-link');
 Route::get('/service-evaluations',[SharedFlowController::class,'evaluationSummary'])->middleware('throttle:60,1,service-evaluations');
 Route::get('/services', [AppointmentController::class,'services']);
 Route::get('/arta-readiness',[\App\Http\Controllers\ArtaReadinessController::class,'index'])->middleware('throttle:60,1,arta-readiness');

@@ -131,10 +131,15 @@
     const availability=OfficeCalendar.at(appt.date,time);
     return availability.open?'':availability.reason;
   }
-  let preferredTarget='', month='';
+  let preferredTarget='', month='',calendarPopoverActive=false,calendarTrigger=null;
+  function dismissCalendarPopover(restoreFocus=false){const popover=document.getElementById('uxCalendarPopover');popover?.remove();calendarPopoverActive=false;calendarTrigger?.setAttribute('aria-expanded','false');if(restoreFocus&&calendarTrigger?.isConnected)calendarTrigger.focus();calendarTrigger=null;}
+  function positionCalendarPopover(popover){const rect=calendarTrigger?.getBoundingClientRect(),width=Math.min(460,window.innerWidth-24);popover.style.width=width+'px';popover.style.left=Math.max(12,Math.min((rect?.left||12),window.innerWidth-width-12))+'px';const height=popover.getBoundingClientRect().height,below=(rect?.bottom||12)+8;popover.style.top=(below+height<=window.innerHeight-12?below:Math.max(12,(rect?.top||height+20)-height-8))+'px';}
   async function visitorCalendar(target) {
     preferredTarget=target||''; month=OfficeCalendar.parts().date.slice(0,7);
     if(!await OfficeCalendar.refresh()) {root.toast('Cannot load office availability. Please try again.','err');return;}
+    const active=document.getElementById('activeModal'),targetInput=preferredTarget&&document.getElementById(preferredTarget);
+    calendarPopoverActive=!!(active&&targetInput&&active.contains(targetInput));
+    if(calendarPopoverActive){calendarTrigger=targetInput.closest('.field')?.querySelector('button')||targetInput;calendarTrigger.setAttribute('aria-haspopup','dialog');calendarTrigger.setAttribute('aria-expanded','true');}
     paintVisitorCalendar();
   }
   function paintVisitorCalendar() {
@@ -149,8 +154,10 @@
         const type=day.type==='holiday'?'holiday':!day.open?'closed':day.type==='special'?'special':'open';
         return `<button type="button" class="ux-calendar-day ${type} ${date<today?'past':''} ${date===today?'today':''}" ${available?'':'disabled'} title="${esc(name)}${date<today?' (past date)':''}" aria-label="${date}, ${esc(name)}${available?'':' (unavailable)'}" ${date===today?'aria-current="date"':''} onclick="UniServeUX.calendarSelect('${date}')"><span class="ux-calendar-number">${i+1}</span><small>${esc(day.name||(day.type==='holiday'?'Holiday':!day.open?'Closed':day.type==='special'?'Special hours':''))}</small><span class="ux-calendar-dot" aria-hidden="true"></span></button>`;
       }).join('')}</div><p class="ux-calendar-note" id="visitorCalendarDetails" role="status">${preferredTarget?'Select a date to see available times. OSS will confirm your appointment.':''}${cfg.lunch.enabled?' Lunch: '+esc(OfficeCalendar.clock(cfg.lunch.start))+' &ndash; '+esc(OfficeCalendar.clock(cfg.lunch.end))+'.':''}</p>`;
-    root.openModal('Office availability',body,[]);
-    document.querySelector('#activeModal .modal')?.classList.add('office-calendar-modal');
+    if(calendarPopoverActive){
+      let popover=document.getElementById('uxCalendarPopover');if(!popover){popover=document.createElement('div');popover.id='uxCalendarPopover';popover.className='office-calendar-modal ux-calendar-popover';popover.setAttribute('role','dialog');popover.setAttribute('aria-label','Office availability');document.getElementById('activeModal')?.appendChild(popover);}
+      popover.innerHTML=body;positionCalendarPopover(popover);
+    }else{root.openModal('Office availability',body,[]);document.querySelector('#activeModal .modal')?.classList.add('office-calendar-modal');}
   }
   function calendarMove(delta) {const date=new Date(month+'-01T12:00:00Z');date.setUTCMonth(date.getUTCMonth()+delta);month=date.toISOString().slice(0,7);paintVisitorCalendar();}
   function calendarSelect(date) {
@@ -159,7 +166,7 @@
     const readableDate=new Date(date+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'Asia/Manila'});
     const note=document.getElementById('visitorCalendarDetails');
     note.innerHTML=esc(readableDate)+'<br>Open <span class="ux-calendar-hours">'+esc(label)+'</span>.';
-    if(preferredTarget){const input=document.getElementById(preferredTarget);if(input){input.value=date;root.closeModal();input.dispatchEvent(new Event('change',{bubbles:true}));}}
+    if(preferredTarget){const input=document.getElementById(preferredTarget);if(input){input.value=date;if(calendarPopoverActive)dismissCalendarPopover(false);else root.closeModal();input.dispatchEvent(new Event('change',{bubbles:true}));}}
   }
   async function queueNotification(appt,kind='confirmation') {
     if(!appt.email){root.toast('No email is available for this visit.','err');return;}
@@ -226,9 +233,11 @@
     const m=metrics(root.loadDB()),rows=[['Metric','Value'],['Average waiting minutes',m.waiting??''],['Average service minutes',m.service??''],['Missed appointments',m.noShows],['Arrival hour','Visits'],...m.hours.map((n,h)=>[h,n])];
     const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\r\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='uniserve-performance-'+OfficeCalendar.parts().date+'.csv';a.click();URL.revokeObjectURL(url);
   }
-  let pendingConfirmation=null, previousOverflow='', modalReturnFocus=null;
+  let pendingConfirmation=null, previousOverflow='', modalReturnFocus=null, modalSelectObserver=null;
   const inertBackground=new Map();
   function closeUnifiedModal() {
+    closeCustomSelect();
+    modalSelectObserver?.disconnect();modalSelectObserver=null;
     const modal=document.getElementById('activeModal');if(modal){modal.remove();document.body.style.overflow=previousOverflow;}
     for(const [element,wasInert] of inertBackground)element.inert=wasInert;inertBackground.clear();
     if(modalReturnFocus?.isConnected)modalReturnFocus.focus();modalReturnFocus=null;
@@ -241,6 +250,13 @@
     const overlay=document.createElement('div');overlay.className='overlay';overlay.id='activeModal';
     overlay.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="activeModalTitle" tabindex="-1"><div class="modal-head"><h3 id="activeModalTitle">${title}</h3><button class="close-x" id="modalCloseX" aria-label="Close dialog">${root.icon('x',18)}</button></div><div class="modal-body">${body}</div>${visibleButtons.length?`<div class="modal-foot">${visibleButtons.map(({button:b,index:i})=>`<button class="btn ${b.cls||'btn-ghost'} btn-sm" id="modalBtn${i}" data-modal-action="${i}" aria-label="${esc(b.label)}" title="${esc(b.label)}">${b.label}</button>`).join('')}</div>`:''}</div>`;
     document.body.appendChild(overlay);
+    enhanceSelects(overlay);
+    modalSelectObserver=new MutationObserver(records=>records.forEach(record=>{
+      if(record.type==='attributes'&&record.target?.tagName==='SELECT')updateCustomSelect(record.target);
+      record.addedNodes?.forEach(node=>enhanceSelects(node));
+      if(record.type==='childList'&&record.target?.tagName==='SELECT')updateCustomSelect(record.target);
+    }));
+    modalSelectObserver.observe(overlay,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','required','hidden','data-loading','aria-invalid']});
     for(const element of document.body.children){if(element===overlay||['SCRIPT','STYLE','LINK'].includes(element.tagName)||element.hasAttribute('aria-live')||element.id==='toastContainer')continue;inertBackground.set(element,element.inert);element.inert=true;}
     const dismiss=()=>{if(overlay.dataset.busy!=='true')closeUnifiedModal();};
     overlay.querySelector('.close-x').onclick=dismiss;overlay.onclick=e=>{if(e.target===overlay)dismiss();};
@@ -251,7 +267,7 @@
       try{const operation=button.action();if(operation&&typeof operation.then==='function')restoreLoading=setButtonLoading(actionControl,'Processing…');await operation;}catch(error){unifiedToast(esc(error.message||'Could not complete this action. Please try again.'),'err');}
       finally{restoreLoading();overlay.dataset.busy='false';controls.forEach(b=>b.disabled=false);}
     };});
-    (overlay.querySelector('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')||overlay.querySelector('.modal-foot button')||overlay.querySelector('.modal')).focus();
+    (overlay.querySelector('input:not([type="hidden"]):not(:disabled)')||overlay.querySelector('.ux-select-trigger:not(:disabled)')||overlay.querySelector('textarea:not(:disabled)')||overlay.querySelector('.modal-foot button')||overlay.querySelector('.modal')).focus();
   }
   function unifiedToast(message,type='ok') {
     let host=document.getElementById('toastWrap');if(!host){host=document.createElement('div');host.id='toastWrap';host.className='toast-wrap';document.body.appendChild(host);}
@@ -270,19 +286,137 @@
   function paginationIcon(direction){const path=direction==='previous'?'m15 18-6-6 6-6':'m9 18 6-6-6-6';return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
   function positionActionMenu(trigger,menu){
     if(!trigger||!menu)return;
+    if(menu.id&&!trigger.hasAttribute('aria-controls'))trigger.setAttribute('aria-controls',menu.id);
+    const portal=menu.closest('#activeModal')||document.body;
+    if(menu.parentElement!==portal){
+      if(!menu.__actionMenuPlaceholder){menu.__actionMenuPlaceholder=document.createComment('action-menu-position');menu.parentNode?.insertBefore(menu.__actionMenuPlaceholder,menu);}
+      portal.appendChild(menu);
+    }
     const margin=8,gap=4,viewportWidth=document.documentElement.clientWidth||window.innerWidth,viewportHeight=window.innerHeight;
     const anchor=trigger.getBoundingClientRect();
-    menu.style.position='fixed';menu.style.left='0px';menu.style.right='auto';menu.style.top='0px';menu.style.bottom='auto';menu.style.maxHeight='';
-    const configuredMax=Number.parseFloat(getComputedStyle(menu).maxHeight),maxHeight=Math.max(1,Math.min(viewportHeight-margin*2,Number.isFinite(configuredMax)?configuredMax:viewportHeight-margin*2));
-    menu.style.maxHeight=`${maxHeight}px`;
-    const width=menu.getBoundingClientRect().width,requiredHeight=Math.min(menu.scrollHeight,maxHeight);
+    menu.style.position='fixed';menu.style.left='0px';menu.style.right='auto';menu.style.top='0px';menu.style.bottom='auto';menu.style.maxHeight='none';menu.style.overflowY='visible';
+    const menuBounds=menu.getBoundingClientRect(),width=menuBounds.width,requiredHeight=menuBounds.height;
     const left=Math.max(margin,Math.min(anchor.right-width,viewportWidth-width-margin));
     const below=Math.max(0,viewportHeight-margin-anchor.bottom-gap),above=Math.max(0,anchor.top-gap-margin);
     const openAbove=requiredHeight>below&&above>below,available=openAbove?above:below;
     const height=Math.max(1,Math.min(requiredHeight,available));
-    menu.style.maxHeight=`${height}px`;
+    if(requiredHeight>available){menu.style.maxHeight=`${height}px`;menu.style.overflowY='auto';}
     const top=openAbove?anchor.top-gap-height:anchor.bottom+gap;
     menu.style.left=`${left}px`;menu.style.top=`${Math.max(margin,Math.min(top,viewportHeight-margin-height))}px`;
+  }
+  function restoreActionMenu(menu){
+    if(!menu)return;
+    const placeholder=menu.__actionMenuPlaceholder;
+    if(placeholder){if(placeholder.parentNode){placeholder.parentNode.insertBefore(menu,placeholder);placeholder.remove();}else menu.remove();}
+    delete menu.__actionMenuPlaceholder;
+    menu.style.position='';menu.style.left='';menu.style.right='';menu.style.top='';menu.style.bottom='';menu.style.maxHeight='';menu.style.overflowY='';
+  }
+  function dateTimeText(value){
+    const date=value instanceof Date?value:new Date(value);
+    if(!Number.isFinite(date.getTime()))return 'Not recorded';
+    const options={timeZone:'Asia/Manila'};
+    const datePart=new Intl.DateTimeFormat('en-PH',{...options,month:'short',day:'numeric',year:'numeric'}).format(date);
+    const timePart=new Intl.DateTimeFormat('en-PH',{...options,hour:'numeric',minute:'2-digit'}).format(date);
+    return `${datePart} \u00B7 ${timePart}`;
+  }
+  let customSelectSequence=0,openCustomSelect=null,typeaheadText='',typeaheadTimer=null;
+  function updateCustomSelect(select){
+    const state=select?.__uniServeSelect;if(!state)return;
+    const selected=select.selectedOptions?.[0],placeholder=select.dataset.placeholder||select.options[0]?.textContent||'Select an option';
+    const selectedIndex=select.selectedIndex,isPlaceholder=customSelectPlaceholder(select,selected,selectedIndex);
+    state.value.textContent=select.dataset.loading==='true'?'Loading…':selected&&!isPlaceholder?selected.textContent:placeholder;
+    state.trigger.disabled=select.disabled||select.dataset.loading==='true';
+    state.trigger.setAttribute('aria-expanded',String(state.open));
+    state.trigger.setAttribute('aria-required',String(select.required));
+    state.trigger.classList.toggle('has-value',!!selected&&!isPlaceholder);
+    state.trigger.setAttribute('aria-invalid',String(select.getAttribute('aria-invalid')==='true'));
+    state.wrapper.hidden=select.hidden;
+    if(select.hidden&&state.open)closeCustomSelect();
+    state.trigger.classList.toggle('is-loading',select.dataset.loading==='true');
+    if(state.open)renderCustomSelectOptions(state);
+  }
+  function customSelectPlaceholder(select,option,index){
+    if(!option||option.value!==''||index!==0)return false;
+    const label=option.textContent.trim().replace(/^[\s—–-]+/,'');
+    return !!option.disabled||!!select?.dataset.placeholder||/^(select|choose)\b/i.test(label);
+  }
+  function customSelectOptionEnabled(select,index){const option=select?.options[index];return !!option&&!option.disabled&&!customSelectPlaceholder(select,option,index);}
+  function renderCustomSelectOptions(state){
+    const {select,list}=state;list.replaceChildren();
+    [...select.options].forEach((option,index)=>{
+      const disabled=!customSelectOptionEnabled(select,index),item=document.createElement('div');item.id=`${state.id}-option-${index}`;item.className='ux-select-option';item.setAttribute('role','option');item.setAttribute('aria-selected',String(select.selectedIndex===index));item.setAttribute('aria-disabled',String(disabled));item.dataset.index=String(index);item.textContent=option.textContent;
+      if(disabled)item.classList.add('is-disabled');
+      if(index===state.activeIndex)item.classList.add('is-active');
+      item.addEventListener('pointerdown',event=>event.preventDefault());
+      item.addEventListener('click',()=>chooseCustomSelectOption(state,index));list.appendChild(item);
+    });
+    if(state.activeIndex>=0&&customSelectOptionEnabled(select,state.activeIndex))state.trigger.setAttribute('aria-activedescendant',`${state.id}-option-${state.activeIndex}`);else state.trigger.removeAttribute('aria-activedescendant');
+  }
+  function positionCustomSelect(state){
+    if(!state?.open||!state.trigger.isConnected)return;
+    const rect=state.trigger.getBoundingClientRect(),portalRect=state.portal.getBoundingClientRect(),margin=8,gap=4,width=Math.min(Math.max(rect.width,180),window.innerWidth-margin*2),below=Math.max(0,window.innerHeight-rect.bottom-gap-margin),above=Math.max(0,rect.top-gap-margin),openAbove=below<180&&above>below,available=openAbove?above:below;
+    state.list.style.position='absolute';state.list.style.left=`${Math.max(margin,Math.min(rect.left-portalRect.left,window.innerWidth-width-margin))}px`;state.list.style.width=`${width}px`;state.list.style.maxHeight=`${Math.max(80,Math.min(240,available))}px`;state.list.style.top=`${(openAbove?Math.max(margin,rect.top-gap-Math.min(240,available)):rect.bottom+gap)-portalRect.top}px`;
+  }
+  function closeCustomSelect(restoreFocus=false){
+    const state=openCustomSelect;if(!state)return;clearTimeout(typeaheadTimer);typeaheadText='';state.list.remove();state.dialog?.removeAttribute('aria-owns');state.open=false;state.trigger.setAttribute('aria-expanded','false');state.trigger.removeAttribute('aria-activedescendant');openCustomSelect=null;if(restoreFocus&&state.trigger.isConnected)state.trigger.focus();
+  }
+  function chooseCustomSelectOption(state,index){
+    const option=state.select.options[index];if(!customSelectOptionEnabled(state.select,index)||state.select.disabled)return;
+    state.select.selectedIndex=index;state.select.dispatchEvent(new Event('change',{bubbles:true}));updateCustomSelect(state.select);closeCustomSelect(true);
+  }
+  function moveCustomSelectActive(state,step){
+    const enabled=[...state.select.options].map((option,index)=>customSelectOptionEnabled(state.select,index)?index:-1).filter(index=>index>=0);if(!enabled.length)return;
+    const current=enabled.indexOf(state.activeIndex),next=current<0?(step>0?0:enabled.length-1):(current+step+enabled.length)%enabled.length;state.activeIndex=enabled[next];renderCustomSelectOptions(state);state.list.querySelector(`#${state.id}-option-${state.activeIndex}`)?.scrollIntoView({block:'nearest'});
+  }
+  function enhanceSelect(select){
+    if(typeof select==='string')select=document.getElementById(select);
+    if(!select||select.tagName!=='SELECT'||select.__uniServeSelect||select.multiple||select.size>1||select.hasAttribute('data-native-select')||select.querySelector('optgroup'))return select;
+    const wrapper=document.createElement('div');wrapper.className='ux-select';select.parentNode.insertBefore(wrapper,select);wrapper.appendChild(select);select.classList.add('ux-select-native');select.setAttribute('aria-hidden','true');select.tabIndex=-1;
+    const trigger=document.createElement('button');trigger.type='button';trigger.id=`${select.id||'uxSelect'}Custom${++customSelectSequence}`;trigger.className='ux-select-trigger';trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls',`uxSelectList${customSelectSequence}`);
+    const labelId=select.getAttribute('aria-labelledby');if(labelId)trigger.setAttribute('aria-labelledby',labelId);else{const label=select.labels?.[0];if(label){if(!label.id)label.id=`uxSelectLabel${customSelectSequence}`;trigger.setAttribute('aria-labelledby',label.id);if(label.htmlFor===select.id)label.htmlFor=trigger.id;}else if(select.getAttribute('aria-label'))trigger.setAttribute('aria-label',select.getAttribute('aria-label'));}
+    for(const attribute of ['aria-describedby','aria-description','title'])if(select.hasAttribute(attribute))trigger.setAttribute(attribute,select.getAttribute(attribute));
+    if(select.required)trigger.setAttribute('aria-required','true');
+    const value=document.createElement('span');value.className='ux-select-value';const chevron=document.createElementNS('http://www.w3.org/2000/svg','svg');chevron.setAttribute('viewBox','0 0 24 24');chevron.setAttribute('width','16');chevron.setAttribute('height','16');chevron.setAttribute('aria-hidden','true');chevron.innerHTML='<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>';trigger.append(value,chevron);wrapper.appendChild(trigger);
+    const list=document.createElement('div');list.id=trigger.getAttribute('aria-controls');list.className='ux-select-list';list.setAttribute('role','listbox');list.hidden=true;
+    const state={id:list.id,select,wrapper,trigger,value,list,open:false,activeIndex:-1,portal:null,dialog:null};select.__uniServeSelect=state;
+    trigger.addEventListener('click',()=>{if(select.disabled||select.dataset.loading==='true')return;if(state.open){closeCustomSelect();return;}closeCustomSelect();state.open=true;openCustomSelect=state;state.portal=document.getElementById('activeModal')||document.body;state.dialog=state.portal.querySelector?.('.modal')||null;state.dialog?.setAttribute('aria-owns',state.list.id);state.list.hidden=false;state.portal.appendChild(state.list);trigger.setAttribute('aria-expanded','true');state.activeIndex=customSelectOptionEnabled(select,select.selectedIndex)?select.selectedIndex:-1;renderCustomSelectOptions(state);positionCustomSelect(state);});
+    select.addEventListener('change',()=>{select.removeAttribute('aria-invalid');updateCustomSelect(select);});
+    select.addEventListener('invalid',()=>{trigger.setAttribute('aria-invalid','true');window.setTimeout(()=>{if(trigger.isConnected)trigger.focus();},0);});
+    select.form?.addEventListener('reset',()=>window.setTimeout(()=>updateCustomSelect(select),0));
+    updateCustomSelect(select);if(document.activeElement===select)trigger.focus();return select;
+  }
+  function enhanceSelects(scope){
+    if(!scope)return;
+    if(scope.matches?.('select'))enhanceSelect(scope);
+    scope.querySelectorAll?.('select').forEach(enhanceSelect);
+  }
+  function enhanceFilterSelects(scope){
+    if(!scope)return;
+    const candidates=scope.matches?.('select')?[scope,...(scope.querySelectorAll?.('select')||[])]:[...(scope.querySelectorAll?.('select')||[])];
+    const filterScope='.staff-filter-fields,.announcement-status-filter,.notification-status-filter,.report-type-select-container,.system-report-type-select-container,.arta-toolbar';
+    candidates.forEach(select=>{if(!select.closest('#activeModal')&&select.closest(filterScope))enhanceSelect(select);});
+  }
+  function customSelectKeydown(event){
+    const state=openCustomSelect,target=event.target;
+    if(!state){if(target?.matches?.('.ux-select-trigger')&&['ArrowDown','ArrowUp','Enter',' '].includes(event.key)){event.preventDefault();target.click();}return;}
+    if(event.key==='Tab'){closeCustomSelect();return;}
+    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCustomSelect(true);return;}
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopImmediatePropagation();moveCustomSelectActive(state,event.key==='ArrowDown'?1:-1);return;}
+    if(event.key==='Home'||event.key==='End'){event.preventDefault();event.stopImmediatePropagation();const enabled=[...state.select.options].map((option,index)=>customSelectOptionEnabled(state.select,index)?index:-1).filter(index=>index>=0);state.activeIndex=enabled[event.key==='Home'?0:enabled.length-1]??-1;renderCustomSelectOptions(state);state.list.querySelector(`#${state.id}-option-${state.activeIndex}`)?.scrollIntoView({block:'nearest'});return;}
+    if(event.key==='Enter'||event.key===' '){const index=state.activeIndex>=0?state.activeIndex:[...state.select.options].findIndex((option,index)=>customSelectOptionEnabled(state.select,index));if(index>=0){event.preventDefault();event.stopImmediatePropagation();chooseCustomSelectOption(state,index);}return;}
+    if(event.key.length===1&&!event.ctrlKey&&!event.altKey&&!event.metaKey){typeaheadText+=event.key.toLocaleLowerCase();clearTimeout(typeaheadTimer);typeaheadTimer=setTimeout(()=>{typeaheadText='';},700);const found=[...state.select.options].findIndex((option,index)=>customSelectOptionEnabled(state.select,index)&&option.textContent.trim().toLocaleLowerCase().startsWith(typeaheadText));if(found>=0){event.preventDefault();event.stopImmediatePropagation();state.activeIndex=found;renderCustomSelectOptions(state);state.list.querySelector(`#${state.id}-option-${found}`)?.scrollIntoView({block:'nearest'});}}
+  }
+  if(typeof document!=='undefined'){
+    document.addEventListener('keydown',customSelectKeydown,true);
+    document.addEventListener('click',event=>{if(openCustomSelect&&!openCustomSelect.wrapper.contains(event.target)&&!openCustomSelect.list.contains(event.target))closeCustomSelect();},true);
+    document.addEventListener('click',event=>{if(event.target.closest?.('.staff-filter-popover'))window.setTimeout(()=>document.querySelectorAll('.staff-filter-fields select.ux-select-native').forEach(updateCustomSelect),0);},true);
+    window.addEventListener('resize',()=>positionCustomSelect(openCustomSelect));window.addEventListener('scroll',()=>positionCustomSelect(openCustomSelect),true);
+    enhanceFilterSelects(document.body);
+    const filterSelectObserver=new MutationObserver(records=>records.forEach(record=>{
+      if(record.target?.tagName==='SELECT')updateCustomSelect(record.target);
+      record.addedNodes?.forEach(enhanceFilterSelects);
+    }));
+    filterSelectObserver.observe(document.body,{subtree:true,childList:true});
   }
   function visitStatus(record){return statusLabel(record?.status||'');}
   function appointmentStatus(appt){
@@ -297,7 +431,7 @@
     return `<span class="pill pill-${colors[status]||'info'}">${esc(statusLabel(status))}</span>`;
   }
   function install() {root.openModal=unifiedModal;root.closeModal=closeUnifiedModal;root.toast=unifiedToast;root.statusPill=statusBadge;}
-  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
+  root.UniServeUX={statusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,restoreActionMenu,enhanceSelect,enhanceSelects,enhanceFilterSelects,refreshSelect:updateCustomSelect,dateTimeText,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
     ensureConnectionManager();
     const resetStaffFilterPanel=details=>{
@@ -359,6 +493,7 @@
     },true);
     document.addEventListener('keydown',event=>{
       if(event.key!=='Escape')return;
+      if(document.getElementById('uxCalendarPopover')){event.preventDefault();event.stopImmediatePropagation();dismissCalendarPopover(true);return;}
       const modal=document.getElementById('activeModal');
       const openInside=selector=>[...document.querySelectorAll(selector)].find(node=>!modal||modal.contains(node));
       const hasOpen=document.querySelector('.kebab-menu:not([hidden])')||openInside('.staff-filter-popover[open],.txn-detail-actions-trigger[aria-expanded="true"],#artaReadinessTrigger[aria-expanded="true"],.ux-secondary-actions[open]');
@@ -374,6 +509,8 @@
       else if(hasOpen.id==='artaReadinessTrigger')root.setArtaReadinessPopover?.(false);
       trigger?.focus();
     },true);
+    document.addEventListener('click',event=>{const popover=document.getElementById('uxCalendarPopover');if(popover&&!popover.contains(event.target)&&!calendarTrigger?.contains(event.target))dismissCalendarPopover(false);},true);
+    window.addEventListener('resize',()=>{const popover=document.getElementById('uxCalendarPopover');if(popover&&calendarTrigger?.isConnected)positionCalendarPopover(popover);});
     window.addEventListener('resize',()=>document.querySelectorAll('.staff-filter-popover[open]').forEach(positionStaffFilterPanel));
     window.addEventListener('scroll',()=>{if(document.querySelector('.staff-filter-popover[open]'))closeStaffPopoverSet(false);});
     const popoverObserver=new MutationObserver(()=>document.querySelectorAll('.staff-filter-popover').forEach(details=>{

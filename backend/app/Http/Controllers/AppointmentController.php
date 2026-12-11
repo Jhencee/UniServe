@@ -78,9 +78,19 @@ class AppointmentController extends Controller {
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
- public function services(Request $request) {return response()->json(['services'=>DB::table('service_catalog')->get()->sortBy([['label', 'asc'], ['key', 'asc']], SORT_NATURAL | SORT_FLAG_CASE)->values()->map(function($s)use($request){
+ public function services(Request $request) {
+  // Resolve the current Citizen's Charter once; applicants only see its public details
+  // when it is officially verified (never local mock data).
+  $currentCharter=null;
+  if(!$request->bearerToken()){
+   $settings=json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true);
+   $charter=is_array($settings)&&is_array($settings['citizensCharter']??null)?$settings['citizensCharter']:[];
+   $status=\App\Support\ArtaReadiness::charterStatus($charter,now('Asia/Manila')->toDateString());
+   if($status['ready']&&is_array($status['document']))$currentCharter=$status['document'];
+  }
+  return response()->json(['services'=>DB::table('service_catalog')->get()->sortBy([['label', 'asc'], ['key', 'asc']], SORT_NATURAL | SORT_FLAG_CASE)->values()->map(function($s)use($request,$currentCharter){
   $service=json_decode($s->payload,true)+['confidential'=>\App\Support\ServicePrivacy::confidential($s->key)];
-  if(!$request->bearerToken())$service=ApplicantResponse::service($service);
+  if(!$request->bearerToken())$service=ApplicantResponse::service($service,$currentCharter);
   if($request->boolean('metadata'))foreach(['templates','examples'] as $field)if(isset($service[$field])&&is_array($service[$field]))$service[$field]=array_map(function($file){unset($file['dataUrl']);return $file;},$service[$field]);
   return $service;
  })]);}
@@ -217,7 +227,7 @@ class AppointmentController extends Controller {
    do{$visitId='APT-'.strtoupper(Str::random(6));}while(DB::table('shared_appointments')->where('visit_id',$visitId)->orWhere('id',$visitId)->exists());
    $receivedAt=now()->toIso8601String();foreach($files as &$file)$file['uploadedAt']=$receivedAt;unset($file);
    $a=array_merge($d,['id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','requestStatus'=>'Pending','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>$receivedAt,'shared'=>true,'revision'=>0]);
-   $a['assignmentKey']='appointment:'.$a['id'];$a['artaSnapshot']=\App\Support\ArtaSnapshot::forService($d['serviceKey']);$a['requirementsSnapshot']=\App\Support\ServiceRequirements::snapshot($d['serviceKey'],'appointment');$a['receivedAt']=$a['createdAt'];
+   $a['assignmentKey']='appointment:'.$a['id'];$a['artaSnapshot']=\App\Support\ArtaSnapshot::forService($d['serviceKey']);$a['documentOutputSnapshot']=\App\Support\DocumentOutput::forService($d['serviceKey']);$a['requirementsSnapshot']=\App\Support\ServiceRequirements::snapshot($d['serviceKey'],'appointment');$a['receivedAt']=$a['createdAt'];
    $a['possibleDuplicate']=DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($a['email']))->where('service_key',$d['serviceKey'])->whereIn('status',['Requested','Booked','Checked-in'])->exists();
    DB::table('shared_appointments')->insert(['id'=>$a['id'],'visit_id'=>$visitId,'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$d['serviceKey'],'submission_key'=>$d['submissionKey']??null,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'payload'=>Crypt::encryptString(json_encode($a)),'created_at'=>now(),'updated_at'=>now()]);
    $body='Hi '.$a['name'].",\n\nWe received your appointment request. OSS will review it and email you when it is confirmed or if you need to take another step. This is not a confirmed appointment; please wait for a confirmation email before travelling.\n\nService: ".$a['service']."\nDate: ".CarbonImmutable::parse($d['date'],'Asia/Manila')->format('l, F j, Y')."\nTime: ".CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila')->format('g:i A')."\nRequest reference: ".$visitId."\n\nOffice of Student Services";
@@ -477,7 +487,7 @@ class AppointmentController extends Controller {
    if($row->queue_id){$previous=DB::table('queues')->where('id',$row->queue_id)->first();if($previous){$oldQueue=\App\Support\QueueData::read($previous->portal_payload);foreach(['requirementChecks','requirementsHistory','requirementsVerification','requirementsVerificationHistory'] as $field)if(array_key_exists($field,$oldQueue))$q[$field]=$oldQueue[$field];}}
    $q['idType']=$a['idType']??'';$q['guestClass']=$a['guestClass']??'';
     \App\Support\ServiceOutcome::save($q,StaffAuth::user($r,'ADMIN'));
-   $q['assignmentKey']=$a['assignmentKey']??('appointment:'.$a['id']);$q['artaSnapshot']=$a['artaSnapshot']??null;$q['requirementsSnapshot']=$a['requirementsSnapshot']??null;$q['receivedAt']=$a['receivedAt']??$a['createdAt']??$q['createdAt'];
+   $q['assignmentKey']=$a['assignmentKey']??('appointment:'.$a['id']);$q['artaSnapshot']=$a['artaSnapshot']??null;$q['documentOutputSnapshot']=$a['documentOutputSnapshot']??null;$q['requirementsSnapshot']=$a['requirementsSnapshot']??null;$q['receivedAt']=$a['receivedAt']??$a['createdAt']??$q['createdAt'];
    DB::table('queues')->updateOrInsert(['id'=>$id],\App\Support\QueueData::index($q)+['queue_number'=>'SCHED-'.substr($id,1,12),'prefix'=>'S','seq'=>0,'visitor_type'=>$a['type'],'visitor_name'=>null,'service_label_text'=>$a['service'],'contact'=>null,'id_number'=>null,'source'=>'Appointment','status'=>'Waiting','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
    DB::table('shared_appointments')->where('id',$row->id)->update(['queue_id'=>$id,'status'=>'Checked-in','revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record($r->bearerToken()?StaffAuth::user($r):null,'Appointments','Appointment checked in',$row->visit_id);

@@ -157,17 +157,13 @@ body .queue-actions .queue-call-next:disabled { background:var(--surface-2); bor
 body .scheduled-approval-controls { gap:10px; }
 body .approval-date-control { gap:6px; }
 body .approval-date-control > label { color:var(--text-soft); font-size:.71rem; font-weight:600; }
-body .approval-date-field { min-height:40px; padding:0 8px; border-radius:8px; background:var(--surface); transition:border-color .15s, box-shadow .15s; }
-body .approval-date-field:hover { border-color:color-mix(in srgb,var(--accent) 35%,var(--border)); }
-body .approval-date-field:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent); }
-body .approval-date-field input { width:132px; min-height:36px; font-size:.79rem; }
 body .scheduled-approve-button { min-height:40px; padding-inline:18px; border-radius:8px; font-weight:600; }
-body .scheduled-approval-controls { align-items:center; flex-wrap:nowrap; gap:10px; padding:8px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2); }
-body .approval-date-control { flex-direction:row; align-items:center; gap:14px; }
+body .scheduled-approval-controls { align-items:center; flex-wrap:nowrap; gap:10px; padding:0; border:0; border-radius:0; background:transparent; }
+body .approval-date-control { flex-direction:row; align-items:center; gap:10px; }
+body .approval-date-control .ux-date-time-control { width:150px; flex:0 0 150px; }
+body .approval-date-control .ux-date-time-trigger { min-height:38px; }
 body .approval-date-control > label { display:flex; flex-direction:column; gap:3px; padding-left:5px; color:var(--text); font-size:.74rem; font-weight:600; white-space:nowrap; }
 body .approval-date-control > label span { color:var(--text-soft); font-size:.68rem; font-weight:400; }
-body .approval-date-field { min-height:38px; }
-body .approval-date-field input { min-height:34px; }
 body .scheduled-approve-button { min-height:38px; }
 
 body .arrival-checkin { border:1px solid var(--border); border-radius:12px; background:var(--surface); }
@@ -195,7 +191,6 @@ body .arrival-checkin .arrival-empty { margin:16px 0; padding:16px 18px; border:
   body .scheduled-visits-head { flex-wrap:wrap; gap:12px; }
   body .scheduled-approval-controls { width:100%; flex:1 0 100%; box-sizing:border-box; justify-content:space-between; margin-left:0; }
   body .approval-date-control { flex:1; justify-content:space-between; }
-  body .approval-date-field input { width:130px; }
 }
 @media (max-width:400px) {
   body .scheduled-approval-controls { flex-wrap:wrap; }

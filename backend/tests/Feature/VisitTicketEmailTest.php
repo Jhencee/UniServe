@@ -43,6 +43,18 @@ it('uses a readable email brand block with the original UniServe logo',function(
  $html=OfficeMail::html('Appointment confirmation','Your appointment is confirmed.');
  expect($html)->toContain('Landing/uniserve.png','width="64" height="64"','font-size:12px;line-height:18px','color:#475467','Office of Student Services')->not->toContain('uniserve-outlined');
 });
+it('renders the three ticket pass emails with the same aligned label and value structure',function(){
+ $cases=[
+  ['Walk-in Ticket Pass',"Your walk-in visit is registered. Keep this pass and present it at the OSS counter when your queue number is called.\n\nService: Good Moral Character\nVisit ID: VIS-123456\nQueue number: A-014\n\nOffice of Student Services",['Walk-in Ticket Pass','Service','Good Moral Character','Visit ID','VIS-123456','Queue number','A-014']],
+  ['Appointment Request Pass',"Your appointment request has been received. Please wait for confirmation before visiting the OSS.\n\nStatus: Pending Confirmation\nService: Good Moral Character\nRequested date: Dec 10, 2026\nRequested time: 2:00 PM\nRequest reference: APT-ABC234",['Appointment Request Pass','Pending Confirmation','Requested date','Dec 10, 2026','Requested time','2:00 PM','Request reference','APT-ABC234','wait for confirmation before visiting the OSS']],
+  ['Appointment Ticket Pass',"Your appointment has been confirmed. Please present this pass when visiting the OSS at your scheduled date and time.\n\nStatus: Confirmed\nService: Good Moral Character\nAppointment date: Dec 10, 2026\nAppointment time: 2:00 PM\nVisit ID: VIS-654321\nRequest reference: APT-ABC234\n\nOffice of Student Services",['Appointment Ticket Pass','Confirmed','Appointment date','Dec 10, 2026','Appointment time','2:00 PM','Visit ID','VIS-654321','Request reference','APT-ABC234','Your appointment has been confirmed']],
+ ];
+ foreach($cases as [$title,$body,$expected]){
+  $html=OfficeMail::html($title,$body);
+  foreach($expected as $text)expect($html)->toContain($text);
+  expect($html)->toContain('width:40%;','width:60%;','text-align:right','font-weight:normal','font-weight:bold','Office of Student Services','This is an automated UniServe email. If you did not request it, you can ignore it.');
+ }
+});
 it('shows the request reference as a simple bold value in appointment request emails',function(){
  $html=OfficeMail::html('Appointment request received',"Hi Visitor,\n\nYour request is not confirmed yet.\n\nService: Test\nDate: Tomorrow\nTime: 10 AM\nRequest reference: APT-TEST1234\n\nOffice of Student Services");
  expect($html)->toContain('>Request reference</td>','>APT-TEST1234</td>','Your request is not confirmed yet.')->not->toContain('Request reference:', 'border-left:3px solid #800000')->and(substr_count($html,'APT-TEST1234'))->toBe(1);

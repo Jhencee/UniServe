@@ -94,6 +94,15 @@ it('supersedes old pending messages when rescheduled and supports cancelling pen
     notificationAccessFixture();
     $this->deleteJson('/api/notifications',['visitId'=>'VIS-TEST'],improvementHeaders())->assertOk()->assertJsonPath('cancelled',2);
 });
+it('stores confirmed and rescheduled appointment pass details with explicit status and readable times',function(){
+    foreach(['confirmation'=>'Confirmed','rescheduled'=>'Rescheduled'] as $kind=>$status){
+        $data=notificationData();$data['kind']=$kind;
+        $this->postJson('/api/notifications',$data,improvementHeaders())->assertAccepted();
+        $row=DB::table('notification_outbox')->where('kind',$kind)->first();
+        $body=\App\Support\PrivateNotification::read($row)['body'];
+        expect($body)->toContain('Status: '.$status,'Service: Good Moral','Appointment date: Oct 14, 2026','Appointment time: 9:00 AM','Visit ID: VIS-TEST','Arrival guidelines','Office of Student Services')->not->toContain("\nDate:","\nTime:");
+    }
+});
 it('rejects emails for closed days and lunch hours',function(){
     $data=notificationData();$data['date']='2026-10-17';
     $this->postJson('/api/notifications',$data,improvementHeaders())->assertUnprocessable();

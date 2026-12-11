@@ -377,6 +377,7 @@ function readinessPillHtml(r, short) {
 const STARS = n => '&#9733;'.repeat(n) + '&#9734;'.repeat(5 - n);
 function feedbackReadoutHtml(q) {
   if (!q || !q.feedback) return '';
+  if (q.feedback.questionnaireVersion === 'arta-csm-2023-v2') return `<div class="kv"><span>Visitor Feedback</span><span>CSM v2 submitted · ${fmtDateTime(q.feedback.submittedAt)}</span></div>`;
   return `<div class="kv"><span>Visitor Feedback</span><span class="fb-readout"><span class="stars">${STARS(q.feedback.rating)}</span>${q.feedback.comment ? ` &mdash; "${escapeHtml(q.feedback.comment)}"` : ''}</span></div>`;
 }
 
@@ -396,14 +397,14 @@ function timelinePrintRows(q, appt) {
   return rows.filter(r => r[1]).map(([l, t]) => `<tr><th>${l}</th><td>${fmtDateTime(t)}</td></tr>`).join('');
 }
 function feedbackStats(db) {
-  const rows = db.queues.filter(q => q.feedback), n = rows.length, completed = db.queues.filter(q => q.status === 'Completed').length;
-  const satisfied = rows.filter(q => q.feedback.rating >= 4).length;
+  const rows = db.queues.filter(q => q.feedback && q.feedback.questionnaireVersion !== 'arta-csm-2023-v2' && Number.isFinite(Number(q.feedback.rating)) && Number(q.feedback.rating)>=1 && Number(q.feedback.rating)<=5), n = rows.length, completed = db.queues.filter(q => q.status === 'Completed').length;
+  const satisfied = rows.filter(q => Number(q.feedback.rating) >= 4).length;
   return {
     rows, n, completed, satisfied,
-    avg: n ? rows.reduce((s, q) => s + q.feedback.rating, 0) / n : null,
+    avg: n ? rows.reduce((s, q) => s + Number(q.feedback.rating), 0) / n : null,
     satPct: n ? Math.round(satisfied / n * 100) : null,
     rate: completed ? Math.round(n / completed * 100) : null,
-    dist: [5, 4, 3, 2, 1].map(s => ({ label: `${s} star${s === 1 ? '' : 's'}`, count: rows.filter(q => q.feedback.rating === s).length })),
+    dist: [5, 4, 3, 2, 1].map(s => ({ label: `${s} star${s === 1 ? '' : 's'}`, count: rows.filter(q => Math.round(Number(q.feedback.rating)) === s).length })),
   };
 }
 function feedbackCommentHtml(id, text) {
@@ -412,7 +413,7 @@ function feedbackCommentHtml(id, text) {
 }
 function openFeedbackComment(id) {
   const db = loadDB(), q = db.queues.find(x => x.id === id);
-  if (!q || !q.feedback) { toast('Feedback not found.', 'err'); return; }
+  if (!q || !q.feedback || q.feedback.questionnaireVersion === 'arta-csm-2023-v2') { toast('Historical generic feedback not found.', 'err'); return; }
   const t = q.transactionId ? db.transactions.find(x => x.id === q.transactionId) : null;
   if (t && isTxnLocked(t)) { toast('This feedback belongs to a confidential record.', 'err'); return; }
   const when = q.feedback.submittedAt || q.completedAt || q.createdAt;
@@ -430,13 +431,13 @@ function feedbackDashboardHtml(db, canOpen) {
   const when = q => new Date((q.feedback && q.feedback.submittedAt) || q.completedAt || 0);
   const recent = fs.rows.filter(q => q.feedback.comment).sort((a, b) => when(b) - when(a)).slice(0, 5);
   const cell = q => { const t = q.transactionId ? db.transactions.find(x => x.id === q.transactionId) : null; return t && isTxnLocked(t) ? { name: maskName(q.name), text: null } : { name: q.name || '—', text: q.feedback.comment }; };
-  return `<div class="stat-grid">
-        <div class="stat-card"><div class="lbl">Responses</div><div class="val">${fs.n}</div></div>
+  return `<div class="card"><div class="card-head"><div><h3>Historical generic feedback</h3><div class="desc">Legacy three-criterion ratings and comments are kept separate from ARTA CSM v2.</div></div>${canOpen?'<button class="btn btn-ghost btn-sm" onclick="openCsmReportPage()">View CSM report</button>':''}</div></div><div class="stat-grid">
+        <div class="stat-card"><div class="lbl">Legacy responses</div><div class="val">${fs.n}</div></div>
         <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${fs.avg == null ? '&mdash;' : fs.avg.toFixed(1)}</div></div>
         <div class="stat-card"><div class="lbl">Satisfied (4–5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
         <div class="stat-card"><div class="lbl">Response Rate</div><div class="val">${fs.rate == null ? '&mdash;' : fs.rate + '%'}</div></div></div>
     <div class="grid-2 grid-even">
-    <div class="card"><div class="card-head"><div><h3>Ratings</h3><div class="desc">Stars given after completed visits</div></div>${canOpen ? `<button class="btn btn-ghost btn-sm" onclick="navigate('feedback')">View all</button>` : ''}</div>
+    <div class="card"><div class="card-head"><div><h3>Legacy ratings</h3><div class="desc">Historical generic ratings given after completed visits</div></div>${canOpen ? `<button class="btn btn-ghost btn-sm" onclick="navigate('feedback')">View all</button>` : ''}</div>
       <div class="card-pad">${fs.n ? svgBarChart(fs.dist) : emptyChart('No feedback received yet.')}</div></div>
     <div class="card"><div class="card-head"><div><h3>Recent Comments</h3><div class="desc">Latest written feedback</div></div></div>
       <div class="table-wrap"><table><thead><tr><th>Visitor</th><th>Rating</th><th>Comment</th></tr></thead><tbody>${recent.length ? recent.map(q => { const c = cell(q); return `<tr><td>${escapeHtml(c.name)}</td><td><span class="fb-readout"><span class="stars">${STARS(q.feedback.rating)}</span></span></td><td class="fb-comment-cell">${c.text ? feedbackCommentHtml(q.id, c.text) : '<span class="muted">Hidden</span>'}</td></tr>`; }).join('') : `<tr class="empty-row"><td colspan="3">No comments yet.</td></tr>`}</tbody></table></div></div></div>`;
@@ -580,6 +581,8 @@ function icon(name, size = 17) {
     checkin: 'M9 12l2 2 4-4M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z',
     calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z',
     folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
+    layers: 'M12 2 2 7l10 5 10-5-10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    'clipboard-list': 'M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2M9 2h6v4H9zM8 11h.01M12 11h4M8 16h.01M12 16h4',
     alert: 'M12 3l9 16H3l9-16zM12 10v4M12 17.5v.01',
     cap: 'M12 3l10 5-10 5L2 8l10-5zM6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5',
     chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -676,7 +679,7 @@ const NAV = [
   { key: 'messages', label: 'Messages', ic: 'chat' },
   { key: 'transactions', label: 'Transactions', ic: 'folder' },
   { key: 'feedback', label: 'Feedback', ic: 'star' },
-  { key: 'services', label: 'Manage Services', ic: 'plus' },
+  { key: 'services', label: 'Manage Services', ic: 'layers' },
   { key: 'announcements', label: 'Announcements', ic: 'megaphone' },
   { key: 'reports', label: 'Reports', ic: 'chart' },
   { key: 'profile', label: 'My Profile', ic: 'userc' },
@@ -691,7 +694,7 @@ const TITLES = {
   logbook: ['Visitor Log', 'Visitors and their check-in and check-out times'],
   transactions: ['Transactions', 'Service history and records — including Incident Reports and Scholarship Transactions'],
   messages: ['Messages', 'Chat conversations with students and guests'],
-  feedback: ['Feedback', 'Ratings and comments left by visitors after their visit'],
+  feedback: ['Feedback', 'Client satisfaction responses and comments.'],
   services: ['Manage Services', 'Create and edit the services students & guests can request'],
   reports: ['Reports', 'Generate downloadable office reports'],
   profile: ['My Profile', 'Manage your account details'],
@@ -751,7 +754,7 @@ const staffViewMemory={};
 function rememberStaffView() {
   const fields={};
   document.querySelectorAll('#content input[id], #content select[id]').forEach(input=>{ if(input.type!=='password'&&input.type!=='file')fields[input.id]=input.value; });
-  staffViewMemory[state_view]={fields,apptFilter,txnFilter,txnStatusFilter,txnPage,txnServiceFilter,txnPrimaryTab,assignmentFilter,assignmentPage,assignmentServiceFilter,assignmentArtaFilter};
+  staffViewMemory[state_view]={fields,apptFilter,txnStatusFilter,txnPage,txnServiceFilter,txnPrimaryTab,assignmentFilter,assignmentPage,assignmentServiceFilter,assignmentArtaFilter};
 }
 function organizeStaffToolbar(searchId) {
   const input=document.getElementById(searchId),card=input?.closest('.card');
@@ -1218,7 +1221,7 @@ function renderMyQueueCard(db, q) {
         ${!called && q.servingAt ? `<div class="qd-service-clock" data-serving-since="${new Date(q.servingAt).getTime()}" aria-label="Service time elapsed">0:00</div>` : ''}</div>
     </div>
     ${queueRequirementsHtml(db,q)}
-    ${!called&&!q.pickupTransactionId&&!q.restricted?`<div class="queue-preparation-option"><label class="queue-requirement-row"><input type="checkbox" data-queue-id="${escapeHtml(q.id)}" onchange="setDocumentPreparation(this)" ${documentPreparationSelected(q.id)?'checked':''}><span>Prepare document for delivery</span></label></div>`:''}
+    ${!called&&!q.pickupTransactionId&&!q.restricted&&q.requestStatus!=='Declined'&&q.documentOutputSnapshot!=='none'?`<div class="queue-preparation-option"><label class="queue-requirement-row"><input type="checkbox" data-queue-id="${escapeHtml(q.id)}" onchange="setDocumentPreparation(this)" ${documentPreparationSelected(q.id)?'checked':''}><span>Prepare document for delivery</span></label></div>`:''}
     <div class="qd-serving-actions">
       <button class="btn btn-ghost btn-sm" onclick="openQueueVisitDetail('${q.id}')">View visit</button>
       ${called ? `<button class="btn btn-primary btn-sm" onclick="handleBeginServing('${q.id}')">Start service</button>
@@ -1262,7 +1265,7 @@ function openQueueVisitDetail(id) {
   openModal(`Visit &mdash; ${escapeHtml(q.visitId || q.number)}`, `
     <div class="record-detail-clean"><div class="staff-record-context"><strong>${escapeHtml(q.name || 'Visitor')}</strong><span class="mono">${escapeHtml(q.visitId || q.number || q.id)}</span><span>${queueStatusPill(UniServeUX.visitStatus(q))}</span></div>
     ${q.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged by the visitor portal as a possible duplicate active visit for this ID number or Email and service. Review before proceeding if unsure.</div>` : ''}
-    ${isServiceDelayed(db, q) ? `<div class="alert-banner danger"><b>${icon('alert', 13)} Service Delay Alert</b>This visit has been in service noticeably longer than usual for this service. Informational only.</div>` : ''}
+    ${isServiceDelayed(db, q) ? `<div class="alert-banner danger">This visit has been in service noticeably longer than usual for this service. Informational only.</div>` : ''}
 
     ${(q.caseStatus||txn?.caseStatus)?`<div class="kv"><span>Case status</span><span>${escapeHtml(q.caseStatus||txn.caseStatus)}</span></div>`:''}<section class="staff-detail-section"><h4>Visitor details</h4>
     ${q.number ? `<div class="kv"><span>Queue Number</span><span><span class="pill pill-gold">${escapeHtml(q.number)}</span></span></div>` : ''}
@@ -1383,7 +1386,7 @@ function renderAppointments(keep) {
       <div id="todayArrivalsList" class="arrival-list" aria-live="polite"></div>
     </section>
     <div class="card scheduled-visits-card">
-      <div class="card-head scheduled-visits-head"><div class="scheduled-visits-title"><h3>Scheduled Visits</h3><div class="desc">Manage appointment requests and schedules.</div></div>${appointmentView === 'list' ? `<div class="scheduled-approval-controls"><div class="approval-date-control"><label for="approvalDate">Approval date</label><div class="approval-date-field"><input type="date" id="approvalDate" value="${escapeHtml(approvalDate)}" onchange="setApprovalDate(this.value)" aria-label="Approval date"></div></div><button type="button" class="btn btn-primary btn-sm scheduled-approve-button" aria-label="Approve selected appointment requests" onclick="bulkApproveAppointments()">Approve Requests</button></div>` : ''}</div>
+      <div class="card-head scheduled-visits-head"><div class="scheduled-visits-title"><h3>Scheduled Visits</h3><div class="desc">Manage appointment requests and schedules.</div></div>${appointmentView === 'list' ? `<div class="scheduled-approval-controls"><div class="approval-date-control"><label for="approvalDate">Approval date</label><input type="date" id="approvalDate" value="${escapeHtml(approvalDate)}" onchange="setApprovalDate(this.value)" aria-label="Approval date"></div><button type="button" class="btn btn-primary btn-sm scheduled-approve-button" aria-label="Approve selected appointment requests" onclick="bulkApproveAppointments()">Approve Requests</button></div>` : ''}</div>
       <div id="visitorSchedule" class="card-pad" ${appointmentView === 'calendar' ? '' : 'hidden'}></div>
       <div ${appointmentView === 'list' ? '' : 'hidden'}>
       ${approvalDate&&apptFilter==='Requested'?'<p class="field-hint">Automatic times are estimates and may change when requests are approved or availability changes.</p>':''}
@@ -1433,7 +1436,7 @@ async function findArrivalVisitor(form) {
 function resetStaffTableFilters(kind) {
  if(kind==='appt'){if(staffViewMemory.appointments)staffViewMemory.appointments.apptFilter='all';apptFilter='all';RANGES.appt={from:'',to:''};renderAppointments(false);}
  if(kind==='log'){RANGES.log={from:'',to:''};renderVisitorLogbook(false);}
- if(kind==='txn'){txnFilter='all';txnStatusFilter='all';txnPage=1;artaFilter='all';txnServiceFilter=undefined;txnPrimaryTab='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';RANGES.txn={from:'',to:''};renderTxnCard(false);}
+ if(kind==='txn'){txnStatusFilter='all';txnPage=1;artaFilter='all';txnServiceFilter=undefined;txnPrimaryTab='all';assignmentFilter='all';assignmentPage=1;assignmentSearchValue='';assignmentServiceFilter='';assignmentArtaFilter='all';RANGES.txn={from:'',to:''};renderTxnCard(false);}
 }
 function showAppointmentReviewFilter(filter) {
  apptFilter=filter;RANGES.appt={from:'',to:''};
@@ -1471,7 +1474,7 @@ function renderApptTable() {
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>
-    <td><div class="appointment-status-list">${statusPill(UniServeUX.appointmentStatus(r))}${r.status==='Cancelled'&&r.cancelledBy==='Visitor'?'<span class="appointment-status-note">By visitor</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) ? '<span class="appointment-status-note">Action needed: Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
+    <td><div class="appointment-status-list">${statusPill(UniServeUX.appointmentStatus(r))}${r.status==='Cancelled'&&r.cancelledBy==='Visitor'?'<span class="appointment-status-note">By visitor</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&r.earlierSlotOptIn?'<span class="appointment-status-note">Earlier slot requested</span>':''} ${!['Cancelled','Declined'].includes(r.status)&&(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) ? '<span class="appointment-status-note is-action-required">Needs rescheduling</span>' : ''}</div></td><td>${arrivalStatusPill(r,true)||'&mdash;'}</td>
     <td class="act-cell appointment-action-cell">${appointmentActionsHtml(r)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="10">${db.appointments.length?'No appointments match these filters.':'No appointments yet.'}</td></tr>`;
   syncAppointmentSelection();
@@ -1529,6 +1532,7 @@ function appointmentActionsHtml(r){
   if(r.status==='Completed')buttons.push(`<button class="btn btn-ghost btn-sm" onclick="printAppointmentRecord('${r.id}')">Print</button>`);
   if(r.shared&&editable&&r.status!=='Requested')buttons.push(`<button class="btn btn-danger-o btn-sm" onclick="cancelSharedAppointment('${r.id}')">Cancel appointment</button>`);
   const actionIcons={'View details':'eye','Follow-up tasks':'log','Review requirements':'checkin','View requirements':'eye','Review request':'eye','Reschedule':'calendar','Email details':'chat','Print':'print','Cancel':'x','Decline':'x'};
+  if(buttons.length===1){const label=buttons[0].match(/">([^<]+)<\/button>$/)?.[1]||'View details',handler=buttons[0].match(/onclick="([^"]+)"/)?.[1]||`openAppointmentVisit('${r.id}')`;return `<button type="button" class="icon-btn" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)} for appointment ${escapeHtml(r.code||r.id)}" onclick="${escapeHtml(handler)}">${icon(actionIcons[label]||'eye',16)}</button>`;}
   const items=buttons.map(button=>{const label=button.match(/">([^<]+)<\/button>$/)?.[1],withIcon=button.replace(/">([^<]+)<\/button>$/,`">${icon(actionIcons[label]||'log',14)} $1</button>`);return withIcon.replace(/class="btn btn-[^"]+"/,button.includes('btn-danger-o')?'class="kebab-item appointment-cancel-item"':'class="kebab-item"').replace('onclick="','onclick="closeKebabs(); ');});
   return `<button class="icon-btn kebab-btn" title="Appointment actions" aria-label="Appointment actions" aria-haspopup="true" onclick="toggleKebab(event,'appt_${r.id}')">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_appt_${r.id}" hidden>${items.join('')}</div>`;
 }
@@ -1622,6 +1626,16 @@ async function calendarAppointmentWarning(appointmentId) {
   warning.hidden=false;
 }
 
+function staffScheduleDateLabel(value){if(!value)return 'Select a date';const date=new Date(value+'T12:00:00+08:00');return Number.isFinite(date.getTime())?date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'}):'Select a date';}
+function staffScheduleExpired(date,time){if(!date)return false;const normalized=UniServeUX.appointmentTime(time);const timestamp=Date.parse(date+'T'+(normalized||'23:59')+':00+08:00');return Number.isFinite(timestamp)&&timestamp<Date.now();}
+// The expiry scheduler clears date/time and records reviewExpiredAt, so an unconfirmed
+// request whose slot passed is identified by that marker, not only by a past date.
+function staffRequestExpired(r){return r?.status==='Requested'&&(staffScheduleExpired(r.date,r.time)||(!r.date&&!!(r.needsRescheduling||r.reviewExpiredAt)));}
+// The scheduler also sets rescheduleRequested on expiry; only a request made after
+// that expiry (or with no expiry recorded) is a genuine visitor change request.
+function staffVisitorChangeRequested(r){if(!r?.rescheduleRequested)return false;if(!r.reviewExpiredAt)return true;const requestedAt=Date.parse(r.rescheduleRequestedAt||''),expiredAt=Date.parse(r.reviewExpiredAt);return Number.isFinite(requestedAt)&&(!Number.isFinite(expiredAt)||requestedAt>expiredAt);}
+function syncStaffScheduleDate(input){const button=document.getElementById('mApptDateButton');if(button)button.querySelector('span').textContent=staffScheduleDateLabel(input.value);refreshStaffAppointmentSlots();calendarAppointmentWarning();updateStaffScheduleAction();}
+function updateStaffScheduleAction(){const date=document.getElementById('mApptDate')?.value,time=document.getElementById('mApptTime')?.value,button=document.querySelector('#activeModal .modal-foot .btn-primary');if(button)button.disabled=!(date&&time);}
 async function openApptDetail(id, editSchedule = false, viewOnly = false) {
   if(!await loadAppointmentDetailsIfNeeded(id))return;
   const db = loadDB(), r = db.appointments.find(x => x.id === id);
@@ -1631,26 +1645,28 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
   const visitSummary=linkedVisit&&!linkedVisit.restricted?'<section class="appointment-summary"><h4>Visit and service</h4><div class="appointment-summary-grid"><div class="kv"><span>Queue status</span><span>'+statusPill(UniServeUX.visitStatus(linkedVisit))+'</span></div><div class="kv"><span>Handled by</span><span>'+escapeHtml(linkedVisit.assignedAdminName||'Not assigned')+'</span></div>'+[['Arrival',linkedVisit.checkedInAt],['Called',linkedVisit.calledAt],['Service started',linkedVisit.servingAt],['Completed',linkedVisit.completedAt]].map(([label,value])=>'<div class="kv"><span>'+label+'</span><span>'+(value?escapeHtml(String(fmtDateTime(value)).replace(/&middot;/g,' / ')):'&mdash;')+'</span></div>').join('')+'</div>'+(linkedVisit.serviceHistory?.length&&typeof flowServiceHistory==='function'?flowServiceHistory(linkedVisit.serviceHistory):'')+'</section>':'';
   const inQueue = !!r.queueId && ['Checked-in','Completed','Cancelled'].includes(r.status), canSetSchedule = !inQueue && ['Requested','Booked','No-show','Unfinished'].includes(r.status);
   const showSchedule = !viewOnly && canSetSchedule && (['Requested','No-show','Unfinished'].includes(r.status) || editSchedule);
+  const scheduleExpired=staffRequestExpired(r),visitorChangeRequested=staffVisitorChangeRequested(r),proposedScheduleDate=r.status==='Requested'&&!scheduleExpired?(r.date||''):'';
   const canCheckIn = !inQueue && r.status === 'Booked' && r.date === today() && OfficeCalendar.status().open && !UniServeUX.conflict(r);
   const readiness = appointmentReadiness(db,r), arrival = canCheckIn ? evaluateArrival(db, r) : null;
   const scheduleBody=showSchedule?`
     <div class="reschedule-editor">
       <div class="reschedule-visitor"><strong>${escapeHtml(r.name)}</strong><span>${escapeHtml(r.service)} &middot; ${escapeHtml(r.office||'Office of Student Services')}</span><small>${escapeHtml(r.visitId||r.code||'')}</small></div>
-      <div class="reschedule-current"><span>${r.status==='Requested'?'Requested schedule':'Current schedule'}</span><strong>${r.date?escapeHtml(r.date)+' &middot; '+escapeHtml(UniServeUX.timeLabel(r.time)):'Not scheduled'}</strong></div>
-      ${UniServeUX.conflict(r)?'<p class="reschedule-notice" role="note">'+escapeHtml(UniServeUX.conflict(r))+'</p>':''}
-      ${r.rescheduleRequested?'<p class="reschedule-notice reschedule-reason"><strong>Visitor requested a change</strong><span>'+escapeHtml(r.rescheduleReason||'Please arrange another visit.')+'</span></p>':''}
-      ${r.preferredDate?'<p class="reschedule-preference">Preferred date: '+escapeHtml(r.preferredDate)+'</p>':''}
-      <section class="reschedule-fields"><h4>${r.status==='Requested'?'Choose a schedule':'New schedule'}</h4><div class="form-row">
-        <div class="field"><label for="mApptDate">Date</label><input onchange="refreshStaffAppointmentSlots();calendarAppointmentWarning()" id="mApptDate" type="date" value="${r.date||''}" min="${today()}"></div>
-        <div class="field" hidden><label for="mApptTime">Time</label><select id="mApptTime" data-appointment-id="${escapeHtml(r.id)}" data-office="${escapeHtml(r.office||'Office of Student Services')}" data-current="${escapeHtml(UniServeUX.appointmentTime(r.time)||'')}" disabled><option value="">Loading slots...</option></select></div>
-      </div><div id="staffSlotChoices" class="staff-slot-choices"><p class="field-hint" role="status">Choose a date to see appointment times.</p></div><p id="calendarApptWarning" data-appointment-id="${escapeHtml(r.id)}" role="status" class="reschedule-notice reschedule-deadline-warning" hidden></p></section>
-      <p class="reschedule-help">Choose a time during office hours. The visitor will receive the confirmed schedule by email.</p>
+      <div class="reschedule-current"><span>${r.status==='Requested'?'Requested schedule':'Current schedule'}</span><strong>${r.date?escapeHtml(staffScheduleDateLabel(r.date))+' \u00B7 '+escapeHtml(UniServeUX.timeLabel(r.time)):'Not scheduled'}</strong></div>
+      ${scheduleExpired?'<p class="reschedule-notice reschedule-expired" role="status">Requested schedule expired. Select a new schedule.</p>':''}
+      ${!scheduleExpired&&UniServeUX.conflict(r)?'<p class="reschedule-notice" role="note">'+escapeHtml(UniServeUX.conflict(r))+'</p>':''}
+      ${visitorChangeRequested?'<p class="reschedule-notice reschedule-reason"><strong>Visitor requested a change</strong><span>'+escapeHtml(r.rescheduleReason||'Please arrange another visit.')+'</span></p>':''}
+      ${r.preferredDate&&r.preferredDate!==r.date?'<p class="reschedule-preference">Preferred date: '+escapeHtml(staffScheduleDateLabel(r.preferredDate))+'</p>':''}
+      <section class="reschedule-fields"><div class="form-row">
+        <div class="field"><label for="mApptDateButton">Date <span class="req" aria-hidden="true">*</span></label><button type="button" id="mApptDateButton" class="schedule-date-picker-trigger" aria-label="Choose appointment date" aria-expanded="false" onclick="UniServeUX.visitorCalendar('mApptDate')"><span>${escapeHtml(staffScheduleDateLabel(proposedScheduleDate))}</span>${icon('calendar',16)}</button><input onchange="syncStaffScheduleDate(this)" id="mApptDate" type="hidden" value="${proposedScheduleDate}" min="${today()}"></div>
+        <div class="field"><label id="mApptTimeLabel">Time <span class="req" aria-hidden="true">*</span></label><select id="mApptTime" aria-labelledby="mApptTimeLabel" data-placeholder="Choose a date first" data-appointment-id="${escapeHtml(r.id)}" data-office="${escapeHtml(r.office||'Office of Student Services')}" onchange="selectStaffAppointmentSlot(this)" disabled><option value="">Choose a date first</option></select><div id="staffSlotChoices" class="staff-slot-status" role="status"></div></div>
+      </div><p id="calendarApptWarning" data-appointment-id="${escapeHtml(r.id)}" role="status" class="reschedule-notice reschedule-deadline-warning" hidden></p></section>
     </div>`:'';
-  openModal(showSchedule ? (r.status === 'Requested' ? 'Approve or reschedule request' : 'Reschedule appointment') : 'Appointment details', showSchedule ? scheduleBody : `
+  const appointmentModalTitle=showSchedule?(r.status==='Requested'?(r.date&&!staffScheduleExpired(r.date,r.time)?'Approve Appointment':'Schedule Appointment'):'Reschedule Appointment'):'Appointment details';
+  openModal(appointmentModalTitle, showSchedule ? scheduleBody : `
     <div class="appointment-detail-panel record-detail-clean">
     ${r.permissions?.editAppointment===false ? `<p class="field-hint" role="status">View-only access.</p>` : ''}
-    ${UniServeUX.conflict(r) ? `<div class="alert-banner warn"><b>Needs rescheduling</b>${escapeHtml(UniServeUX.conflict(r))}. Set a new date and time below.</div>` : ''}
-    ${r.status!=='Cancelled'&&r.rescheduleRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
+    ${scheduleExpired ? '<p class="reschedule-notice reschedule-expired" role="status">Requested schedule expired. Select a new schedule.</p>' : UniServeUX.conflict(r) ? `<div class="alert-banner warn"><b>Needs rescheduling</b>${escapeHtml(UniServeUX.conflict(r))}. Set a new date and time below.</div>` : ''}
+    ${r.status!=='Cancelled'&&visitorChangeRequested ? `<div class="info-banner warn"><b>New schedule requested</b><p>${escapeHtml(r.rescheduleReason||'Please arrange another visit.')}</p></div>` : ''}
     ${r.noShowHistory?.length ? `<div class="info-banner warn"><b>No-Show record</b>${r.noShowHistory.map(item=>`<p>${escapeHtml(item.reason||'No check-in recorded.')} Marked: ${escapeHtml(String(fmtDateTime(item.markedAt)).replace(/&middot;/g,' / '))}</p>`).join('')}</div>` : ''}
     ${r.possibleDuplicate ? `<div class="dup-warn">${icon('alert', 13)} Flagged as a possible duplicate active visit for this ID number or Email and service.</div>` : ''}
     ${arrival && arrival.status !== 'OnTime' ? `<div class="alert-banner ${arrival.status === 'PastWindow' ? 'danger' : 'warn'}"><b>${icon('alert', 13)} ${arrival.status === 'PastWindow' ? 'Past Appointment Window' : 'Late Arrival'}</b>Scheduled time has passed by ${fmtMinutes(arrival.lateMinutes)}${arrival.status === 'PastWindow' ? ' — beyond the configured no-show threshold.' : ', still within the no-show threshold.'}</div>` : ''}
@@ -1683,7 +1699,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
     ...(canCheckIn&&!showSchedule&&!viewOnly ? [{label:'Check in',cls:'btn-primary',action:()=>adminCheckInAppointment(r.id)}] : []),
     ...(inQueue&&r.status==='Checked-in'&&!viewOnly ? [{label:'Open queue',cls:'btn-primary',action:()=>{closeModal();navigate('queue');}}] : []),
     ...(!showSchedule&&!viewOnly&&r.shared&&r.permissions?.editAppointment!==false ? [{label:'Receipt records',cls:'btn-ghost',action:()=>recordCanonicalReceipt('appointment',r.id)}] : []),
-    ...(showSchedule ? [{ label: r.status==='Requested'?'Approve':'Reschedule', cls: 'btn-primary', action: async () => {
+    ...(showSchedule ? [{ label: r.status==='Requested'&&r.date&&!staffScheduleExpired(r.date,r.time)?'Approve':r.status==='Requested'?'Confirm Schedule':'Reschedule', cls: 'btn-primary', action: async () => {
       const dateVal = document.getElementById('mApptDate').value, timeVal = document.getElementById('mApptTime').value;
       if (!dateVal || !timeVal) { toast('Please set both a date and a time.', 'err'); return; }
       if (!await OfficeCalendar.refresh()) {toast('Cannot verify office hours. Please try again.', 'err'); return;}
@@ -1705,7 +1721,7 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
       }
     } }] : [])]);
   const confidentialId='appointment:'+r.id;
-  if(showSchedule){appointmentDeadlineRequests.delete(r.id);refreshStaffAppointmentSlots();calendarAppointmentWarning(r.id);}
+  if(showSchedule){UniServeUX.enhanceSelect(document.getElementById('mApptTime'));appointmentDeadlineRequests.delete(r.id);refreshStaffAppointmentSlots();calendarAppointmentWarning(r.id);updateStaffScheduleAction();}
 }
 
 function completedVisitPrintDetails(db,q,transaction) {
@@ -1968,7 +1984,7 @@ function maskName(name) {
   const p = String(name || '').trim().split(/\s+/).filter(Boolean);
   return p.length < 2 ? (p[0] || '—') : `${p[0]} ${p[p.length - 1][0].toUpperCase()}.`;
 }
-let txnFilter = 'all',txnStatusFilter='all',txnPage=1;
+let txnFilter='all',txnStatusFilter='all',txnPage=1;
 let txnPrimaryTab='all',assignmentFilter='all',assignmentPage=1,assignmentSearchValue='',assignmentServiceFilter='',assignmentArtaFilter='all';
 const TXN_PAGE_SIZE=10,ASSIGNMENT_PAGE_SIZE=10;
 const TXN_STATUSES = ['Pending', 'Under Review', 'Approved', 'Declined', 'Awaiting Compliance', 'In Progress', 'For Release', 'Released', 'Resolved', 'Completed', 'Cancelled'];
@@ -2009,18 +2025,61 @@ function documentDeliveryStatusCell(record,locked=false) {
   return `<span class="pill ${tone} document-delivery-status">${escapeHtml(status)}</span>`;
 }
 function documentPickupCounts(records) { return ['Preparing','Ready','Claimed'].map(status=>[documentPickupLabel(status),records.filter(record=>record.pickupStatus===status).length]); }
+// Digital delivery availability mirrors PickupController::sendDigital and ::reconcileDigital.
+function digitalDeliveryEmail(record){const queue=record.queueId?(loadDB().queues||[]).find(q=>q.id===record.queueId):null;return String(queue?.email||record.email||'').trim();}
+// Mirrors App\Support\DocumentOutput: missing or unknown snapshot values mean not confirmed (previous behaviour).
+function documentOutputOf(record){return ['not_confirmed','none','physical','digital','both'].includes(record?.documentOutputSnapshot)?record.documentOutputSnapshot:'not_confirmed';}
+function canSendDigitalDocument(record){
+  if(!record.shared||record.permissions?.editCase!==true||record.pickupStatus!=='Ready'||record.deliveryFormat!=='digital')return false;
+  if(['Queued','Processing','Uncertain','Sent'].includes(record.digitalDeliveryStatus))return false;
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(digitalDeliveryEmail(record)))return false;
+  // With lifecycle integration, the backend releases soft copies only from For Release.
+  if(globalThis.window?.UniServeLifecycleIntegration&&record.requestStatus!=='For Release')return false;
+  if(record.requestStatus==='Declined')return false;
+  if(!['not_confirmed','digital','both'].includes(documentOutputOf(record)))return false;
+  // The server reports whether office email is configured; it refuses to send otherwise.
+  if(globalThis.window?.UniServeDigitalDeliveryAvailable===false)return false;
+  return true;
+}
+function digitalDeliveryReviewChoices(record){
+  if(!record||record.deliveryFormat!=='digital')return [];
+  const status=record.digitalDeliveryStatus,choices=[];
+  // The backend blocks every review action until a processing attempt has been idle for 10 minutes.
+  if(status==='Processing'){const started=Date.parse(record.digitalDeliveryProcessingAt||'');if(!Number.isFinite(started)||Date.now()<started+10*60*1000)return [];}
+  if(['Queued','Processing','Uncertain','Failed'].includes(status))choices.push(['retry','Prepare a safe retry']);
+  if(['Processing','Uncertain'].includes(status))choices.push(['sent','Confirm transmission']);
+  if(status==='Sent'&&!record.digitalDeliveryReceivedAt)choices.push(['receipt','Record applicant receipt']);
+  if(status==='Sent'&&!record.serviceFulfilledAt&&record.requestStatus==='For Release'&&(!record.caseStatus||['Resolved','Closed'].includes(record.caseStatus)))choices.push(['fulfill','Record service fulfillment']);
+  return choices;
+}
+function transactionRowActionsHtml(record, locked=false) {
+  const recordId=escapeHtml(record.id);
+  if(locked)return `<button type="button" class="icon-btn" title="Request access to confidential files" aria-label="Request access to confidential files" data-record-id="${recordId}" onclick="openTxnDetail(this.dataset.recordId)">${icon('lock',16)}</button>`;
+  const actions=[{key:'view',label:'View',icon:'eye'}];
+  if(record.shared&&record.status==='Completed'&&record.permissions?.editCase===true&&record.pickupStatus!=='Ready'&&record.pickupStatus!=='Claimed'&&record.requestStatus!=='Declined'&&documentOutputOf(record)!=='none'&&(!globalThis.window?.UniServeLifecycleIntegration||['Pending','Under Review','In Progress','Approved','For Release'].includes(record.requestStatus)))actions.push({key:'release',label:'Mark as Ready for Release',icon:'checkin'});
+  if(canSendDigitalDocument(record))actions.push({key:'digital',label:record.digitalDeliveryStatus==='Failed'?'Retry sending':'Send soft copy',icon:'download'});
+  if(!actions.length)return '<span class="muted" aria-label="No actions available">&mdash;</span>';
+  if(actions.length===1){const action=actions[0];return `<button type="button" class="icon-btn" title="${escapeHtml(action.label)}" aria-label="${escapeHtml(action.label)} transaction ${escapeHtml(record.code||'')}" data-record-id="${recordId}" data-row-action="${action.key}" onclick="runTransactionRowAction(this)">${icon(action.icon,16)}</button>`;}
+  const menuKey=String(record.id||'').replace(/[^a-zA-Z0-9_-]/g,'_'),menuId=`txn_${menuKey}`;
+  return `<button type="button" class="icon-btn kebab-btn" title="Transaction actions" aria-label="Transaction actions for ${escapeHtml(record.code||'transaction')}" aria-haspopup="true" aria-expanded="false" onclick="toggleKebab(event,'${menuId}')">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_${menuId}" hidden>${actions.map(action=>`<button type="button" class="kebab-item" data-record-id="${recordId}" data-row-action="${action.key}" onclick="runTransactionRowAction(this)">${icon(action.icon,14)} ${escapeHtml(action.label)}</button>`).join('')}</div>`;
+}
+function runTransactionRowAction(button) {
+  const id=button?.dataset.recordId,action=button?.dataset.rowAction;if(!id||!action)return;
+  closeKebabs();
+  if(action==='view')openTxnDetail(id);
+  else if(action==='release')pickupRecordAction(id,'Ready');
+  else if(action==='digital')sendDigitalDocument(id);
+}
 function renderTransactions() {
   const saved=staffViewMemory.transactions;
-  txnFilter=saved?.txnFilter||'all';txnStatusFilter=saved?.txnStatusFilter||'all';txnPage=saved?.txnPage||1;txnPrimaryTab=saved?.txnPrimaryTab||'all';assignmentFilter=saved?.assignmentFilter||'all';assignmentPage=saved?.assignmentPage||1;assignmentSearchValue=saved?.fields?.assignmentSearch||'';assignmentServiceFilter=saved?.assignmentServiceFilter||'';assignmentArtaFilter=saved?.assignmentArtaFilter||'all';
+  txnFilter='all';txnStatusFilter=saved?.txnStatusFilter||'all';txnPage=saved?.txnPage||1;txnPrimaryTab=saved?.txnPrimaryTab||'all';assignmentFilter=saved?.assignmentFilter||'all';assignmentPage=saved?.assignmentPage||1;assignmentSearchValue=saved?.fields?.assignmentSearch||'';assignmentServiceFilter=saved?.assignmentServiceFilter||'';assignmentArtaFilter=saved?.assignmentArtaFilter||'all';
   renderTxnCard(false);refreshStaffAssignments();
 }
 function renderTxnCard(keepSearch) {
   const db = loadDB(), prev = keepSearch ? (document.getElementById('txnSearch')?.value || '') : '';
-  const svc = txnServiceFilter ? findService(db, txnServiceFilter) : null;
   document.getElementById('content').innerHTML = `
-    <div id="staffAssignmentPanel" class="card"></div><div class="card txn-record-card"><div class="card-head"><div><h3>All Transactions</h3><div class="desc">Service history and records.</div></div>
-      <div class="toolbar" id="txnHeaderActions"><button class="btn btn-primary btn-sm txn-print-report" onclick="printTxnReport(txnServiceFilter || null, 'txn')" title="Print a report of ${escapeHtml(svc?serviceLabel(db,txnServiceFilter):'all transactions')} for the selected dates">${icon('print', 14)} Print Report</button></div></div>
-      <div class="subnav txn-owner-tabs" id="txnOwnerNav" role="tablist" aria-label="Transaction ownership"><button type="button" role="tab" data-f="all" aria-selected="${txnFilter==='all'}" class="${txnFilter==='all'?'active':''}" onclick="setTxnFilter('all')">All Records <span class="cnt" data-owner-count="all">0</span></button><button type="button" role="tab" data-f="my" aria-selected="${txnFilter==='my'}" class="${txnFilter==='my'?'active':''}" onclick="setTxnFilter('my')">Assigned to Me <span class="cnt" data-owner-count="my">0</span></button></div>
+    <div id="staffAssignmentPanel" class="card txn-record-card"></div><div class="card txn-record-card"><div class="card-head"><div><h3>All Transactions</h3><div class="desc">Service history and records.</div></div>
+      </div>
       <div class="txn-filter-row txn-filter-row-primary"><div class="search-box">${icon('search', 15)}<input id="txnSearch" aria-label="Search transactions by name, code or Visit ID" placeholder="Name, code or visit ID" value="${escapeHtml(prev)}" oninput="txnPage=1;renderTxnTable()"></div><details class="staff-filter-popover txn-filter-popover" ontoggle="if(this.open)syncTxnFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="txnFilterCount" class="staff-filter-count" hidden>0</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range</div><label class="staff-filter-field"><span>From</span><input id="txnDraftFrom" type="date" aria-label="From date" onchange="syncTxnDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="txnDraftTo" type="date" aria-label="To date" onchange="syncTxnDraftDateBounds('to')"></label><label class="staff-filter-field staff-filter-field-full"><span>Transaction category</span><select id="txnSvcSelect" aria-label="Transaction category">${serviceSelectOptions(db)}</select></label><label class="staff-filter-field staff-filter-field-full"><span>Transaction status</span><select id="txnStatusSelect" aria-label="Transaction status"></select></label><label class="staff-filter-field staff-filter-field-full"><span>Processing status</span><select id="txnArtaSelect" aria-label="Processing status">${[['all','All Processing Statuses'],['within_deadline','Within Deadline'],['approaching','Approaching Deadline'],['due_today','Due Today'],['overdue','Overdue'],['completed_within_deadline','Completed Within Deadline'],['completed_beyond_deadline','Completed Beyond Deadline'],['review_required','For Verification'],['unavailable','Processing Status Unavailable']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetTxnFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyTxnFilters()">Apply</button></div></div></details></div>
       <div class="table-wrap"><table><thead><tr><th>#</th><th>Code</th><th>Requestor</th><th>ID number</th>${txnServiceFilter ? '' : '<th>Service</th>'}<th>Visit</th><th>Files</th><th>Format</th><th>Document status</th><th>Service request</th><th>Visit status</th><th>Logged</th><th class="appointment-action-heading">Actions</th></tr></thead><tbody id="txnBody"></tbody></table></div><div id="txnPagination" class="assignment-pagination" aria-label="Transaction pages"></div></div>`;
   organizeTxnPanels();
@@ -2033,7 +2092,8 @@ function organizeTxnPanels(){
  if(!assignmentCard||!allCard)return;
  const primary=document.createElement('nav');primary.className='txn-primary-tabs';primary.setAttribute('role','tablist');primary.setAttribute('aria-label','Transaction sections');
  const allTab=document.createElement('button');allTab.type='button';allTab.id='txn-tab-all';allTab.setAttribute('role','tab');allTab.setAttribute('aria-controls','txn-panel-all');allTab.textContent='All Transactions';allTab.onclick=()=>setTxnPrimaryTab('all');
- const assignmentsTab=document.createElement('button');assignmentsTab.type='button';assignmentsTab.id='txn-tab-assignments';assignmentsTab.setAttribute('role','tab');assignmentsTab.setAttribute('aria-controls','txn-panel-assignments');assignmentsTab.textContent='Active Assignments';assignmentsTab.onclick=()=>setTxnPrimaryTab('assignments');primary.append(allTab,assignmentsTab);primary.addEventListener('keydown',txnPrimaryTabKeydown);
+ const assignmentsTab=document.createElement('button');assignmentsTab.type='button';assignmentsTab.id='txn-tab-assignments';assignmentsTab.setAttribute('role','tab');assignmentsTab.setAttribute('aria-controls','txn-panel-assignments');assignmentsTab.textContent='Assigned Transactions';assignmentsTab.onclick=()=>setTxnPrimaryTab('assignments');
+ primary.append(allTab,assignmentsTab);primary.addEventListener('keydown',txnPrimaryTabKeydown);
  const allPanel=document.createElement('section');allPanel.id='txn-panel-all';allPanel.setAttribute('role','tabpanel');allPanel.setAttribute('aria-labelledby','txn-tab-all');
  const assignmentsPanel=document.createElement('section');assignmentsPanel.id='txn-panel-assignments';assignmentsPanel.setAttribute('role','tabpanel');assignmentsPanel.setAttribute('aria-labelledby','txn-tab-assignments');
  content.insertBefore(primary,assignmentCard);content.insertBefore(allPanel,assignmentCard);content.insertBefore(assignmentsPanel,assignmentCard);
@@ -2050,9 +2110,9 @@ function txnPrimaryTabKeydown(event){const buttons=[...document.querySelectorAll
 async function openTransactionTabFromNotification(tab){if(state_view!=='transactions')await navigate('transactions');setTxnPrimaryTab(tab);}
 async function openTransactionFromNotification(id){await openTransactionTabFromNotification('all');openTxnDetail(id);}
 async function openAssignmentFromNotification(kind,id){if(kind==='transaction')return openTransactionFromNotification(id);await openTransactionTabFromNotification('assignments');if(kind==='appointment')openApptDetail(id,true);else if(kind==='queue')openQueueVisitDetail(id);}
-function txnFilteredRows(db,{owner=true,status=true,search=true,processing=true}={}){
+function txnFilteredRows(db,{status=true,search=true,processing=true}={}){
  let rows=[...txnScope(db)].sort((a,b)=>b.createdAt-a.createdAt);
- if(owner&&txnFilter==='my')rows=rows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id);
+ if(txnFilter==='my')rows=rows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id);
  if(search){const query=(document.getElementById('txnSearch')?.value||'').trim().toLocaleLowerCase();if(query)rows=rows.filter(record=>{if(isTxnLocked(record))return String(record.code||'').toLocaleLowerCase().includes(query);return [record.name,record.code,record.visitId].some(value=>String(value||'').toLocaleLowerCase().includes(query));});}
  if(processing&&typeof artaFilter!=='undefined'&&artaFilter!=='all')rows=rows.filter(record=>(artaItem('transaction',record.id)?.state||'unavailable')===artaFilter);
  if(status&&txnStatusFilter!=='all'){
@@ -2073,16 +2133,10 @@ function syncTxnDraftDateBounds(changed){const from=document.getElementById('txn
 function resetTxnFilterDraft(){const from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo'),service=document.getElementById('txnSvcSelect'),status=document.getElementById('txnStatusSelect'),processing=document.getElementById('txnArtaSelect');if(from)from.value='';if(to)to.value='';if(service)service.value='';if(status)status.value='all';if(processing)processing.value='all';syncTxnDraftDateBounds();}
 function applyTxnFilters(){const popover=document.querySelector('.txn-filter-popover'),from=document.getElementById('txnDraftFrom'),to=document.getElementById('txnDraftTo');if(!from||!to)return;syncTxnDraftDateBounds();RANGES.txn={from:from.value||'',to:to.value||''};txnServiceFilter=document.getElementById('txnSvcSelect')?.value||undefined;txnStatusFilter=document.getElementById('txnStatusSelect')?.value||'all';artaFilter=document.getElementById('txnArtaSelect')?.value||'all';txnPage=1;if(popover)popover.open=false;renderTxnTable();}
 function setTxnService(key) { txnServiceFilter = key || undefined; txnPage=1; renderTxnCard(true); }
-function setTxnFilter(f) {
- if(f==='preparing'){txnStatusFilter='document:preparing';txnPage=1;renderTxnTable();return;}
- if(f==='ready'){txnStatusFilter='document:ready';txnPage=1;renderTxnTable();return;}
- if(TXN_STATUSES.includes(f)){txnStatusFilter='transaction:'+f;txnPage=1;renderTxnTable();return;}
- txnFilter=f==='my'?'my':'all';txnPage=1;
- document.querySelectorAll('#txnOwnerNav button').forEach(button=>{const active=button.dataset.f===txnFilter;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));});renderTxnTable();
-}
+function setTxnFilter(filter){txnFilter=filter==='my'?'my':'all';txnPage=1;renderTxnTable();}
 function setTxnStatusFilter(value){txnStatusFilter=value||'all';txnPage=1;renderTxnTable();}
 function changeTxnPage(page){txnPage=Math.max(1,page);renderTxnTable();}
-async function openPendingDocuments() { navigate('transactions'); RANGES.txn={from:'',to:''};txnServiceFilter=undefined;txnPrimaryTab='all';txnFilter='all';txnStatusFilter='document:preparing';txnPage=1;staffViewMemory.transactions={fields:{},txnFilter:'all',txnStatusFilter:'document:preparing',txnPage:1,txnServiceFilter:undefined,txnPrimaryTab:'all'};await renderTransactions(); }
+async function openPendingDocuments() { navigate('transactions'); RANGES.txn={from:'',to:''};txnServiceFilter=undefined;txnPrimaryTab='all';txnStatusFilter='document:preparing';txnPage=1;staffViewMemory.transactions={fields:{},txnStatusFilter:'document:preparing',txnPage:1,txnServiceFilter:undefined,txnPrimaryTab:'all'};await renderTransactions(); }
 function txnProcessingStatusText(item){
  if(!item)return '';
  if(item.state==='unavailable'){
@@ -2096,9 +2150,7 @@ function txnProcessingStatusText(item){
 function renderTxnTable() {
   const body = document.getElementById('txnBody');
   if (!body) return;
-  const db = loadDB(), showService = !txnServiceFilter, allOwnerRows=txnFilteredRows(db,{owner:false}),rows=txnFilteredRows(db),count=rows.length;
-  const ownerAll=document.querySelector('[data-owner-count="all"]'),ownerMine=document.querySelector('[data-owner-count="my"]');if(ownerAll)ownerAll.textContent=String(allOwnerRows.length);if(ownerMine)ownerMine.textContent=String(allOwnerRows.filter(record=>assignmentForTransaction(record.id)?.assignedId===currentUser.id).length);
-  document.querySelectorAll('#txnOwnerNav button').forEach(button=>{const active=button.dataset.f===txnFilter;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));});
+  const db = loadDB(), showService = !txnServiceFilter,rows=txnFilteredRows(db),count=rows.length;
   const statusSelect=document.getElementById('txnStatusSelect');if(statusSelect){const popover=document.querySelector('.txn-filter-popover'),draftValue=popover?.open?statusSelect.value:txnStatusFilter;statusSelect.innerHTML=transactionStatusOptions(db);statusSelect.value=draftValue;if(![...statusSelect.options].some(option=>option.value===draftValue)){if(!popover?.open){txnStatusFilter='all';statusSelect.value='all';}else statusSelect.value=txnStatusFilter;}}
   const pages=Math.max(1,Math.ceil(count/TXN_PAGE_SIZE));txnPage=Math.min(txnPage,pages);const start=(txnPage-1)*TXN_PAGE_SIZE,visible=rows.slice(start,start+TXN_PAGE_SIZE);
   body.innerHTML = visible.length ? visible.map((r, i) => {
@@ -2112,21 +2164,19 @@ function renderTxnTable() {
     <td>${locked ? '<span class="muted">&mdash;</span>' : (r.visitId ? `<span class="mono" style="font-size:.72rem;">${escapeHtml(r.visitId)}</span>${r.queueNumber ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(r.queueNumber)} &middot; ${escapeHtml(r.entryMethod || '')}</div>` : (r.entryMethod ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(r.entryMethod)}</div>` : '')}` : '<span class="muted" style="font-size:.76rem;">&mdash;</span>')}</td>
     <td>${locked ? '<span class="muted">&mdash;</span>' : (files.length ? `<span class="pill pill-gold">${files.length}</span>` : '<span class="muted" style="font-size:.76rem;">&mdash;</span>')}</td>
     <td>${documentDeliveryFormatCell(r,locked)}</td><td>${documentDeliveryStatusCell(r,locked)}</td><td>${statusPill(requestStatusLabel(r))}${processingText?`<div class="muted txn-processing-subtext">${escapeHtml(processingText)}</div>`:''}</td><td>${statusPill(r.status)} ${escalationPill(r.escalation)}</td><td class="muted">${fmtDateTime(r.createdAt)}</td>
-    <td class="act-cell appointment-action-cell">${locked ? `<button type="button" class="icon-btn kebab-btn" title="Request access to confidential files" aria-label="Request access to confidential files" data-record-id="${escapeHtml(r.id)}" onclick="openTxnDetail(this.dataset.recordId)">${icon('lock',16)}</button>` : `<button class="icon-btn kebab-btn" title="Actions" aria-haspopup="true" onclick="toggleKebab(event,'${r.id}')">${icon('dots', 16)}</button>
-      <div class="kebab-menu" id="kebab_${r.id}" hidden>
-        <button class="kebab-item" onclick="closeKebabs();openTxnDetail('${r.id}')">${icon('eye',14)} View</button>${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus!=='Ready' && r.pickupStatus!=='Claimed' ? `<button class="kebab-item" data-pickup-id="${escapeHtml(r.id)}" onclick="closeKebabs();pickupRecordAction(this.dataset.pickupId,'Ready')">${icon('checkin',14)} Mark as Ready for Release</button>` : ''}${r.shared && r.status==='Completed' && r.permissions?.editCase===true && r.pickupStatus==='Ready' && r.deliveryFormat==='digital' && !['Queued','Processing','Uncertain','Sent'].includes(r.digitalDeliveryStatus) ? `<button class="kebab-item" data-record-id="${escapeHtml(r.id)}" onclick="closeKebabs();sendDigitalDocument(this.dataset.recordId)">${icon('download',14)} ${r.digitalDeliveryStatus==='Failed'?'Retry sending':'Send soft copy'}</button>` : ''}<button class="kebab-item" onclick="closeKebabs();printTransaction('${r.id}')">${icon('print',14)} Print report</button></div>`}</td></tr>`;
+    <td class="act-cell appointment-action-cell">${transactionRowActionsHtml(r,locked)}</td></tr>`;
   }).join('') : `<tr class="empty-row"><td colspan="${showService ? 13 : 12}">${db.transactions.length?'No transactions match these filters.':'No transactions yet.'}</td></tr>`;
   const pagination=document.getElementById('txnPagination');if(pagination)pagination.innerHTML=count?`<span>${start+1}–${Math.min(start+TXN_PAGE_SIZE,count)} of ${count} records</span><div><button type="button" class="pagination-icon-button" ${txnPage<=1?'disabled':''} onclick="changeTxnPage(${txnPage-1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${txnPage} / ${pages}</span><button type="button" class="pagination-icon-button" ${txnPage>=pages?'disabled':''} onclick="changeTxnPage(${txnPage+1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`:`<span>0 records</span>`;
   updateTxnFilterCount();
 }
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true;UniServeUX.restoreActionMenu(m); }); document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false')); document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
 function positionKebabMenu(trigger,menu){
   UniServeUX.positionActionMenu(trigger,menu);
 }
 function runTransactionDetailMenuAction(button){
   const id=button?.dataset.recordId,action=button?.dataset.action;if(!id||!action)return;
   closeKebabs();
-  const actions={timing:()=>reportArtaCorrection('transaction',id),delay:()=>recordArtaDelay('transaction',id),extension:()=>requestArtaExtension('transaction',id),delivery:()=>reconcileDigitalDelivery(id)};
+  const actions={timing:()=>reportArtaCorrection('transaction',id),delay:()=>recordArtaDelay('transaction',id), 'delay-history':()=>recordArtaDelay('transaction',id),extension:()=>requestArtaExtension('transaction',id),delivery:()=>reconcileDigitalDelivery(id)};
   actions[action]?.();
 }
 function toggleKebab(ev, id) {
@@ -2151,12 +2201,19 @@ function openTxnDetail(id) {
   const assignment=assignmentForTransaction(id);
   const canUpdateRequestStatus=r.shared&&r.permissions?.editCase===true&&['Not recorded','Pending','Under Review','Awaiting Compliance','In Progress',...(globalThis.window?.UniServeLifecycleIntegration?['Approved','For Release']:[])].includes(requestStatusLabel(r));
   const canRecordReceipt=r.shared&&r.permissions?.editCase===true;
+  // Action availability mirrors the backend eligibility returned with the ARTA monitor.
+  // Without it, only read-only history is offered; each modal re-checks with the server.
+  const artaActions=(typeof artaItem==='function'?artaItem('transaction',id)?.actions:null)||{};
   const timingMenuActions=[
-    ...(r.shared&&r.permissions?.editCase===true?[{key:'timing',label:'Report timing evidence',icon:'clock'},{key:'delay',label:'Document delay',icon:'calendar'},{key:'extension',label:'Request extension',icon:'log'}]:[]),
-    ...(r.shared&&r.permissions?.editCase===true&&r.deliveryFormat==='digital'&&['Queued','Processing','Uncertain','Failed','Sent'].includes(r.digitalDeliveryStatus)?[{key:'delivery',label:'Review delivery',icon:'eye'}]:[])
+    ...(r.shared&&r.permissions?.editCase===true?[
+      {key:'timing',label:artaActions.reportTiming?'Report timing evidence':artaActions.correctionPending?'View timing evidence review':'Timing evidence history',icon:'clock'},
+      {key:artaActions.documentDelay?'delay':'delay-history',label:artaActions.documentDelay?'Document delay':'View delay history',icon:'calendar'},
+      {key:'extension',label:artaActions.requestExtension?'Request extension':artaActions.extensionPending?'View extension request':'Extension history',icon:'log'}
+    ]:[]),
+    ...(r.shared&&r.permissions?.editCase===true&&digitalDeliveryReviewChoices(r).length?[{key:'delivery',label:'Review delivery',icon:'eye'}]:[])
   ];
   const buttons = [
-    ...(assignment&&!assignment.assignedId ? [{label:'Accept transaction',cls:'btn-primary',action:()=>acceptStaffAssignment(assignment.kind,assignment.id,assignment.revision)}] : []),
+    ...(assignment&&!assignment.assignedId&&assignment.active!==false ? [{label:'Accept transaction',cls:'btn-primary',action:()=>acceptStaffAssignment(assignment.kind,assignment.id,assignment.revision)}] : []),
     ...(canEscalate ? [{ label: 'Save', cls: assignment&&!assignment.assignedId ? 'btn-ghost' : 'btn-primary', action: async () => {
       const db2 = loadDB(), r2 = db2.transactions.find(x => x.id === id), notesField=document.getElementById('caseNotesField');
       const caseStatus=document.getElementById('mTxCaseStatus').value,finished=['Resolved','Closed'].includes(caseStatus),actionChoice=document.getElementById('caseAction').value,nextAction=finished?'':actionChoice==='__other__'?document.getElementById('caseActionOther').value.trim():actionChoice;
@@ -2177,7 +2234,8 @@ function openTxnDetail(id) {
     <div class="kv"><span>Reference number</span><span>${escapeHtml(r.code || r.id)}</span></div>
     <div class="kv"><span>Client type</span><span>${escapeHtml(visitorCategoryLabel(r.type,r.guestClass)||'Not recorded')}</span></div>
     <div class="kv"><span>Source</span><span>${escapeHtml(r.entryMethod || 'Not recorded')}</span></div>
-    <div class="kv"><span>Transaction type</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.classification) : 'Not set'}</span></div>
+    <div class="kv"><span>Classification</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.classification) : 'Not set'}</span></div>
+    <div class="kv"><span>Type of transaction</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(transactionTypeLabel(r.artaSnapshot.transactionType)||'Not recorded') : 'Not set'}</span></div>
     <div class="kv"><span>Processing time</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.processingTime+' '+r.artaSnapshot.processingUnit) : 'Not set'}</span></div>
     <div class="kv"><span>Personnel</span><span>${escapeHtml(assignment?.assignedName || 'Unassigned')}</span></div>
     <div class="txn-detail-section-head"><h4 class="staff-detail-heading">Receipt information</h4>${canRecordReceipt?`<button type="button" class="btn btn-arta-outline btn-sm txn-detail-inline-action" onclick="recordCanonicalReceipt('transaction','${escapeHtml(id)}')">Record receipt</button>`:''}</div>
@@ -2192,6 +2250,7 @@ function openTxnDetail(id) {
     ${r.idNumber ? `<div class="kv"><span>ID Number</span><span>${escapeHtml(r.idNumber)}</span></div>` : ''}
     ${r.section ? `<div class="kv"><span>Section / Org</span><span>${escapeHtml(r.section)}</span></div>` : ''}
     <h4 class="staff-detail-heading">Service details</h4><div class="kv"><span>Service</span><span>${serviceLabel(db, r.service)}</span></div>
+    ${txnProcedureHtml(db,r)}
     ${r.pickupStatus ? `<div class="kv"><span>Document pickup</span><span>${escapeHtml(documentPickupLabel(r.pickupStatus))}</span></div>` : ''}
     ${r.deliveryFormat?`<div class="kv"><span>Delivery format</span><span>${r.deliveryFormat==='digital'?'Soft copy by email':'Hard copy at OSS'}</span></div>`:''}
     ${r.digitalDeliveryStatus?`<div class="kv"><span>Soft-copy delivery</span><span>${escapeHtml(r.digitalDeliveryStatus)}</span></div>`:''}
@@ -2231,25 +2290,75 @@ function openTxnDetail(id) {
 async function reportArtaCorrection(kind,id){
  const path='/deadline-corrections/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;
  try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
- if(data.request){toast('A correction request is already pending.','warn');return;}
- if(!data.original||!data.evidence.length){toast('An original deadline and recorded receipt evidence are required.','warn');return;}
- openModal('Report timing evidence','<p class="field-hint">Report a calculation error for Super Admin review. Formal processing-period extensions are handled separately.</p><div class="field"><label for="artaCorrectionEvidence">Recorded receipt evidence</label><select id="artaCorrectionEvidence">'+data.evidence.map((e,i)=>'<option value="'+i+'">'+escapeHtml((e.kind||'Receipt')+' — '+(e.eventAt||'Time unavailable')+' — '+(e.evidence||''))+'</option>').join('')+'</select></div><div class="field"><label for="artaCorrectionReason">Reason</label><textarea id="artaCorrectionReason" maxlength="500"></textarea></div><div class="field"><label for="artaCorrectionSupport">Supporting evidence</label><textarea id="artaCorrectionSupport" maxlength="1000"></textarea></div>',[
+ const reviews=(data.history||[]).map(h=>'<div class="kv"><span>'+escapeHtml(h.decision==='approve'?'Approved':h.decision==='reject'?'Not approved':'Reviewed')+(h.authorizedAt?' \u00B7 '+escapeHtml(UniServeUX.dateTimeText(h.authorizedAt)):'')+'</span><span>'+escapeHtml(h.reason||'')+'</span></div>').join('');
+ const reviewHistory=reviews?'<section class="arta-delay-history"><h4 class="staff-detail-heading">Review history</h4>'+reviews+'</section>':'';
+ if(data.request||data.canReport===false){
+  const pending=data.request?'<p>Pending Super Admin review'+(data.request.reportedAt?' since '+escapeHtml(UniServeUX.dateTimeText(data.request.reportedAt)):'')+'.</p>'+(data.request.reason?'<p class="field-hint">'+escapeHtml(data.request.reason)+'</p>':''):'';
+  const unavailable=!data.request&&data.unavailableReason?'<p class="field-hint">'+escapeHtml(data.unavailableReason)+'</p>':'';
+  openModal('Timing evidence','<div class="transaction-detail">'+pending+unavailable+(reviewHistory||(pending?'':'<p class="field-hint">No timing evidence reports recorded.</p>'))+'</div>',[{label:'Close',cls:'btn-ghost',action:closeModal}]);
+  return;
+ }
+ const eligibleEvidence=Array.isArray(data.eligibleEvidence)?data.eligibleEvidence.filter(index=>data.evidence?.[index]):(data.evidence||[]).map((_,index)=>index);
+ if(!data.original||!eligibleEvidence.length){toast('An original deadline and eligible receipt evidence are required.','warn');return;}
+ window.__artaCorrectionEvidence=data.evidence||[];
+ openModal('Report timing evidence','<div class="arta-correction-form"><p class="field-hint">Report a deadline calculation error for Super Admin review. Processing extensions are handled separately.</p><div class="field"><label for="artaCorrectionEvidence">Recorded receipt evidence <span class="req" aria-hidden="true">*</span></label><select id="artaCorrectionEvidence" onchange="renderArtaCorrectionEvidencePreview(this.value)">'+eligibleEvidence.map(i=>{const e=data.evidence[i];return '<option value="'+i+'">'+escapeHtml(artaReceiptEventLabel(e.kind)+' \u00B7 '+UniServeUX.dateTimeText(e.eventAt))+'</option>';}).join('')+'</select><div id="artaCorrectionEvidencePreview" class="arta-evidence-preview"></div></div><div class="field"><label for="artaCorrectionReason">Reason <span class="req" aria-hidden="true">*</span></label><textarea id="artaCorrectionReason" maxlength="500" placeholder="Explain the calculation error."></textarea></div><div class="field"><label for="artaCorrectionSupport">Supporting Evidence <span class="req" aria-hidden="true">*</span></label><textarea id="artaCorrectionSupport" maxlength="1000" placeholder="Provide supporting information or document references."></textarea></div>'+reviewHistory+'</div>',[
   {label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Submit report',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path,'POST',{revision:data.revision,evidenceRevision:data.evidenceRevision,evidenceIndex:Number(document.getElementById('artaCorrectionEvidence').value),reason:document.getElementById('artaCorrectionReason').value.trim(),supportingEvidence:document.getElementById('artaCorrectionSupport').value.trim()});closeModal();toast('Timing evidence reported for review.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
  ]);
+ document.querySelector('#activeModal .modal')?.classList.add('arta-correction-modal');
+ UniServeUX.enhanceSelect(document.getElementById('artaCorrectionEvidence'));
+ renderArtaCorrectionEvidencePreview(eligibleEvidence[0]);
+}
+function artaReceiptEventLabel(kind){return ({requirements:'Complete requirements received',acceptance:'Service accepted; no documents required',payment:'Payment received'})[kind]||'Receipt event';}
+function artaReceiptCorrectionLabel(kind){return kind==='requirements'?'requirements receipt':artaReceiptEventLabel(kind);}
+window.renderArtaCorrectionEvidencePreview=function(index){const host=document.getElementById('artaCorrectionEvidencePreview'),entry=window.__artaCorrectionEvidence?.[Number(index)];if(!host||!entry)return;host.innerHTML='<div><span>Recorded receipt event</span><strong>'+escapeHtml(artaReceiptEventLabel(entry.kind))+'</strong></div><div><span>Date and time</span><strong>'+escapeHtml(UniServeUX.dateTimeText(entry.eventAt))+'</strong></div><div class="arta-evidence-preview-copy"><span>Supporting evidence</span><p>'+escapeHtml(entry.evidence||'Evidence unavailable')+'</p></div>';};
+function artaDelayDetails(t){
+ const state=t.monitorState||(t.status!=='calculated'?'unavailable':t.completedAt?(t.overdue?'completed_beyond_deadline':'completed_within_deadline'):(t.overdue?'overdue':'within_deadline'));
+ const status=ArtaTiming.label(state),statusClass=['overdue','overdue_unassigned','completed_beyond_deadline'].includes(state)?'is-danger':['within_deadline','completed_within_deadline'].includes(state)?'is-ok':['approaching','due_today'].includes(state)?'is-warn':'is-neutral';
+ const value=(label,raw)=>`<div class="arta-delay-fact"><span>${label}</span><strong>${escapeHtml(raw||'Not recorded')}</strong></div>`;
+ const period=t.processingTime?`${t.processingTime} ${t.processingUnit||''}`.trim():'Not recorded';
+ const elapsed=t.elapsedWorkingSeconds==null?'Unavailable':ArtaTiming.duration(t.elapsedWorkingSeconds);
+ return `<div class="arta-delay-status-row"><span>Processing status</span><strong class="arta-delay-status ${statusClass}">${escapeHtml(status)}</strong></div><div class="arta-delay-facts">${value('Service classification',t.classification)}${value('Prescribed processing period',period)}${value('Processing start',t.processingStart?UniServeUX.dateTimeText(t.processingStart):'Not recorded')}${value('Date completed',t.completedAt?UniServeUX.dateTimeText(t.completedAt):'Not completed')}${value('Original deadline',t.originalDeadline?UniServeUX.dateTimeText(t.originalDeadline):'Not available')}${value('Applicable deadline',(t.applicableDeadline||t.extendedDeadline||t.correctedDeadline||t.originalDeadline)?UniServeUX.dateTimeText(t.applicableDeadline||t.extendedDeadline||t.correctedDeadline||t.originalDeadline):'Not available')}${value('Elapsed working time',elapsed)}</div>`;
 }
 async function recordArtaDelay(kind,id){
  const path='/arta-delays/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;
  try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
- const history=data.history.map(h=>`<div class="kv"><span>${escapeHtml(fmtDateTime(h.recordedAt))} · ${escapeHtml(h.recordedBy)}</span><span>${escapeHtml(h.reason)}<br>${escapeHtml(h.evidence)}</span></div>`).join('');
- openModal('Document processing delay',`<div class="transaction-detail"><p class="field-hint">Documenting a delay does not extend the deadline or resolve an overdue transaction.</p>${ArtaTiming.render(data.timing)}<h4 class="staff-detail-heading">Delay history</h4>${history||'<p class="field-hint">No delays recorded.</p>'}<div class="field"><label for="artaDelayReason">Delay reason</label><textarea id="artaDelayReason" maxlength="500"></textarea></div><div class="field"><label for="artaDelayEvidence">Supporting evidence or explanation</label><textarea id="artaDelayEvidence" maxlength="1000"></textarea></div></div>`,[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Save delay',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaDelayReason').value.trim(),evidence:document.getElementById('artaDelayEvidence').value.trim()});closeModal();toast('Delay documented.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}]);
+ const timing=data.timing||{},state=timing.monitorState||(timing.status!=='calculated'?'unavailable':timing.completedAt?(timing.overdue?'completed_beyond_deadline':'completed_within_deadline'):(timing.overdue?'overdue':'within_deadline')),completedWithinDeadline=state==='completed_within_deadline';
+ const readOnly=typeof data.canDocument==='boolean'?!data.canDocument:completedWithinDeadline;
+ const readOnlyHint=completedWithinDeadline?'This transaction was completed within its deadline. Delay history is available below.':(data.unavailableReason||'Delay documentation is unavailable for this transaction.')+' Delay history is available below.';
+ const history=(data.history||[]).map(h=>`<article class="arta-delay-history-row"><div><span>${escapeHtml(UniServeUX.dateTimeText(h.recordedAt))}</span><small>${escapeHtml(h.recordedBy||'Staff member')}</small></div><p>${escapeHtml(h.reason)}<br>${escapeHtml(h.evidence)}</p></article>`).join('');
+ const body=`<div class="arta-delay-form"><p class="field-hint">${readOnly?escapeHtml(readOnlyHint):'Recording a delay does not extend the deadline or resolve an overdue transaction.'}</p>${artaDelayDetails(timing)}<section class="arta-delay-history"><h4 class="staff-detail-heading">Delay history</h4>${history||'<p class="field-hint">No delays recorded.</p>'}</section>${readOnly?'':'<div class="field"><label for="artaDelayReason">Delay reason <span class="req" aria-hidden="true">*</span></label><textarea id="artaDelayReason" maxlength="500" placeholder="Describe the reason for the processing delay."></textarea></div><div class="field"><label for="artaDelayEvidence">Supporting evidence <span class="req" aria-hidden="true">*</span></label><textarea id="artaDelayEvidence" maxlength="1000" placeholder="Provide supporting details or document references."></textarea></div>'}</div>`;
+ const buttons=readOnly?[{label:'Close',cls:'btn-ghost',action:closeModal}]:[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Save delay',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaDelayReason').value.trim(),evidence:document.getElementById('artaDelayEvidence').value.trim()});closeModal();toast('Delay documented.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}];
+ openModal(readOnly?'Processing delay history':'Document processing delay',body,buttons);
+ document.querySelector('#activeModal .modal')?.classList.add('arta-delay-modal');
 }
 async function requestArtaExtension(kind,id){
  const path='/arta-extensions/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);let data;try{data=await SharedAppointments.request(path);}catch(e){toast(escapeHtml(e.message),'err');return;}
  const history=(data.history||[]).map(h=>`<div class="kv"><span>${escapeHtml(h.decision)} · ${escapeHtml(fmtDateTime(h.decidedAt))}</span><span>Proposed deadline: ${escapeHtml(fmtDateTime(h.request.proposedDeadline))}<br>${h.effective?'Effective':'Not effective — applicant notice requirements remain'}</span></div>`).join('');
  const latest=data.history?.at(-1);if(latest?.decision==='approve'&&!latest.effective){openModal('Extension notice',`<div class="transaction-detail">${history}<p class="field-hint">Notice status: ${escapeHtml(latest.noticeStatus||'not sent')}. The original or corrected deadline remains in force until the required evidence is confirmed.</p></div>`,[{label:'Close',cls:'btn-ghost',action:closeModal},{label:'Queue or retry notice',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path+'/notice','POST',{revision:data.revision});toast('Notice queued for delivery.','ok');await requestArtaExtension(kind,id);}catch(e){toast(escapeHtml(e.message),'err');}}}]);return;}
- if(data.request){openModal('Extension request',`<p>Pending Approval. Proposed deadline: ${escapeHtml(fmtDateTime(data.request.proposedDeadline))}.</p><p class="field-hint">The existing deadline still applies.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
- openModal('Request processing extension',`<div class="transaction-detail"><p class="field-hint">The proposed deadline is calculated using the verified service rule. Approval and a queued notice alone do not change the existing deadline.</p>${history}<div class="field"><label for="artaExtensionReason">Reason</label><textarea id="artaExtensionReason" maxlength="500"></textarea></div><div class="field"><label for="artaExtensionEvidence">Supporting evidence</label><textarea id="artaExtensionEvidence" maxlength="1000"></textarea></div></div>`,[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Submit request',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaExtensionReason').value.trim(),evidence:document.getElementById('artaExtensionEvidence').value.trim()});openModal('Extension requested',`<p>Proposed deadline: ${escapeHtml(fmtDateTime(result.request.proposedDeadline))}</p><p class="field-hint">Pending review; the existing deadline still applies.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);}catch(e){toast(escapeHtml(e.message),'err');}}}]);
+ if(data.request){openModal('Extension request',`<p>Pending Approval. Proposed deadline: ${escapeHtml(fmtDateTime(data.request.proposedDeadline))}.</p><p class="field-hint">The existing deadline still applies.</p>${history}`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
+ if(data.canRequest===false){openModal('Extension history',`<div class="transaction-detail">${data.unavailableReason?`<p class="field-hint">${escapeHtml(data.unavailableReason)}</p>`:''}${history||'<p class="field-hint">No extension requests recorded.</p>'}</div>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
+ openModal('Request processing extension',`<div class="transaction-detail arta-extension-form"><p class="field-hint">The proposed deadline follows the verified service rules. The current deadline remains unchanged until all extension requirements are satisfied.</p>${history}<div class="field"><label for="artaExtensionReason">Reason <span class="req" aria-hidden="true">*</span></label><textarea id="artaExtensionReason" maxlength="500" placeholder="Explain why additional processing time is needed."></textarea></div><div class="field"><label for="artaExtensionEvidence">Supporting evidence <span class="req" aria-hidden="true">*</span></label><textarea id="artaExtensionEvidence" maxlength="1000" placeholder="Provide supporting details or document references."></textarea></div></div>`,[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Submit request',cls:'btn-primary',action:async()=>{try{const result=await SharedAppointments.request(path,'POST',{revision:data.revision,reason:document.getElementById('artaExtensionReason').value.trim(),evidence:document.getElementById('artaExtensionEvidence').value.trim()});openModal('Extension requested',`<p>Proposed deadline: ${escapeHtml(fmtDateTime(result.request.proposedDeadline))}</p><p class="field-hint">Pending review; the existing deadline still applies.</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);}catch(e){toast(escapeHtml(e.message),'err');}}}]);
 }
+// Informational procedure guidance for staff. No checklist, status or workflow effect.
+function txnProcedureHtml(db,r){
+  if(!globalThis.UniServeProcedures)return '';
+  const snapshot=r.artaSnapshot&&r.artaSnapshot.serviceKey===r.service?r.artaSnapshot:null;
+  const recorded=!!snapshot&&Object.prototype.hasOwnProperty.call(snapshot,'procedures');
+  const options={agencyLabel:'Agency:',invalidText:'The procedure steps could not be read.'};
+  let body='',note='',tag='';
+  if(recorded){
+    body=UniServeProcedures.html(snapshot.procedures,options)||'<p class="service-procedure-empty">No procedure was configured when this transaction was received.</p>';
+    const reference=String(snapshot.charterReference||'').trim(),page=String(snapshot.charterPageReference||'').trim();
+    note=`Recorded when this transaction was received.${reference?' Citizen’s Charter: '+escapeHtml(page&&!reference.includes(page)?reference+'; '+page:reference)+'.':''}`;
+  }else{
+    // Older transactions have no stored procedure; current guidance is labelled as such, never as the original standard.
+    body=UniServeProcedures.html((db.services||[]).find(service=>service.key===r.service)?.arta?.procedures,options);
+    if(!body)return '';
+    note='Current service guidance. The procedure in effect when this transaction was received was not recorded.';tag='Current guidance';
+  }
+  return `<details class="txn-procedure-details"><summary><span>Service procedure</span>${tag?`<small>${tag}</small>`:''}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="txn-procedure-body">${body}<p class="txn-procedure-note">${note}</p></div></details>`;
+}
+function syncReceiptDateTime(prefix){const date=document.getElementById(prefix+'Date'),time=document.getElementById(prefix+'Clock'),combined=document.getElementById(prefix+'Time');if(combined)combined.value=date?.value&&time?.value?date.value+'T'+time.value:'';}
 function recordArtaReceipt(id){
  const r=loadDB().transactions.find(t=>t.id===id);if(!r)return;const revision=r.artaEvidenceRevision||0,current=(r.artaEvidenceHistory||[]).filter(e=>e.transferRevision===(r.transferRevision||0));const options=[];
  const requirements=r.artaSnapshot?.requirements;
@@ -2257,27 +2366,29 @@ function recordArtaReceipt(id){
  if(!current.some(e=>e.kind==='requirements'||e.kind==='acceptance'))options.push(noDocuments?['acceptance','Service accepted; no documents required']:['requirements','Complete requirements received']);
  if(r.artaSnapshot?.paymentRequirement==='required'&&!current.some(e=>e.kind==='payment'))options.push(['payment','Payment received']);
  if(!options.length){toast('No receipt evidence is available to record for this service.','warn');return;}
- openModal('Record receipt',`<div class="field"><label for="artaReceiptKind">Event</label><select id="artaReceiptKind">${options.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></div><div class="field"><label for="artaReceiptTime">Actual receipt or acceptance date and time (Philippine time)</label><input type="datetime-local" id="artaReceiptTime"></div><div class="field"><label for="artaReceiptEvidence">Supporting evidence</label><textarea id="artaReceiptEvidence" maxlength="1000" placeholder="Describe the evidence or payment reference"></textarea></div>`,[
+ openModal('Record receipt',`<div class="field"><label for="artaReceiptKind">Event <span class="req" aria-hidden="true">*</span></label><select id="artaReceiptKind">${options.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></div><div class="form-row receipt-date-time"><div class="field"><label for="artaReceiptDate">Actual receipt date <span class="req" aria-hidden="true">*</span></label><input type="date" id="artaReceiptDate" required placeholder="Select a date" onchange="syncReceiptDateTime('artaReceipt')"></div><div class="field"><label for="artaReceiptClock">Actual receipt time <span class="req" aria-hidden="true">*</span></label><input type="time" id="artaReceiptClock" required placeholder="Select a time" onchange="syncReceiptDateTime('artaReceipt')"></div></div><input type="hidden" id="artaReceiptTime"><div class="field"><label for="artaReceiptEvidence">Supporting evidence <span class="req" aria-hidden="true">*</span></label><textarea id="artaReceiptEvidence" maxlength="1000" placeholder="Describe the supporting evidence or payment reference."></textarea></div>`,[
  {label:'Cancel',cls:'btn-arta-outline',action:()=>openTxnDetail(id)},
  {label:'Save evidence',cls:'btn-primary',action:async()=>{const value=document.getElementById('artaReceiptTime').value;if(!value){toast('Enter the actual receipt date and time.','err');return;}try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/arta-evidence','POST',{kind:document.getElementById('artaReceiptKind').value,eventAt:new Date(value+':00+08:00').toISOString(),evidence:document.getElementById('artaReceiptEvidence').value.trim(),revision});await SharedAppointments.reloadRecords();closeModal();renderTxnTable();toast('Receipt record saved.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
- ]);
-}
-async function recordCanonicalReceipt(kind,id){
+  ]);
+  UniServeUX.enhanceSelect(document.getElementById('artaReceiptKind'));
+ }
+ async function recordCanonicalReceipt(kind,id){
  let current;const path='/receipt-evidence/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id);
  try{current=await SharedAppointments.request(path);}catch(error){if(kind==='transaction'&&error.status===503){recordArtaReceipt(id);return;}toast(escapeHtml(error.message),'err');return;}
  if(current.legacyPending){openModal('Receipt records','<p>Existing evidence must be reconciled before recording another receipt.</p>',[{label:'Cancel',cls:'btn-arta-outline',action:closeModal},{label:'Reconcile evidence',cls:'btn-primary',action:async()=>{try{await SharedAppointments.request(path+'/reconcile','POST',{revision:current.revision});await recordCanonicalReceipt(kind,id);}catch(error){toast(escapeHtml(error.message),'err');}}}]);return;}
  const active=current.history.filter(e=>e.serviceKey===current.serviceKey&&(e.transferRevision??0)===(current.transferRevision??0));
   const options=[];const noDocuments=current.requirementsCount===0;if(!active.some(e=>e.kind==='requirements'||e.kind==='acceptance'))options.push(noDocuments?['acceptance','Service accepted; no documents required']:['requirements','Complete requirements received']);
  if(current.paymentRequirement==='required'&&!active.some(e=>e.kind==='payment'))options.push(['payment','Payment received']);
-  const serviceCatalog=loadDB().services,history=current.history.map(e=>{const event=e.kind==='payment'?'Payment received':e.kind==='acceptance'?'Service accepted; no documents required':'Complete requirements received',service=serviceCatalog.find(item=>item.key===e.serviceKey)?.label||(e.serviceKey?'Service no longer in the catalog':'Service unverified'),time=e.eventAt?String(fmtDateTime(e.eventAt)).replace(/&middot;/g,'·'):'Time unverified';return '<article class="receipt-history-entry"><strong class="receipt-history-event">'+escapeHtml(event)+'</strong><span class="receipt-history-service">'+escapeHtml(service)+'</span><span class="receipt-history-time">'+escapeHtml(time)+'</span><div class="receipt-history-evidence"><span>Supporting evidence</span><p>'+escapeHtml(e.evidence||'Evidence unavailable')+'</p></div></article>';}).join('');
+  const serviceCatalog=loadDB().services,history=current.history.map(e=>{const event=e.kind==='payment'?'Payment received':e.kind==='acceptance'?'Service accepted; no documents required':'Complete requirements received',service=serviceCatalog.find(item=>item.key===e.serviceKey)?.label||(e.serviceKey?'Service no longer in the catalog':'Service unverified'),time=e.eventAt?UniServeUX.dateTimeText(e.eventAt):'Time unverified';return '<article class="receipt-history-entry"><strong class="receipt-history-event">'+escapeHtml(event)+'</strong><span class="receipt-history-service">'+escapeHtml(service)+'</span><span class="receipt-history-time">'+escapeHtml(time)+'</span><div class="receipt-history-evidence"><span>Supporting evidence</span><p>'+escapeHtml(e.evidence||'Evidence unavailable')+'</p></div></article>';}).join('');
  const warning=current.needsReview?'<p class="field-hint">Conflicting or unverified evidence requires authorized review. No value has been selected.</p>':'';
   const corrections=current.history.map((e,i)=>({e,i})).filter(({e})=>e.serviceKey===current.serviceKey&&(e.transferRevision??0)===(current.transferRevision??0));
  if(!options.length&&!corrections.length){openModal('Receipt records',warning+(history?'<section class="receipt-history" aria-label="Receipt history"><h4>Receipt history</h4><div class="receipt-history-list">'+history+'</div></section>':'<p class="field-hint">No receipt evidence recorded.</p>'),[{label:'Close',cls:'btn-ghost',action:closeModal}]);return;}
-  openModal('Receipt records',warning+(history?'<section class="receipt-history" aria-label="Receipt history"><h4>Receipt history</h4><div class="receipt-history-list">'+history+'</div></section>':'')+'<div class="field"><label for="canonicalReceiptKind">Event</label><select id="canonicalReceiptKind" onchange="toggleCanonicalReceiptCorrection(this)">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+corrections.map(({e,i})=>'<option value="correction:'+i+'">Correct '+escapeHtml(e.kind==='payment'?'payment':e.kind==='acceptance'?'service acceptance':'requirements receipt')+'</option>').join('')+'</select></div><div class="field"><label for="canonicalReceiptTime">Actual receipt or acceptance date and time (Philippine time)</label><input type="datetime-local" id="canonicalReceiptTime"></div><div class="field"><label for="canonicalReceiptEvidence">Supporting evidence</label><textarea id="canonicalReceiptEvidence" maxlength="1000" placeholder="Describe the evidence or payment reference"></textarea></div><div id="canonicalReceiptReasonFields" hidden>'+window.reasonSelectHtml('canonicalReceiptReason',['Incorrect receipt date or time','Incorrect event type','Evidence entered incorrectly','Duplicate receipt entry'],500)+'</div>',[
+  openModal('Receipt records',warning+(history?'<section class="receipt-history" aria-label="Receipt history"><h4>Receipt history</h4><div class="receipt-history-list">'+history+'</div></section>':'')+'<div class="field"><label for="canonicalReceiptKind">Event <span class="req" aria-hidden="true">*</span></label><select id="canonicalReceiptKind" onchange="toggleCanonicalReceiptCorrection(this)">'+options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+corrections.map(({e,i})=>'<option value="correction:'+i+'">Correct '+escapeHtml(artaReceiptCorrectionLabel(e.kind))+'</option>').join('')+'</select></div><div class="form-row receipt-date-time"><div class="field"><label for="canonicalReceiptDate">Actual receipt date <span class="req" aria-hidden="true">*</span></label><input type="date" id="canonicalReceiptDate" required placeholder="Select a date" onchange="syncReceiptDateTime(&#39;canonicalReceipt&#39;)"></div><div class="field"><label for="canonicalReceiptClock">Actual receipt time <span class="req" aria-hidden="true">*</span></label><input type="time" id="canonicalReceiptClock" required placeholder="Select a time" onchange="syncReceiptDateTime(&#39;canonicalReceipt&#39;)"></div></div><input type="hidden" id="canonicalReceiptTime"><div class="field"><label for="canonicalReceiptEvidence">Supporting evidence <span class="req" aria-hidden="true">*</span></label><textarea id="canonicalReceiptEvidence" maxlength="1000" placeholder="Describe the supporting evidence or payment reference."></textarea></div><div id="canonicalReceiptReasonFields" hidden>'+window.reasonSelectHtml('canonicalReceiptReason',['Incorrect receipt date or time','Incorrect event type','Evidence entered incorrectly','Duplicate receipt entry'],500)+'</div>',[
  {label:'Cancel',cls:'btn-arta-outline',action:closeModal},
  {label:'Save evidence',cls:'btn-primary',action:async()=>{const time=document.getElementById('canonicalReceiptTime').value;if(!time){toast('Enter the actual receipt date and time.','err');return;}const choice=document.getElementById('canonicalReceiptKind').value;const correction=choice.startsWith('correction:')?Number(choice.slice(11)):null;let reason='';if(correction!==null){const reasonSelect=document.getElementById('canonicalReceiptReason');reason=reasonSelect?.value==='Other'?document.getElementById('canonicalReceiptReasonOther')?.value.trim()||'':reasonSelect?.value||'';if(reason.length<5){toast('Select or enter a correction reason.','err');reasonSelect?.focus();return;}}try{await SharedAppointments.request(path,'POST',{kind:correction===null?choice:current.history[correction].kind,eventAt:new Date(time+':00+08:00').toISOString(),evidence:document.getElementById('canonicalReceiptEvidence').value.trim(),revision:current.revision,transferRevision:current.transferRevision??0,...(correction===null?{}:{correctionOf:correction,reason})});closeModal();toast('Receipt record saved.','ok');}catch(error){toast(escapeHtml(error.message),'err');}}}
- ]);
- toggleCanonicalReceiptCorrection(document.getElementById('canonicalReceiptKind'));
+  ]);
+  UniServeUX.enhanceSelect(document.getElementById('canonicalReceiptKind'));
+  toggleCanonicalReceiptCorrection(document.getElementById('canonicalReceiptKind'));
 }
 function toggleCanonicalReceiptCorrection(select){const fields=document.getElementById('canonicalReceiptReasonFields');if(fields)fields.hidden=!String(select?.value||'').startsWith('correction:');}
 function editServiceRequestStatus(id){
@@ -2292,12 +2403,8 @@ function editServiceRequestStatus(id){
 }
 function reconcileDigitalDelivery(id){
   const record=loadDB().transactions.find(t=>t.id===id);if(!record)return;
-  const status=record.digitalDeliveryStatus,choices=[];
-  if(['Queued','Processing','Uncertain','Failed'].includes(status))choices.push(['retry','Prepare a safe retry']);
-  if(['Processing','Uncertain'].includes(status))choices.push(['sent','Confirm transmission']);
-  if(status==='Sent'&&!record.digitalDeliveryReceivedAt)choices.push(['receipt','Record applicant receipt']);
-  if(status==='Sent'&&!record.serviceFulfilledAt)choices.push(['fulfill','Record service fulfillment']);
-  if(!choices.length){toast('No delivery action is available.','warn');return;}
+  const status=record.digitalDeliveryStatus,choices=digitalDeliveryReviewChoices(record);
+  if(!choices.length){toast(status==='Processing'?'The delivery may still be sending. Review it 10 minutes after processing started.':'No delivery action is available. Delivery history remains in the transaction details.','warn');return;}
   openModal('Review digital delivery',`<p class="field-hint">Current status: ${escapeHtml(status)}. For a retry, verify the earlier worker has stopped and the document was not sent. Processing attempts can be reviewed after 10 minutes.</p><div class="field"><label for="deliveryReviewAction">Action</label><select id="deliveryReviewAction">${choices.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></div><div class="field"><label for="deliveryReviewEvidence">Evidence reference</label><textarea id="deliveryReviewEvidence" maxlength="1000" placeholder="Mail log, applicant confirmation, or other evidence"></textarea></div><div class="field"><label for="deliveryReviewReason">Reason</label><textarea id="deliveryReviewReason" maxlength="1000"></textarea></div><div class="field"><label for="deliveryReviewTime">Actual event date and time (for receipt or fulfillment)</label><input type="datetime-local" id="deliveryReviewTime"></div><label><input type="checkbox" id="deliveryReviewConfirm"> I verified the evidence and this action.</label>`,[
     {label:'Cancel',cls:'btn-ghost',action:()=>openTxnDetail(id)},
     {label:'Save',cls:'btn-primary',action:async()=>{const time=document.getElementById('deliveryReviewTime').value;const payload={action:document.getElementById('deliveryReviewAction').value,status,attempt:record.digitalDeliveryAttemptId||null,reason:document.getElementById('deliveryReviewReason').value.trim(),evidence:document.getElementById('deliveryReviewEvidence').value.trim(),confirmed:document.getElementById('deliveryReviewConfirm').checked,eventAt:time?new Date(time).toISOString():null};try{await SharedAppointments.request('/service-records/'+encodeURIComponent(id)+'/digital-reconciliation','POST',payload);await SharedAppointments.reloadRecords();closeModal();renderTxnTable();toast(payload.action==='retry'?'Delivery ready to retry.':'Delivery review saved.','ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
@@ -2401,6 +2508,7 @@ function printTxnReport(serviceKey, which, includeConf) {
 }
 
 function renderFeedback(refreshEvaluations = false) {
+  if (window.renderFeedbackRecords) { window.renderFeedbackRecords('content', refreshEvaluations); return; }
   const db = loadDB(), when = q => new Date(q.feedback?.submittedAt || q.completedAt || q.createdAt);
   const rows = feedbackRowsInRange(feedbackStats(db).rows, RANGES.fb).sort((a, b) => when(b) - when(a));
   const avg = rows.length ? (rows.reduce((s, q) => s + q.feedback.rating, 0) / rows.length).toFixed(1) : '—';
@@ -2408,7 +2516,7 @@ function renderFeedback(refreshEvaluations = false) {
   feedbackPage = Math.min(feedbackPage, pages);
   const start = (feedbackPage - 1) * FEEDBACK_PAGE_SIZE, visibleRows = rows.slice(start, start + FEEDBACK_PAGE_SIZE);
   document.getElementById('content').innerHTML = `
-    <div class="feedback-page-heading"><h2>Feedback</h2><div class="feedback-filter-tools"><details class="staff-filter-popover feedback-filter-popover" ontoggle="if(this.open)syncFeedbackFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count" id="feedbackFilterCount"${RANGES.fb.from||RANGES.fb.to?'':' hidden'}>${RANGES.fb.from||RANGES.fb.to?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range <span class="feedback-date-range">${escapeHtml(feedbackRangeLabel(RANGES.fb))}</span></div><label class="staff-filter-field"><span>From</span><input id="feedbackDraftFrom" type="date" aria-label="From date" onchange="syncFeedbackDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="feedbackDraftTo" type="date" aria-label="To date" onchange="syncFeedbackDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetFeedbackFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyFeedbackFilters()">Apply</button></div></div></details></div></div>
+    <div class="feedback-page-heading"><div><h2>Historical generic feedback</h2><p class="field-hint">Legacy three-criterion submissions; ARTA CSM v2 results are reported separately.</p></div><div class="feedback-filter-tools"><details class="staff-filter-popover feedback-filter-popover" ontoggle="if(this.open)syncFeedbackFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count" id="feedbackFilterCount"${RANGES.fb.from||RANGES.fb.to?'':' hidden'}>${RANGES.fb.from||RANGES.fb.to?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label">Date range <span class="feedback-date-range">${escapeHtml(feedbackRangeLabel(RANGES.fb))}</span></div><label class="staff-filter-field"><span>From</span><input id="feedbackDraftFrom" type="date" aria-label="From date" onchange="syncFeedbackDraftDateBounds('from')"></label><label class="staff-filter-field"><span>To</span><input id="feedbackDraftTo" type="date" aria-label="To date" onchange="syncFeedbackDraftDateBounds('to')"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetFeedbackFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyFeedbackFilters()">Apply</button></div></div></details></div></div>
     <div class="stat-grid feedback-summary-cards">
       <div class="stat-card"><div class="lbl">Responses</div><div class="val">${rows.length}</div></div>
       <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${avg}</div></div>
@@ -2562,10 +2670,14 @@ function numberServiceRequirements(textarea) {
   const nextCaret=numbered.slice(0,lineIndex).reduce((sum,line)=>sum+line.length+1,0)+String(lineIndex+1).length+2+contentColumn;
   textarea.setSelectionRange(nextCaret,nextCaret);
 }
+// Citizen's Charter "Type of Transaction" labels; values come only from Super Admin configuration.
+function transactionTypeLabel(value){return ({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[value]||'';}
 function artaServiceReadout(a) {
   if (!a) return '<p class="service-processing-empty">No processing requirements configured.</p>';
-  const rows=[['Classification',a.classification],['Processing time',`${a.processingTime} ${a.processingUnit}`],['Service procedures',a.procedures],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
-  return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
+  // Read-only for Admin; official standards are managed and verified by the Super Admin.
+  const procedures=globalThis.UniServeProcedures?UniServeProcedures.html(a.procedures,{agencyLabel:'Agency:',invalidText:'Procedure steps could not be read. Ask the Super Admin to review this service.'}):'';
+  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Processing time',a.processingTime&&a.processingUnit?`${a.processingTime} ${a.processingUnit}`:''],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
+  return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div${value===null?' class="service-editor-procedures"':''}><dt>${escapeHtml(label)}</dt><dd>${value===null?(procedures||'Not specified'):escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
 }
 let svcEditing = null;
 async function openServiceForm(key) {
@@ -2627,7 +2739,7 @@ let reportPeriod = 'Custom';
 let reportCustomRange = {from:'',to:''};
 let reportServiceRange = {from:'',to:''};
 let reportTypeSelection = 'summary';
-let reportExtraFilters = { arta:{classification:'',service:'',personnel:'',timing:''}, service:{serviceKey:'',academicYear:''} };
+let reportExtraFilters = { arta:{classification:'',service:'',personnel:'',timing:''}, service:{serviceKey:'',academicYear:''}, csm:{service:''} };
 let reportArtaOptions = {services:[],personnel:[]};
 let reportServiceOptions = {services:[],years:[],default:{serviceKey:'',academicYear:''}};
 function reportBounds() { return reportPeriod === 'Custom' ? reportCustomRange : {from:fmtDate(periodStart(reportPeriod)),to:today()}; }
@@ -2635,12 +2747,13 @@ function reportPeriodLabel() { return reportPeriod === 'Custom' && !reportCustom
 function reportRecords(db) { return db.transactions.filter(t=>inRange(t.createdAt,reportBounds())); }
 function reportRangeText(range=reportBounds()) { const raw=!range.from&&!range.to?'All dates':`${range.from||'Start'} to ${range.to||'Present'}`;let readable=raw;try{readable=decodeURIComponent(readable);}catch(_){}return readable.replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>'); }
 function reportServiceYear(id=reportExtraFilters.service.academicYear){return reportServiceOptions.years.find(year=>year.id===id)||null;}
-function reportFilterDefaults(type=reportTypeSelection) { if(type==='service')return reportServiceOptions.default||{serviceKey:'',academicYear:''};return type==='arta'?{classification:'',service:'',personnel:'',timing:''}:{}; }
+function reportFilterDefaults(type=reportTypeSelection) { if(type==='service')return reportServiceOptions.default||{serviceKey:'',academicYear:''};if(type==='csm')return {service:''};return type==='arta'?{classification:'',service:'',personnel:'',timing:''}:{}; }
 function reportFilterCount() { if(reportTypeSelection==='service'){let count=Number(Boolean(reportServiceRange.from||reportServiceRange.to));const applied=reportExtraFilters.service||{},defaults=reportFilterDefaults('service');for(const [key,value]of Object.entries(applied))if(value!==(defaults[key]??''))count++;return count;}let count=reportPeriod==='Custom'?(reportCustomRange.from||reportCustomRange.to?1:0):1;const applied=reportExtraFilters[reportTypeSelection]||{},defaults=reportFilterDefaults();for(const [key,value]of Object.entries(applied))if(value!==(defaults[key]??''))count++;return count; }
 function reportSelectOptions(items,selected,placeholder='All') { return `<option value="">${placeholder}</option>${items.map(([value,label])=>`<option value="${escapeHtml(value)}" ${value===selected?'selected':''}>${escapeHtml(label)}</option>`).join('')}`; }
 function reportSpecificFilterFields() {
  if(reportTypeSelection==='arta')return `<label class="staff-filter-field"><span>Classification</span><select id="reportDraftClassification">${reportSelectOptions([['Simple','Simple'],['Complex','Complex'],['Highly Technical','Highly Technical']],reportExtraFilters.arta.classification)}</select></label><label class="staff-filter-field"><span>Service</span><select id="reportDraftArtaService">${reportSelectOptions(reportArtaOptions.services.map(s=>[s.serviceKey,s.service]),reportExtraFilters.arta.service)}</select></label>${reportArtaOptions.personnel.length?`<label class="staff-filter-field"><span>Personnel</span><select id="reportDraftArtaPersonnel">${reportSelectOptions(reportArtaOptions.personnel.filter(p=>p.id).map(p=>[p.id,p.name]),reportExtraFilters.arta.personnel)}</select></label>`:''}<label class="staff-filter-field"><span>Processing status</span><select id="reportDraftArtaTiming">${reportSelectOptions([['within_deadline','Within Deadline'],['approaching','Approaching Deadline'],['due_today','Due Today'],['overdue','Overdue'],['completed_within_deadline','Completed Within Deadline'],['completed_beyond_deadline','Completed Beyond Deadline'],['review_required','For Verification'],['unavailable','Processing Status Unavailable']],reportExtraFilters.arta.timing)}</select></label>`;
  if(reportTypeSelection==='service'){const selectedService=reportExtraFilters.service.serviceKey||reportServiceOptions.default.serviceKey,selectedYear=reportExtraFilters.service.academicYear||reportServiceOptions.default.academicYear;return `<label class="staff-filter-field"><span>Service</span><select id="reportDraftService" onchange="updateServiceReportYearDraft()">${reportServiceOptions.services.map(s=>`<option value="${escapeHtml(s.key)}" ${s.key===selectedService?'selected':''}>${escapeHtml(s.label)}</option>`).join('')}</select></label><label class="staff-filter-field"><span>Academic year</span><select id="reportDraftAcademicYear" onchange="updateServiceReportYearDraft()">${(reportServiceOptions.years.length?`<option value="" ${selectedYear?'':'selected'}>Select academic year</option>`+reportServiceOptions.years.map(year=>`<option value="${escapeHtml(year.id)}" ${year.id===selectedYear?'selected':''}>${escapeHtml(year.label)}${year.isCurrent?' (Current)':''}</option>`).join(''):'<option value="">No academic year configured</option>')}</select></label>`;}
+ if(reportTypeSelection==='csm'){const services=loadDB().services||[];return `<label class="staff-filter-field"><span>Service</span><select id="reportDraftCsmService">${reportSelectOptions(services.map(service=>[service.key,service.label]),reportExtraFilters.csm.service,'All services')}</select></label>`;}
  return '';
 }
 function reportFilterPopoverHtml() { const count=reportFilterCount(),range=reportTypeSelection==='service'?reportServiceRange:reportBounds(),year=reportTypeSelection==='service'?reportServiceYear(document.getElementById('reportDraftAcademicYear')?.value||reportExtraFilters.service.academicYear):null,periodField=reportTypeSelection==='service'?'':`<label class="staff-filter-field staff-filter-field-full"><span>Period</span><select id="reportDraftPeriod" aria-label="Report period" onchange="setReportPeriodDraft(this.value)">${['Daily','Weekly','Monthly','Quarterly','Custom'].map(period=>`<option value="${period}" ${period===reportPeriod?'selected':''}>${period===reportPeriod?reportPeriodLabel():period}</option>`).join('')}</select></label>`;return `<details class="staff-filter-popover report-filter-popover" ontoggle="if(this.open)syncReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span id="reportFilterCount" class="staff-filter-count" ${count?'':'hidden'}>${count}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="reportDraftFrom" type="date" value="${escapeHtml(range.from||'')}" aria-label="Report start date" ${year?`min="${escapeHtml(year.startDate)}" max="${escapeHtml(year.endDate)}"`:''} onchange="onReportDateDraft()"></label><label class="staff-filter-field"><span>To</span><input id="reportDraftTo" type="date" value="${escapeHtml(range.to||'')}" aria-label="Report end date" ${year?`min="${escapeHtml(year.startDate)}" max="${escapeHtml(year.endDate)}"`:''} onchange="onReportDateDraft()"></label>${periodField}${reportSpecificFilterFields()}</div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applyReportFilters()">Apply</button></div></div></details>`; }
@@ -2652,7 +2765,7 @@ function updateReportContext() {
 function syncReportFilterDraft() {
   const range=reportTypeSelection==='service'?reportServiceRange:reportBounds(),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo'),period=document.getElementById('reportDraftPeriod');
   if(from)from.value=range.from||'';if(to)to.value=range.to||'';if(period)period.value=reportPeriod;
-  const applied=reportExtraFilters[reportTypeSelection]||{};for(const [key,id] of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&applied[key]!==undefined)field.value=applied[key];}
+  const applied=reportExtraFilters[reportTypeSelection]||{};for(const [key,id] of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':reportTypeSelection==='csm'?'reportDraftCsmService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&applied[key]!==undefined)field.value=applied[key];}
   if(reportTypeSelection==='service')updateServiceReportYearDraft();
 }
 function onReportDateDraft(){if(reportTypeSelection!=='service')setReportPeriodDraft('Custom');}
@@ -2662,7 +2775,7 @@ function setReportPeriodDraft(value) {
   if(value!=='Custom'){const bounds={from:fmtDate(periodStart(value)),to:today()};if(from)from.value=bounds.from;if(to)to.value=bounds.to;}
 }
 function updateServiceReportYearDraft(){const year=reportServiceYear(document.getElementById('reportDraftAcademicYear')?.value||''),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');for(const field of [from,to]){if(!field)continue;field.min=year?.startDate||'';field.max=year?.endDate||'';if(field.value&&year&&(field.value<year.startDate||field.value>year.endDate))field.value='';}}
-function resetReportFilterDraft() { const period=document.getElementById('reportDraftPeriod'),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');if(period)period.value='Custom';if(from)from.value='';if(to)to.value='';const defaults=reportFilterDefaults();for(const [key,id]of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&defaults[key]!==undefined)field.value=defaults[key];}if(reportTypeSelection==='service')updateServiceReportYearDraft(); }
+function resetReportFilterDraft() { const period=document.getElementById('reportDraftPeriod'),from=document.getElementById('reportDraftFrom'),to=document.getElementById('reportDraftTo');if(period)period.value='Custom';if(from)from.value='';if(to)to.value='';const defaults=reportFilterDefaults();for(const [key,id]of Object.entries({classification:'reportDraftClassification',service:reportTypeSelection==='service'?'reportDraftService':reportTypeSelection==='csm'?'reportDraftCsmService':'reportDraftArtaService',personnel:'reportDraftArtaPersonnel',timing:'reportDraftArtaTiming',academicYear:'reportDraftAcademicYear'})){const field=document.getElementById(id);if(field&&defaults[key]!==undefined)field.value=defaults[key];}if(reportTypeSelection==='service')updateServiceReportYearDraft(); }
 function applyReportFilters() {
   const from=document.getElementById('reportDraftFrom')?.value||'',to=document.getElementById('reportDraftTo')?.value||'',period=document.getElementById('reportDraftPeriod')?.value||'Custom';
   if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}
@@ -2674,11 +2787,12 @@ function applyReportFilters() {
     reportServiceRange={from,to};reportExtraFilters.service={serviceKey,academicYear};
   }else{reportPeriod=period;if(period==='Custom')reportCustomRange={from,to};}
   if(reportTypeSelection==='arta')reportExtraFilters.arta={classification:document.getElementById('reportDraftClassification')?.value||'',service:document.getElementById('reportDraftArtaService')?.value||'',personnel:document.getElementById('reportDraftArtaPersonnel')?.value||'',timing:document.getElementById('reportDraftArtaTiming')?.value||''};
+  if(reportTypeSelection==='csm')reportExtraFilters.csm={service:document.getElementById('reportDraftCsmService')?.value||''};
   const popover=document.querySelector('.report-filter-popover');if(popover)popover.open=false;
-  updateReportContext();if(reportTypeSelection==='summary')renderReportOverview();else if(reportTypeSelection==='arta')window.refreshArtaReportPreview?.();else if(reportTypeSelection==='service')window.refreshServiceReportPreview?.();
+  updateReportContext();if(reportTypeSelection==='summary')renderReportOverview();else if(reportTypeSelection==='arta')window.refreshArtaReportPreview?.();else if(reportTypeSelection==='service')window.refreshServiceReportPreview?.();else if(reportTypeSelection==='csm')openCsmReport();
 }
 function selectAdminReport(type) {
-  if(!['summary','arta','service'].includes(type))return;
+  if(!['summary','arta','service','csm'].includes(type))return;
   UniServeUX.closeStaffPopovers?.();
   reportTypeSelection=type;
   const select=document.getElementById('reportTypeSelect');if(select)select.value=type;
@@ -2692,11 +2806,27 @@ function selectAdminReport(type) {
   if(type==='summary') { renderReportOverview(); return; }
   if(type==='arta')return openArtaReport();
   if(type==='service')return openServiceReport();
+  if(type==='csm')return openCsmReport();
+}
+function openCsmReportPage(){reportTypeSelection='csm';navigate('reports');}
+async function openCsmReport(){
+ const root=document.getElementById('reportTypeContent');if(!root||!window.CsmReport)return;
+ const period=reportRangeText(reportBounds()),service=reportExtraFilters.csm?.service||'',serviceLabel=(loadDB().services||[]).find(item=>item.key===service)?.label||'';
+ root.innerHTML=`<div class="report-csm-context">${reportFilterPopoverHtml()}<span class="report-context-range">${escapeHtml(period)}${serviceLabel?` · ${escapeHtml(serviceLabel)}`:''}</span></div><div id="adminCsmReportPreview" aria-live="polite"><div class="card card-pad" role="status">Loading CSM report…</div></div>`;
+ try{const data=await window.CsmReport.model({...reportBounds(),service});const target=document.getElementById('adminCsmReportPreview');if(target&&reportTypeSelection==='csm')target.innerHTML=window.CsmReport.preview(data,period,serviceLabel);}
+ catch(error){const target=document.getElementById('adminCsmReportPreview');if(target)target.innerHTML=`<div class="err-box" role="alert">${escapeHtml(error.message||'The CSM report could not be loaded.')}</div>`;}
+}
+async function runCsmAdminReport(kind){
+ if(!reportOutputActive)return authorizedReportOutput({kind:'combined',includeConf:false},()=>runCsmAdminReport(kind));
+ const period=reportRangeText(reportBounds()),service=reportExtraFilters.csm?.service||'',serviceLabel=(loadDB().services||[]).find(item=>item.key===service)?.label||'',data=await window.CsmReport.model({...reportBounds(),service}),generated=`${actionText(fmtDateTime(new Date()))} by ${currentUser.fullName}`;
+ if(kind==='print'){printInjected(reportLetterhead()+window.CsmReport.documentHtml(data,period,generated)+reportSignatureBlock(),true);const db=loadDB();logActivity(db,currentUser,'Printed Client Satisfaction Measurement Report',{category:'Feedback'});saveDB(db);return;}
+ await window.CsmReport.excel(`OSS_CSM_Report_${today()}.xlsx`,data,period,generated);const db=loadDB();logActivity(db,currentUser,'Downloaded Client Satisfaction Measurement Report',{category:'Feedback'});saveDB(db);toast('Report downloaded.','ok');
 }
 function runAdminReportAction(kind) {
   if(reportTypeSelection==='summary')return kind==='print'?printReport():downloadReportExcel();
   if(reportTypeSelection==='arta')return window.runArtaReportAction?.(kind==='print'?'pdf':'excel');
   if(reportTypeSelection==='service')return window.runServiceReportAction?.(kind==='print'?'print':'excel');
+  if(reportTypeSelection==='csm')return runCsmAdminReport(kind);
 }
 async function renderReports(queueRefresh) {
   const reportDb = loadDB(); if (sweepNoShows(reportDb)) saveDB(reportDb);
@@ -2704,14 +2834,14 @@ async function renderReports(queueRefresh) {
   try { if(queueRefresh){if(!await queueRefresh)reportRefreshFailed=true;}else await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
-    <div class="card reports-page ${reportTypeSelection==='service'?'service-report-active':''} ${reportTypeSelection==='arta'?'arta-report-active':''} ${reportTypeSelection==='summary'?'summary-report-active':''}"><section class="reports-controls no-print"><div class="reports-toolbar-row"><div class="report-type-select-container"><select id="reportTypeSelect" class="filter-select report-type-select" aria-label="Select report" onchange="selectAdminReport(this.value)"><option value="summary" ${reportTypeSelection==='summary'?'selected':''}>Transaction Summary Report</option><option value="arta" ${reportTypeSelection==='arta'?'selected':''}>ARTA Monitoring Report</option><option value="service" ${reportTypeSelection==='service'?'selected':''}>Service Transaction Report</option></select></div><div class="reports-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>runAdminReportAction('print'))">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>runAdminReportAction('excel'))">${icon('download',14)} Download Excel</button></div></div></section>
+    <div class="card reports-page ${reportTypeSelection==='service'?'service-report-active':''} ${reportTypeSelection==='arta'?'arta-report-active':''} ${reportTypeSelection==='summary'?'summary-report-active':''}"><section class="reports-controls no-print"><div class="reports-toolbar-row"><div class="report-type-select-container"><select id="reportTypeSelect" class="filter-select report-type-select" aria-label="Select report" onchange="selectAdminReport(this.value)"><option value="summary" ${reportTypeSelection==='summary'?'selected':''}>Transaction Summary Report</option><option value="arta" ${reportTypeSelection==='arta'?'selected':''}>ARTA Monitoring Report</option><option value="service" ${reportTypeSelection==='service'?'selected':''}>Service Transaction Report</option><option value="csm" ${reportTypeSelection==='csm'?'selected':''}>Client Satisfaction Measurement Report</option></select></div><div class="reports-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>runAdminReportAction('print'))">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>runAdminReportAction('excel'))">${icon('download',14)} Download Excel</button></div></div></section>
     <div id="reportTypeContent" class="report-type-content"></div>
     <div id="reportOverview" class="reports-overview" ${reportTypeSelection!=='summary'?'hidden':''}></div></div>
     <div id="reportSheet" hidden aria-hidden="true">${reportLetterhead()}
       <div class="report-title-block"><h2 id="repTitle">Transaction Summary Report</h2><div class="report-meta"><span id="repPeriodLbl"></span><span id="repGenLbl"></span></div></div>
       <div id="repBody"></div></div>`;
   updateReportContext();
-  if(reportTypeSelection==='service') openServiceReport(); else if(reportTypeSelection==='arta') openArtaReport(); else renderReportOverview();
+  if(reportTypeSelection==='service') openServiceReport(); else if(reportTypeSelection==='arta') openArtaReport(); else if(reportTypeSelection==='csm')openCsmReport(); else renderReportOverview();
   if(reportRefreshFailed)document.getElementById('reportOverview').insertAdjacentHTML('afterbegin','<div class="err-box">Shared queue could not be refreshed. Showing available records. <button class="btn btn-ghost btn-sm" onclick="renderReports()">Retry</button></div>');
 }
 function reportDuration(minutes) {

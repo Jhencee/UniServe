@@ -68,3 +68,19 @@ it('applies a recorded suspension only under the explicit verified calculation r
   expect($timing['originalDeadline'])->toBe($original['deadline'])->and($timing['suspensionAdjustedDeadline'])->toBe('2026-10-12T15:00:00+08:00')->and($timing['applicableDeadline'])->toBe($timing['suspensionAdjustedDeadline'])->and($saved['originalDeadline']['result']['deadline'])->toBe($original['deadline'])->and($saved['suspensionHistory'][0]['deadlineAdjustmentApplied'])->toBeTrue();
  }finally{\Carbon\CarbonImmutable::setTestNow();}
 });
+it('limits assignment to operationally active transactions and keeps assignment history readable',function(){
+ $url='/api/personnel-assignments/queue/Qassignment';$h=assignHeaders('head');
+ $q=QueueData::read(DB::table('queues')->where('id','Qassignment')->value('portal_payload'));
+ // No recorded outcome: still assignable.
+ $this->getJson('/api/personnel-assignments',$h)->assertOk()->assertJsonPath('transactions.0.active',true);
+ $this->postJson($url,['personnelId'=>'one','revision'=>0],$h)->assertOk();
+ foreach([['requestStatus'=>'Completed'],['requestStatus'=>'Cancelled'],['requestStatus'=>'Declined'],['requestStatus'=>'Released'],['caseStatus'=>'Resolved']] as $closed){
+  DB::table('queues')->where('id','Qassignment')->update(['portal_payload'=>QueueData::write(array_replace($q,$closed))]);
+  $this->getJson('/api/personnel-assignments',$h)->assertOk()->assertJsonPath('transactions.0.active',false)->assertJsonPath('transactions.0.assignedId','one')->assertJsonCount(1,'transactions.0.history');
+  $this->postJson($url,['personnelId'=>'two','revision'=>1,'reason'=>'Workload reassigned'],$h)->assertConflict();
+ }
+ // A completed visit alone does not close the service request.
+ DB::table('queues')->where('id','Qassignment')->update(['status'=>'Completed','portal_payload'=>QueueData::write(array_replace($q,['status'=>'Completed','requestStatus'=>'In Progress']))]);
+ $this->postJson($url,['personnelId'=>'two','revision'=>1,'reason'=>'Workload reassigned'],$h)->assertOk()->assertJsonPath('transaction.active',true);
+ expect(DB::table('system_audit')->where('action','Personnel reassigned')->count())->toBe(1);
+});

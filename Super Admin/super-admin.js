@@ -214,6 +214,7 @@ function fmtHourRange(h) {
 const STARS = n => '&#9733;'.repeat(n) + '&#9734;'.repeat(5 - n);
 function feedbackStats(db) {
   const summary = db.feedbackSummary;
+  const csm = db.csmSummary || {};
   return {
     n: summary?.responses ?? 0,
     completed: summary?.completed ?? 0,
@@ -222,16 +223,19 @@ function feedbackStats(db) {
     rate: summary?.responseRate ?? null,
     withComment: summary?.withComment ?? 0,
     dist: (summary?.distribution || []).map(item => ({label: item.rating + ' star' + (item.rating === 1 ? '' : 's'), count: item.count})),
+    csm: {responses: Number(csm.responses)||0,score:csm.overallScore??null,rating:csm.overallRating||'Not measurable',valid:Number(csm.overallValidAnswers)||0,responseRate:csm.responseRate??null},
   };
 }
 function feedbackDashboardHtml(db) {
   const fs = feedbackStats(db);
-  return `<div class="card"><div class="card-head"><div><h3>Service evaluations</h3><div class="desc">View criterion ratings and voluntary comments.</div></div><button class="btn btn-ghost btn-sm" onclick="openServiceEvaluations()">View evaluations</button></div></div><div class="stat-grid">
-    <div class="stat-card"><div class="lbl">Responses</div><div class="val">${fs.n}</div></div>
+  return `<div class="card"><div class="card-head"><div><h3>Service evaluations</h3><div class="desc">Review ARTA CSM v2 results and historical generic feedback separately.</div></div><button class="btn btn-ghost btn-sm" onclick="openCsmReportPage()">View CSM report</button></div></div>
+    <div class="card"><div class="card-head"><div><h3>ARTA CSM v2</h3><div class="desc">MC 2023-05 questionnaire summary; N/A responses are excluded from agreement scoring.</div></div></div><div class="stat-grid"><div class="stat-card"><div class="lbl">Responses</div><div class="val">${fs.csm.responses}</div></div><div class="stat-card"><div class="lbl">Overall SQD1–8</div><div class="val">${fs.csm.score==null?'&mdash;':fs.csm.score+'%'}</div></div><div class="stat-card"><div class="lbl">Rating band</div><div class="val">${escapeHtml(fs.csm.rating)}</div></div><div class="stat-card"><div class="lbl">Response rate</div><div class="val">${fs.csm.responseRate==null?'&mdash;':fs.csm.responseRate+'%'}</div></div></div></div>
+    <div class="card"><div class="card-head"><div><h3>Historical generic feedback</h3><div class="desc">Legacy three-criterion ratings and comments.</div></div></div></div><div class="stat-grid">
+    <div class="stat-card"><div class="lbl">Legacy responses</div><div class="val">${fs.n}</div></div>
     <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${fs.avg == null ? '&mdash;' : fs.avg.toFixed(1)}</div></div>
     <div class="stat-card"><div class="lbl">Satisfied (4&ndash;5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
     <div class="stat-card"><div class="lbl">Response Rate</div><div class="val">${fs.rate == null ? '&mdash;' : fs.rate + '%'}</div></div></div>
-    <div class="grid-2 grid-even"><div class="card"><div class="card-head"><div><h3>Ratings</h3><div class="desc">Stars given after completed visits</div></div></div><div class="card-pad">${fs.n ? svgBarChart(fs.dist) : emptyChart('No feedback received yet.')}</div></div>
+    <div class="grid-2 grid-even"><div class="card"><div class="card-head"><div><h3>Legacy ratings</h3><div class="desc">Historical generic ratings after completed visits</div></div></div><div class="card-pad">${fs.n ? svgBarChart(fs.dist) : emptyChart('No historical generic feedback.')}</div></div>
     <div class="card"><div class="card-head"><div><h3>Written feedback</h3><div class="desc">Responses that include a comment</div></div></div><div class="card-pad"><div class="stat-card"><div class="lbl">Comments received</div><div class="val">${fs.withComment}</div></div><p class="field-hint">Comment details are available to authorized OSS Admins.</p></div></div></div>`;
 }
 
@@ -352,6 +356,8 @@ function icon(name, size = 17) {
     checkin: 'M9 12l2 2 4-4M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z',
     calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z',
     folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
+    layers: 'M12 2 2 7l10 5 10-5-10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    star: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
     alert: 'M12 3l9 16H3l9-16zM12 10v4M12 17.5v.01',
     cap: 'M12 3l10 5-10 5L2 8l10-5zM6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5',
     idcard: 'M3 5h18v14H3V5zm4 4h.01M7 15h6M14 9h6M14 12h6',
@@ -444,12 +450,13 @@ function maskName(name) {
 }
 const NAV = [
   { key: 'dashboard', label: 'Dashboard', ic: 'dashboard' },
-  { key: 'services', label: 'Service Management', ic: 'ticket' },
-  { key: 'transactions', label: 'Transaction Management', ic: 'clipboard-list' },
+  { key: 'services', label: 'Service Management', ic: 'layers' },
+  { key: 'transactions', label: 'Transaction Management', ic: 'folder' },
   { key: 'users', label: 'Admin Management', ic: 'users' },
   { key: 'announcements', label: 'Announcements', ic: 'megaphone' },
   { key: 'reports', label: 'Reports', ic: 'chart' },
-  { key: 'activitylog', label: 'Audit Trail', ic: 'log' },
+  { key: 'feedback', label: 'Feedback', ic: 'star' },
+  { key: 'activitylog', label: 'Audit Trail', ic: 'clipboard-list' },
   { key: 'settings', label: 'System Settings', ic: 'gear' },
   { key: 'backup', label: 'Backup & Data', ic: 'download' },
   { key: 'profile', label: 'My Profile', ic: 'userc' },
@@ -458,6 +465,7 @@ const TITLES = {
   dashboard: ['Dashboard', "Current accounts and activity over the last 14 days"],
   accessreview: ['Access Review', 'Privileged accounts and account lifecycle review'],
   reports: ['Reports', 'System, security and ARTA monitoring reports'],
+  feedback: ['Feedback', 'Client satisfaction responses and comments.'],
   transactions: ['Transaction Management', 'Review and manage assigned service transactions'],
   activitylog: ['Audit Trail', 'Tracks user actions and changes'],
   services: ['Service Management', 'Configure official ARTA service information'],
@@ -488,7 +496,7 @@ function renderSidebar() {
   const groups = [
     { label: 'OVERVIEW', keys: ['dashboard'] },
     { label: 'MANAGEMENT', keys: ['services', 'transactions', 'users', 'announcements'] },
-    { label: 'MONITORING', keys: ['reports', 'activitylog'] },
+    { label: 'MONITORING', keys: ['reports', 'feedback', 'activitylog'] },
     { label: 'SYSTEM', keys: ['settings', 'backup'] },
     { label: 'ACCOUNT', keys: ['profile'] }
   ];
@@ -510,7 +518,7 @@ function navigate(key) {
   document.getElementById('pageSub').innerHTML = TITLES[key][1];
   renderSidebar();
   document.getElementById('sidebar').classList.remove('open');
-  const renderers={services:()=>renderArtaServices(),transactions:()=>renderPersonnelTransactions(),announcements:()=>window.renderAnnouncementsPage(),notifications:()=>window.renderSuperNotifications(),dashboard:()=>renderDashboard(),reports:()=>renderReports(),activitylog:()=>renderActivityLog(),users:()=>renderUsers(),settings:()=>renderSettings(),backup:()=>renderBackup(),accessreview:()=>renderAccessReview(),profile:()=>renderProfile()};
+  const renderers={services:()=>renderArtaServices(),transactions:()=>renderPersonnelTransactions(),announcements:()=>window.renderAnnouncementsPage(),notifications:()=>window.renderSuperNotifications(),dashboard:()=>renderDashboard(),reports:()=>renderReports(),feedback:()=>window.renderFeedbackRecords?.('content'),activitylog:()=>renderActivityLog(),users:()=>renderUsers(),settings:()=>renderSettings(),backup:()=>renderBackup(),accessreview:()=>renderAccessReview(),profile:()=>renderProfile()};
   renderers[key]?.();
 }
 function escalationPill(status) {
@@ -588,8 +596,8 @@ function reportChangesHtml(entry) {
   return '<table class="report-diff-table"><colgroup><col style="width:34%"><col style="width:33%"><col style="width:33%"></colgroup><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>'+changes.map(change=>`<tr><th scope="row">${escapeHtml(change.field)}</th><td>${value(change.from)}</td><td>${value(change.to)}</td></tr>`).join('')+'</tbody></table>';
 }
 const changesText = e => (e.changes || []).map(c => `${c.field}: ${c.from === '' || c.from == null ? '(empty)' : c.from} → ${c.to === '' || c.to == null ? '(empty)' : c.to}`).join('; ');
-const SYSTEM_REPORT_TYPES = {overview:'System overview',accounts:'Accounts and access',security:'Security and audit',configuration:'Configuration changes',recovery:'Backup and recovery',arta:'ARTA Monitoring Report'};
- let systemReportType='overview', systemReportRange={from:'',to:''}, systemReportDraftRange={from:'',to:''},systemReportRenderRevision=0;
+const SYSTEM_REPORT_TYPES = {overview:'System overview',accounts:'Accounts and access',security:'Security and audit',configuration:'Configuration changes',recovery:'Backup and recovery',arta:'ARTA Monitoring Report',csm:'Client Satisfaction Measurement Report'};
+ let systemReportType='overview', systemReportRange={from:'',to:''}, systemReportDraftRange={from:'',to:''},systemReportRenderRevision=0,systemCsmService='',systemCsmDraftService='';
 let systemReportRecovery=null;
 async function refreshSystemReportRecovery() {
  systemReportRecovery=null;
@@ -618,11 +626,12 @@ function setSystemReportDate(key,value){
  else {systemReportRange[key]=value;if(systemReportRange.from&&systemReportRange.to&&systemReportRange.from>systemReportRange.to)systemReportRange[key==='from'?'to':'from']=value;}
  renderReports();
 }
-function syncSystemReportFilterDraft(){systemReportDraftRange={...systemReportRange};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value=systemReportDraftRange.from;if(to)to.value=systemReportDraftRange.to;}
-function resetSystemReportFilterDraft(){systemReportDraftRange={from:'',to:''};const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value='';if(to)to.value='';}
-function applySystemReportFilters(){const from=document.getElementById('systemReportDraftFrom')?.value||'',to=document.getElementById('systemReportDraftTo')?.value||'';if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}systemReportRange={from,to};const popover=document.querySelector('.system-report-filter-popover');if(popover)popover.open=false;renderReports();}
+function syncSystemReportFilterDraft(){systemReportDraftRange={...systemReportRange};systemCsmDraftService=systemCsmService;const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value=systemReportDraftRange.from;if(to)to.value=systemReportDraftRange.to;const service=document.getElementById('systemReportDraftCsmService');if(service)service.value=systemCsmDraftService;}
+function resetSystemReportFilterDraft(){systemReportDraftRange={from:'',to:''};systemCsmDraftService='';const from=document.getElementById('systemReportDraftFrom'),to=document.getElementById('systemReportDraftTo');if(from)from.value='';if(to)to.value='';const service=document.getElementById('systemReportDraftCsmService');if(service)service.value='';}
+function applySystemReportFilters(){const from=document.getElementById('systemReportDraftFrom')?.value||'',to=document.getElementById('systemReportDraftTo')?.value||'';if(from&&to&&from>to){toast('The start date must be on or before the end date.','err');return;}systemReportRange={from,to};if(systemReportType==='csm')systemCsmService=document.getElementById('systemReportDraftCsmService')?.value||'';const popover=document.querySelector('.system-report-filter-popover');if(popover)popover.open=false;renderReports();}
 function selectSystemReport(value){if(!SYSTEM_REPORT_TYPES[value])return;UniServeUX.closeStaffPopovers?.();systemReportType=value;renderReports();}
-function systemReportFilterPopoverHtml(){const active=Boolean(systemReportRange.from||systemReportRange.to);return `<details class="staff-filter-popover report-filter-popover system-report-filter-popover" ontoggle="if(this.open)syncSystemReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count"${active?'':' hidden'}>${active?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="systemReportDraftFrom" type="date" aria-label="Report start date"></label><label class="staff-filter-field"><span>To</span><input id="systemReportDraftTo" type="date" aria-label="Report end date"></label></div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetSystemReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applySystemReportFilters()">Apply</button></div></div></details>`;}
+function openCsmReportPage(){systemReportType='csm';navigate('reports');}
+function systemReportFilterPopoverHtml(){const active=Boolean(systemReportRange.from||systemReportRange.to)||Boolean(systemCsmService),services=systemReportType==='csm'?(loadDB().services||[]):[];return `<details class="staff-filter-popover report-filter-popover system-report-filter-popover" ontoggle="if(this.open)syncSystemReportFilterDraft()"><summary class="staff-filter-trigger"><span>${icon('sliders',16)} Filters</span><span class="staff-filter-count"${active?'':' hidden'}>${active?'1':''}</span></summary><div class="staff-filter-panel"><div class="staff-filter-fields"><div class="staff-filter-date-label report-filter-full">Date range</div><label class="staff-filter-field"><span>From</span><input id="systemReportDraftFrom" type="date" aria-label="Report start date"></label><label class="staff-filter-field"><span>To</span><input id="systemReportDraftTo" type="date" aria-label="Report end date"></label>${systemReportType==='csm'?`<label class="staff-filter-field staff-filter-field-full"><span>Service</span><select id="systemReportDraftCsmService"><option value="">All services</option>${services.map(item=>`<option value="${escapeHtml(item.key)}" ${item.key===systemCsmService?'selected':''}>${escapeHtml(item.label)}</option>`).join('')}</select></label>`:''}</div><div class="staff-filter-actions"><button type="button" class="btn btn-ghost btn-sm" onclick="resetSystemReportFilterDraft()">Reset</button><button type="button" class="btn btn-primary btn-sm" onclick="applySystemReportFilters()">Apply</button></div></div></details>`;}
 function systemArtaReportFilters(){return {from:systemReportRange.from||null,to:systemReportRange.to||null};}
 window.isSystemArtaReportSelected=()=>systemReportType==='arta';
 window.systemArtaReportFilters=systemArtaReportFilters;
@@ -673,6 +682,13 @@ function renderReports(){
 }
 function renderSystemReportOverview(){
  const revision=++systemReportRenderRevision;
+ if(systemReportType==='csm'){
+  const range=readableSystemReportRange(),overview=document.getElementById('systemReportOverview'),service=(loadDB().services||[]).find(item=>item.key===systemCsmService)?.label||'';
+  overview.innerHTML='<div class="system-report-section-context no-print"><div><h3>Client Satisfaction Measurement Report</h3><span>'+escapeHtml(range)+(service?' · '+escapeHtml(service):'')+'</span></div>'+systemReportFilterPopoverHtml()+'</div><div id="systemCsmReportPreview" aria-live="polite"><p class="field-hint" role="status">Loading CSM report…</p></div>';
+  if(!window.CsmReport){document.getElementById('systemCsmReportPreview').innerHTML='<p class="err-box" role="alert">The CSM report is unavailable.</p>';return;}
+  window.CsmReport.model({...systemReportRange,service:systemCsmService}).then(data=>{if(revision!==systemReportRenderRevision||systemReportType!=='csm')return;const target=document.getElementById('systemCsmReportPreview');if(target)target.innerHTML=window.CsmReport.preview(data,range,service);}).catch(error=>{if(revision!==systemReportRenderRevision)return;const target=document.getElementById('systemCsmReportPreview');if(target)target.innerHTML='<p class="err-box" role="alert">'+escapeHtml(error.message||'The CSM report could not be loaded.')+'</p>';});
+  return;
+ }
  if(systemReportType==='arta'){
   const range=readableSystemReportRange(),overview=document.getElementById('systemReportOverview');
   overview.innerHTML='<div class="system-report-section-context no-print"><div><h3>Performance Summary</h3><span>'+escapeHtml(range)+'</span></div>'+systemReportFilterPopoverHtml()+'</div><div id="systemArtaReportPreview" class="system-report-arta-preview" aria-live="polite"><p class="field-hint" role="status">Loading report data…</p></div>';
@@ -703,12 +719,14 @@ function buildReport(){
 }
 function printReport(){
  if(systemReportType==='arta'){if(!window.ArtaComplianceReport)return toast('The ARTA Monitoring Report is unavailable.','err');return window.ArtaComplianceReport.print(systemArtaReportFilters()).catch(error=>toast(escapeHtml(error.message||'The ARTA Monitoring Report could not be printed.'),'err'));}
+ if(systemReportType==='csm'){const period=readableSystemReportRange(),service=(loadDB().services||[]).find(item=>item.key===systemCsmService)?.label||'';return window.CsmReport.model({...systemReportRange,service:systemCsmService}).then(data=>{printInjected(reportLetterhead()+window.CsmReport.documentHtml(data,period+(service?' · '+service:''),actionText(fmtDateTime(new Date()))+' by '+currentUser.fullName)+reportSignatureBlock(),true);const db=loadDB();logActivity(db,currentUser,'Printed Client Satisfaction Measurement Report',{category:'Feedback'});saveDB(db);}).catch(error=>toast(escapeHtml(error.message||'The CSM report could not be printed.'),'err'));}
  const sheet=document.getElementById('reportSheet');if(!sheet)return;
  buildReport();
  printInjected(sheet.innerHTML,true);const db=loadDB();logActivity(db,currentUser,`Printed ${SYSTEM_REPORT_TYPES[systemReportType]} report`,{category:'System'});saveDB(db);
 }
 async function downloadReportExcel(){
  if(systemReportType==='arta'){if(!window.ArtaComplianceReport)return toast('The ARTA Monitoring Report is unavailable.','err');return window.ArtaComplianceReport.download(systemArtaReportFilters()).catch(error=>toast(escapeHtml(error.message||'The ARTA Monitoring Report could not be exported.'),'err'));}
+ if(systemReportType==='csm'){const period=readableSystemReportRange(),service=(loadDB().services||[]).find(item=>item.key===systemCsmService)?.label||'',db=loadDB();return window.CsmReport.model({...systemReportRange,service:systemCsmService}).then(async data=>{await window.CsmReport.excel(`OSS_CSM_Report_${today()}.xlsx`,data,period+(service?' · '+service:''),actionText(fmtDateTime(new Date()))+' by '+currentUser.fullName);logActivity(db,currentUser,'Downloaded Client Satisfaction Measurement Report',{category:'Data'});saveDB(db);toast('Report downloaded.','ok');}).catch(error=>toast(escapeHtml(error.message||'The CSM report could not be exported.'),'err'));}
  const db=loadDB(),model=systemReportModel(db),rows=[['Republic of the Philippines'],['Polytechnic University of the Philippines'],['Office of the Vice President for Campuses'],['Santa Maria Campus'],[model.title],['Period',model.period],['Generated',actionText(fmtDateTime(new Date()))],['Generated by',currentUser.fullName],[]],headingRows=[0,1,4],sectionRows=[],tableHeaderRows=[],noteRows=[];
  for(const section of model.sections){sectionRows.push(rows.length);rows.push([section.title]);tableHeaderRows.push(rows.length);rows.push(section.headers,...(section.rows.length?section.rows:[['No records to show.'] ]));if(section.note){noteRows.push(rows.length);rows.push([section.note]);}rows.push([]);}
  await SpreadsheetExport.download(`OSS_${systemReportType}_Report_${today()}.xlsx`,rows,[38,32,32,28,24],{sheetName:'System Report',headingRows,sectionRows,tableHeaderRows,noteRows,tableStart:9,reportLayout:true,filter:false,logoUrl:'../shared/pup.jpg',secondLogoUrl:'../shared/pilipinas.png'});
@@ -878,7 +896,7 @@ function printAuditReport() {
   saveDB(db);
 }
 
-function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true; });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false'));document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
+function closeKebabs() { document.querySelectorAll('.kebab-menu').forEach(m => { m.hidden = true;UniServeUX.restoreActionMenu(m); });document.querySelectorAll('.kebab-btn[aria-expanded="true"],.txn-detail-actions-trigger[aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false'));document.querySelectorAll('[data-kebab-title]').forEach(button=>{button.setAttribute('title',button.dataset.kebabTitle);delete button.dataset.kebabTitle;}); }
 function positionKebabMenu(trigger,menu){
   UniServeUX.positionActionMenu(trigger,menu);
 }

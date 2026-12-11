@@ -234,6 +234,8 @@ function icon(name, size = 17) {
     'arrow-right': 'M5 12h14M13 6l6 6-6 6',
     'chevron-left': 'M15 18l-6-6 6-6',
     'chevron-right': 'M9 18l6-6-6-6',
+    'chevron-down': 'M6 9l6 6 6-6',
+    'chevron-up': 'M6 15l6-6 6 6',
   }[name] || 'M12 2v20';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.split('M').filter(Boolean).map(seg => `<path d="M${seg}"/>`).join('')}</svg>`;
 }
@@ -584,6 +586,7 @@ function renderPublicDisplay() {
     </aside>`;
 }
 
+let personnelExpanded = false;
 function renderOfficeStatus() {
   const el = document.getElementById('officeStatus');
   if (!el) return;
@@ -599,15 +602,28 @@ function renderOfficeStatus() {
   const title = maint ? 'Temporarily Unavailable' : open ? 'Open' : OfficeCalendar.status().lunch ? 'On Break' : 'Closed';
   el.dataset.officeOpen = String(open);
   const officeStatus = OfficeCalendar.status();
-  const officers = OfficeCalendar.dutyOfficers();
+  const calendar = OfficeCalendar.get();
+  const officers = (calendar.officersOnDuty || []).map((name,index) => {
+    const recordedStatus = calendar.officerStatuses?.[index] || 'On Duty';
+    const status = recordedStatus === 'On Duty' ? 'Available' : recordedStatus === 'On Break' ? 'On Break' : 'Unavailable';
+    return {name:String(name || '').trim(),status,key:status==='Available'?'available':status==='On Break'?'break':'unavailable'};
+  }).filter(person => person.name);
+  const availabilityCounts = officers.reduce((counts,person) => (counts[person.key]++,counts),{available:0,break:0,unavailable:0});
+  const availabilitySummary = officers.length ? [
+    availabilityCounts.available ? `<span class="status-duty-count is-available"><i aria-hidden="true"></i>${availabilityCounts.available} Available</span>` : '',
+    availabilityCounts.break ? `<span class="status-duty-count is-break"><i aria-hidden="true"></i>${availabilityCounts.break} On Break</span>` : '',
+    availabilityCounts.unavailable ? `<span class="status-duty-count is-unavailable"><i aria-hidden="true"></i>${availabilityCounts.unavailable} Unavailable</span>` : '',
+  ].filter(Boolean).join('') : '<span class="status-duty-not-assigned">Not assigned</span>';
   const sub = maint ? 'The visitor portal is temporarily unavailable' : (open ? '' : officeStatus.lunch ? escapeHtml(officeStatus.message) : 'Next opening: <span class="status-next-opening">' + escapeHtml(officeStatus.nextLabel) + '</span>');
   el.innerHTML = `
     <div class="status-cell status-main"><div><div class="status-lbl">Office status</div><div class="status-title"><span class="status-indicator" aria-hidden="true"></span>${title}</div>${sub ? `<div class="status-sub">${sub}</div>` : ''}</div></div>
     <div class="status-cell"><div class="status-num">${waitingAll.length}</div><div class="status-lbl">Waiting now</div></div>
     <div class="status-cell"><div class="status-num">${waitTxt}</div><div class="status-lbl">Estimated wait</div></div>
     <div class="status-cell"><div class="status-num${nowServing.length > 9 ? ' long' : ''}">${escapeHtml(nowServing)}</div><div class="status-lbl">Now serving</div></div>
-    ${!maint && (open || officeStatus.lunch) ? `<div class="status-duty"><span class="status-duty-label">Personnel on duty</span>${officers.length ? `<ol class="status-duty-names">${officers.map(name=>`<li>${escapeHtml(name)}</li>`).join('')}</ol>` : '<span class="status-duty-names">Not assigned</span>'}</div>` : ''}`;
+    ${!maint ? `<section class="status-duty${personnelExpanded?' is-expanded':''}"><button type="button" class="status-duty-toggle" aria-expanded="${personnelExpanded}" aria-controls="statusDutyList" onclick="togglePersonnelList()"><span class="status-duty-main"><span class="status-duty-identity">${icon('users',16)}<span class="status-duty-label">Personnel on duty</span></span><span class="status-duty-summary">${availabilitySummary}</span></span><span class="status-duty-action">${personnelExpanded?'Hide personnel':'View personnel'}${icon(personnelExpanded?'chevron-up':'chevron-down',14)}</span></button><div class="status-duty-list" id="statusDutyList" aria-hidden="${!personnelExpanded}"${personnelExpanded?'':' inert'}><div class="status-duty-list-inner">${officers.length?officers.map(person=>`<div class="status-duty-person"><span class="status-duty-person-name">${escapeHtml(person.name)}</span><span class="status-duty-status is-${person.key}"><i aria-hidden="true"></i>${person.status}</span></div>`).join(''):'<p class="status-duty-empty">No personnel assigned.</p>'}</div></div></section>` : ''}`;
 }
+
+function togglePersonnelList(){personnelExpanded=!personnelExpanded;renderOfficeStatus();document.querySelector('.status-duty-toggle')?.focus({preventScroll:true});}
 
 let servicesPreviewExpanded = false;
 function toggleServicesPreview() {

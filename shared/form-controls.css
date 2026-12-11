@@ -17,6 +17,9 @@
 .btn:not(:disabled):not(.is-disabled):active {
   transform: translateY(0);
 }
+.icon-btn:not(:disabled):hover { transform:translateY(-1px); }
+.icon-btn:active:not(:disabled) { transform:translateY(0); }
+.icon-btn:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; }
 .btn:disabled,
 .btn.is-disabled {
   transform: none;
@@ -31,7 +34,7 @@
   align-items: start;
 }
 .field label .req {
-  color: var(--danger);
+  color: #B91C1C;
   margin-left: 2px;
 }
 .field label .opt {
@@ -58,6 +61,7 @@
   .btn:not(:disabled):not(.is-disabled):hover {
     transform: none;
   }
+  .icon-btn:not(:disabled):hover,.icon-btn:active:not(:disabled) { transform:none; }
 }
 /* Consistent outline danger actions and pagination across the portals. */
 .btn.btn-danger-o, .btn.btn-danger-ghost { background:transparent; color:var(--danger); border-color:var(--danger); }

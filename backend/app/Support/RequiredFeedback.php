@@ -11,7 +11,7 @@ class RequiredFeedback
         if($email==='')return null;
         foreach(DB::table('queues')->where('status','Completed')->orderBy('completed_at')->get() as $row){
             $visit=QueueData::read($row->portal_payload);
-            if(strtolower(trim($visit['email']??''))!==$email || !empty($visit['pickupOfVisitId']) || !empty($visit['pickupTransactionId']) || isset($visit['feedback']))continue;
+            if(strtolower(trim($visit['email']??''))!==$email || !FeedbackEligibility::eligible($visit,$row->status,(string)$row->id))continue;
             return ['visitId'=>$visit['visitId']??null];
         }
         return null;

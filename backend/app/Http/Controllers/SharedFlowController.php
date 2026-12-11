@@ -4,7 +4,7 @@ use App\Support\{StaffAuth,VisitorAccess,SystemAudit,OfficeCalendar};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Crypt};
 class SharedFlowController extends Controller {
- public function reports(Request $r){StaffAuth::user($r,'SUPER_ADMIN');return response()->json(['feedbackSummary'=>$this->feedbackSummary(),'activityLog'=>DB::table('system_audit')->orderBy('created_at')->get()->map(fn($e)=>['id'=>$e->id,'user'=>$e->actor_name,'role'=>'Staff','category'=>$e->category,'action'=>$e->action,'target'=>$e->target,'changes'=>json_decode($e->changes,true)??[],'ts'=>$e->created_at,'shared'=>true]),'transactions'=>DB::table('shared_transactions')->get()->map(function($row){$t=json_decode(Crypt::decryptString($row->payload),true);return array_intersect_key($t,array_flip(['id','code','service','status','caseStatus','escalation','createdAt','completedAt','waitingTimeMin','serviceTimeMin','shared']))+['name'=>'Restricted record','type'=>''];}),'appointments'=>DB::table('shared_appointments')->get()->map(function($a){$payload=json_decode(Crypt::decryptString($a->payload),true);return array_intersect_key($payload,array_flip(['arrivalStatus','checkedInAt']))+['id'=>$a->id,'status'=>$a->status,'date'=>$a->date,'time'=>$a->time,'createdAt'=>$a->created_at,'shared'=>true];}),'queues'=>DB::table('queues')->get()->map(fn($row)=>array_intersect_key(\App\Support\QueueData::read($row->portal_payload),array_flip(['id','number','visitId','status','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','isSenior','isPWD','shared'])))]);}
+ public function reports(Request $r){StaffAuth::user($r,'SUPER_ADMIN');return response()->json(['feedbackSummary'=>$this->feedbackSummary(),'csmSummary'=>$this->csmSummary(),'activityLog'=>DB::table('system_audit')->orderBy('created_at')->get()->map(fn($e)=>['id'=>$e->id,'user'=>$e->actor_name,'role'=>'Staff','category'=>$e->category,'action'=>$e->action,'target'=>$e->target,'changes'=>json_decode($e->changes,true)??[],'ts'=>$e->created_at,'shared'=>true]),'transactions'=>DB::table('shared_transactions')->get()->map(function($row){$t=json_decode(Crypt::decryptString($row->payload),true);return array_intersect_key($t,array_flip(['id','code','service','status','caseStatus','escalation','createdAt','completedAt','waitingTimeMin','serviceTimeMin','shared']))+['name'=>'Restricted record','type'=>''];}),'appointments'=>DB::table('shared_appointments')->get()->map(function($a){$payload=json_decode(Crypt::decryptString($a->payload),true);return array_intersect_key($payload,array_flip(['arrivalStatus','checkedInAt']))+['id'=>$a->id,'status'=>$a->status,'date'=>$a->date,'time'=>$a->time,'createdAt'=>$a->created_at,'shared'=>true];}),'queues'=>DB::table('queues')->get()->map(fn($row)=>array_intersect_key(\App\Support\QueueData::read($row->portal_payload),array_flip(['id','number','visitId','status','source','serviceKey','serviceLabel','scheduledAt','queueEnteredAt','checkedInAt','createdAt','calledAt','servingAt','completedAt','isSenior','isPWD','shared'])))]);}
  private function chatAccess(Request $r,object $row):?object {
   if($r->bearerToken())return StaffAuth::user($r,'ADMIN');
   if($r->header('X-Chat-Token')){
@@ -49,41 +49,80 @@ class SharedFlowController extends Controller {
  }
  public function manageChat(Request $r,string $id){$u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['status'=>'required|in:Open,Closed']);$c=DB::transaction(function()use($id,$d,$u){$row=DB::table('shared_chats')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$c=json_decode(Crypt::decryptString($row->payload),true);$c['status']=$d['status'];$c['updatedAt']=now()->toIso8601String();DB::table('shared_chats')->where('id',$id)->update(['status'=>$d['status'],'payload'=>Crypt::encryptString(json_encode($c)),'updated_at'=>now()]);SystemAudit::record($u,'System','Changed conversation status',$id);return $c;});return response()->json(['chat'=>$c]);}
  public function deleteChat(Request $r,string $id){$u=StaffAuth::user($r,'ADMIN');DB::table('shared_chats')->where('id',$id)->delete();SystemAudit::record($u,'System','Deleted conversation',$id);return response()->json(['deleted'=>true]);}
+ public function feedbackLink(Request $r){
+  $d=$r->validate(['token'=>'required|string|max:8192']);$claims=\App\Support\FeedbackLink::open($d['token']);
+  $row=DB::table('queues')->where('id',$claims['queueId']??'')->first();abort_unless($row,401,'This feedback link is invalid or expired.');
+  $queue=\App\Support\QueueData::read($row->portal_payload);\App\Support\FeedbackLink::claims($d['token'],$row,$queue);
+  abort_unless(\App\Support\FeedbackEligibility::eligible($queue,$row->status,(string)$row->id),409,'This transaction is not currently eligible for feedback, or feedback has already been submitted.');
+  return response()->json(['queue'=>['id'=>$row->id,'visitId'=>$queue['visitId']??null,'service'=>$queue['serviceLabel']??$queue['serviceKey']??'Service']])->header('Cache-Control','no-store, private');
+ }
  public function feedback(Request $r,string $id){
   abort_if($r->bearerToken(),403,'Only visitors may submit evaluations.');
-  $d=$r->validate(['quality'=>'required|integer|between:1,5','timeliness'=>'required|integer|between:1,5','courtesy'=>'required|integer|between:1,5','comment'=>'nullable|string|max:1000']);
-  $q=DB::transaction(function()use($r,$id,$d){
-   $row=DB::table('queues')->where('id',$id)->first();abort_unless($row,404);$q=\App\Support\QueueData::read($row->portal_payload);VisitorAccess::ownsQueue($r,$q);
-   abort_unless($row->status==='Completed',409,'Complete the service before evaluating it.');abort_if(!empty($q['pickupOfVisitId'])||!empty($q['pickupTransactionId']),409,'Please evaluate the original transaction.');
-   abort_if(config('services.appointment_lifecycle_integration',false)&&isset($q['requestStatus'])&&$q['requestStatus']!=='Completed',409,'The service transaction is not complete.');abort_if(!empty($q['pickupStatus'])&&$q['pickupStatus']!=='Claimed',409,'The service transaction is not complete.');abort_if(!empty($q['caseStatus'])&&!in_array($q['caseStatus'],['Resolved','Closed'],true),409,'The service transaction is not complete.');
-   $key=$q['assignmentKey']??(!empty($q['appointmentId'])?'appointment:'.$q['appointmentId']:'queue:'.$id);$rootId=null;
-   if(str_starts_with($key,'queue:'))$rootId=substr($key,6);
-   elseif(str_starts_with($key,'appointment:'))$rootId=DB::table('shared_appointments')->where('id',substr($key,12))->value('queue_id');
-   abort_unless($rootId,409,'The original transaction requires review.');$root=DB::table('queues')->where('id',$rootId)->lockForUpdate()->first();abort_unless($root,409,'The original transaction requires review.');$original=\App\Support\QueueData::read($root->portal_payload);
-   abort_if(!empty($original['pickupStatus'])&&$original['pickupStatus']!=='Claimed',409,'The service transaction is not complete.');abort_if(!empty($original['caseStatus'])&&!in_array($original['caseStatus'],['Resolved','Closed'],true),409,'The service transaction is not complete.');
-   abort_unless(strtolower(trim($original['email']??''))===strtolower(trim($q['email']??'')),403);abort_if(isset($original['feedback']),409,'An evaluation was already submitted for this transaction.');
-   $feedback=['quality'=>(int)$d['quality'],'timeliness'=>(int)$d['timeliness'],'courtesy'=>(int)$d['courtesy'],'rating'=>round(($d['quality']+$d['timeliness']+$d['courtesy'])/3,2),'comment'=>trim($d['comment']??''),'submittedAt'=>now()->toIso8601String(),'originalReference'=>$original['visitId']??$rootId,'service'=>$q['serviceLabel']??$q['serviceKey']??'','serviceKey'=>$q['serviceKey']??''];
-   $original['feedback']=$feedback;DB::table('queues')->where('id',$rootId)->update(['portal_payload'=>\App\Support\QueueData::write($original)]);$q['feedback']=$feedback;SystemAudit::record(null,'Feedback','Evaluation submitted',$original['visitId']??null);return $q;
-  });return response()->json(['queue'=>$q]);
+  $d=\App\Support\CsmSurvey::validate($r);$token=$r->input('feedbackToken');
+  if($token!==null)$r->validate(['feedbackToken'=>'required|string|max:8192']);
+  $queue=DB::transaction(function()use($r,$id,$d,$token){
+   $row=DB::table('queues')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$q=\App\Support\QueueData::read($row->portal_payload);
+   if(is_string($token)&&$token!=='')\App\Support\FeedbackLink::claims($token,$row,$q);else VisitorAccess::ownsQueue($r,$q);
+   abort_unless(\App\Support\FeedbackEligibility::eligible($q,$row->status,(string)$row->id),409,'This transaction is not currently eligible for feedback, or feedback has already been submitted.');
+   $rootId=\App\Support\FeedbackEligibility::rootQueueId($q,(string)$row->id);abort_unless($rootId,409,'The original transaction requires review.');
+   $root=DB::table('queues')->where('id',$rootId)->lockForUpdate()->first();abort_unless($root,409,'The original transaction requires review.');$original=\App\Support\QueueData::read($root->portal_payload);
+   abort_if(isset($original['feedback']),409,'Feedback has already been submitted for this transaction.');
+   $feedback=$d+['surveyDate'=>now('Asia/Manila')->toDateString(),'submittedAt'=>now()->toIso8601String(),'completedAt'=>$q['completedAt']??$row->completed_at,'originalReference'=>$original['visitId']??$rootId,'service'=>$q['serviceLabel']??$q['serviceKey']??'','serviceKey'=>$q['serviceKey']??''];
+   $original['feedback']=$feedback;DB::table('queues')->where('id',$rootId)->update(['portal_payload'=>\App\Support\QueueData::write($original)]);$q['feedback']=$feedback;
+   \App\Support\FeedbackRequestNotification::sync((object)['id'=>$row->id,'status'=>$row->status],$q);
+   SystemAudit::record(null,'Feedback','CSM questionnaire submitted',$original['visitId']??null);return $q;
+  });
+  return response()->json(['queue'=>\App\Support\ApplicantResponse::queue($queue)])->header('Cache-Control','no-store, private');
  }
  public function evaluationSummary(Request $r){
-  $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);$services=[];$responses=[];
+  $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);$services=[];$responses=[];$csmResponses=[];$csmTransactions=[];
   // Use one request-local catalog snapshot for privacy classification. This preserves
   // the existing fail-closed defaults without issuing a service_catalog query per visit.
-  $servicePrivacy=DB::table('service_catalog')->get(['key','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>array_key_exists('confidential',$data)?(bool)$data['confidential']:in_array($row->key,\App\Support\ServicePrivacy::DEFAULTS,true)];})->all();foreach(\App\Support\ServicePrivacy::DEFAULTS as $key)$servicePrivacy[$key]??=true;
-  foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);$f=$q['feedback']??null;if(!is_array($f)||!isset($f['quality'],$f['timeliness'],$f['courtesy']))continue;$visible=\App\Support\QueueData::forStaff($q,$actor,false,$servicePrivacy);if(!empty($visible['restricted']))continue;if((bool)($servicePrivacy[$f['serviceKey']??'']??false)&&!\App\Support\CaseAccess::canView($actor,\App\Support\CaseAccess::queueCaseId($q)))continue;$service=$f['service']??$q['serviceLabel']??'Service';$services[$service]??=['service'=>$service,'count'=>0,'quality'=>0,'timeliness'=>0,'courtesy'=>0,'average'=>0];$services[$service]['count']++;foreach(['quality','timeliness','courtesy'] as $field)$services[$service][$field]+=$f[$field];$services[$service]['average']+=$f['rating'];$responses[]=array_intersect_key($f,array_flip(['originalReference','service','quality','timeliness','courtesy','rating','comment','submittedAt']));}
+  $serviceMeta=DB::table('service_catalog')->get(['key','label','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>['label'=>$row->label,'confidential'=>array_key_exists('confidential',$data)?(bool)$data['confidential']:in_array($row->key,\App\Support\ServicePrivacy::DEFAULTS,true)]];})->all();
+  foreach(\App\Support\ServicePrivacy::DEFAULTS as $key)$serviceMeta[$key]??=['label'=>$key,'confidential'=>true];
+  $servicePrivacy=array_map(static fn($meta)=>(bool)$meta['confidential'],$serviceMeta);
+  $isConfidential=static fn($key)=>(bool)($servicePrivacy[(string)$key]??in_array($key,\App\Support\ServicePrivacy::DEFAULTS,true));
+  $csmServices=[];foreach($serviceMeta as $key=>$meta)if(empty($meta['confidential']))$csmServices[]=['serviceKey'=>$key,'service'=>$meta['label']?:$key];
+  $seenCsmTransactions=[];
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){
+   $q=\App\Support\QueueData::read($row->portal_payload);$f=$q['feedback']??null;
+   if(\App\Support\FeedbackEligibility::csmReportable($q,$row->status,(string)$row->id)&&!$isConfidential($q['serviceKey']??'')){
+    $rootId=\App\Support\FeedbackEligibility::rootQueueId($q,(string)$row->id);
+    if($rootId&&!isset($seenCsmTransactions[$rootId])){$seenCsmTransactions[$rootId]=true;$serviceKey=(string)($q['serviceKey']??'');$csmTransactions[]=['serviceKey'=>$serviceKey,'service'=>$q['serviceLabel']??$serviceKey,'completedAt'=>$q['completedAt']??$row->completed_at];}
+   }
+   if(!is_array($f))continue;
+   $visible=\App\Support\QueueData::forStaff($q,$actor,false,$servicePrivacy);if(!empty($visible['restricted']))continue;
+   $serviceKey=(string)($f['serviceKey']??$q['serviceKey']??'');if((bool)($servicePrivacy[$serviceKey]??false)&&!\App\Support\CaseAccess::canView($actor,\App\Support\CaseAccess::queueCaseId($q)))continue;
+   $service=$f['service']??$q['serviceLabel']??'Service';
+   if(($f['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION){
+    $csmResponses[]=['reference'=>$f['originalReference']??null,'service'=>$service,'serviceKey'=>$serviceKey,'completedAt'=>$f['completedAt']??$q['completedAt']??$row->completed_at,'submittedAt'=>$f['submittedAt']??null,'clientType'=>$f['clientType']??null,'sex'=>$f['sex']??null,'age'=>$f['age']??null,'region'=>$f['region']??null,'cc1'=>$f['cc1']??null,'cc2'=>$f['cc2']??null,'cc3'=>$f['cc3']??null,'sqd'=>$f['sqd']??[],'suggestions'=>$f['suggestions']??null];
+    continue;
+   }
+   if(!isset($f['quality'],$f['timeliness'],$f['courtesy']))continue;
+   $services[$service]??=['service'=>$service,'count'=>0,'quality'=>0,'timeliness'=>0,'courtesy'=>0,'average'=>0];$services[$service]['count']++;foreach(['quality','timeliness','courtesy'] as $field)$services[$service][$field]+=$f[$field];$services[$service]['average']+=$f['rating'];$responses[]=array_intersect_key($f,array_flip(['originalReference','service','quality','timeliness','courtesy','rating','comment','submittedAt']));
+  }
   foreach($services as &$service)foreach(['quality','timeliness','courtesy','average'] as $field)$service[$field]=round($service[$field]/$service['count'],2);unset($service);
-  return response()->json(['services'=>array_values($services),'responses'=>$responses])->header('Cache-Control','no-store, private');
+  return response()->json(['services'=>array_values($services),'responses'=>$responses,'csmResponses'=>$csmResponses,'csmTransactions'=>$csmTransactions,'csmServices'=>$csmServices])->header('Cache-Control','no-store, private');
  }
  private function feedbackSummary():array {
   $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$completed=0;$withComment=0;$sum=0;$satisfied=0;
   foreach(DB::table('queues')->where('status','Completed')->get() as $row){
-   $completed++;$q=\App\Support\QueueData::read($row->portal_payload);if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
+   $q=\App\Support\QueueData::read($row->portal_payload);if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)continue;$completed++;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
    if(!is_numeric($rating)||$rating<1||$rating>5)continue;
    $counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;if(trim($q['feedback']['comment']??'')!=='')$withComment++;
   }
   $responses=array_sum($counts);
   return ['responses'=>$responses,'completed'=>$completed,'average'=>$responses?$sum/$responses:null,'satisfactionPercent'=>$responses?(int)round($satisfied/$responses*100):null,'responseRate'=>$completed?(int)round($responses/$completed*100):null,'withComment'=>$withComment,'distribution'=>array_map(fn($rating)=>['rating'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])];
+ }
+ private function csmSummary():array {
+  $responses=[];$transactions=[];$servicePrivacy=DB::table('service_catalog')->get(['key','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>array_key_exists('confidential',$data)?(bool)$data['confidential']:in_array($row->key,\App\Support\ServicePrivacy::DEFAULTS,true)];})->all();foreach(\App\Support\ServicePrivacy::DEFAULTS as $key)$servicePrivacy[$key]??=true;
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){
+   $q=\App\Support\QueueData::read($row->portal_payload);$key=(string)($q['serviceKey']??'');
+   if((bool)($servicePrivacy[$key]??in_array($key,\App\Support\ServicePrivacy::DEFAULTS,true)))continue;
+   if(\App\Support\FeedbackEligibility::csmReportable($q,$row->status,(string)$row->id)){$rootId=\App\Support\FeedbackEligibility::rootQueueId($q,(string)$row->id);if($rootId&&!isset($transactions[$rootId]))$transactions[$rootId]=['serviceKey'=>$key,'service'=>$q['serviceLabel']??$key];}
+   if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)$responses[]=['feedback'=>$q['feedback']];
+  }
+  return \App\Support\CsmSurvey::summary($responses,$transactions);
  }
  public function publicFeedback(){
   $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$sum=0;$satisfied=0;

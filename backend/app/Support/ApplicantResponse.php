@@ -21,7 +21,7 @@ final class ApplicantResponse
         'cancelledAt','scheduledAt','queueEnteredAt','visitorType','guestClass','isSenior','isPWD','name',
         'serviceKey','serviceLabel','source','requestStatus','transactionStatus','requestStatusReason','missingRequirements','requirementsSnapshot',
         'possibleDuplicate','appointmentId','appointmentProgress','appointment','returnPlan','closureReason',
-        'pickupOfVisitId','pickupStatus','pickupProgress','deliveryFormat','deliveryFormatUpdatedAt',
+        'pickupOfVisitId','pickupStatus','pickupProgress','deliveryFormat','deliveryFormatUpdatedAt','documentOutputSnapshot',
         'digitalDeliveryStatus','digitalDeliveryQueuedAt','digitalDeliverySentAt','digitalDeliveryFailedAt',
         'digitalDeliveryReviewAt','pickupTransactionId','feedback','evaluationEligible','caseStatus',
         'followUpTask','followUpTasks','serviceHistory','processingDeadline','shared'
@@ -80,12 +80,22 @@ final class ApplicantResponse
             if (array_key_exists('original', $progress)) $safe['pickupProgress']['original'] = $project($progress['original']);
             if (array_key_exists('pickup', $progress)) $safe['pickupProgress']['pickup'] = $project($progress['pickup']);
         }
-        if (is_array($record['feedback'] ?? null)) $safe['feedback'] = array_intersect_key($record['feedback'], array_flip(['rating','comment','service','serviceKey','originalReference']));
+        if (is_array($record['feedback'] ?? null) && ($record['feedback']['questionnaireVersion'] ?? null) === \App\Support\CsmSurvey::VERSION) {
+            // A visitor can confirm submission, but survey answers and profile details
+            // are returned only to authorized staff reporting endpoints.
+            $safe['feedback'] = array_intersect_key($record['feedback'], array_flip(['submittedAt','questionnaireVersion']));
+        } elseif (is_array($record['feedback'] ?? null)) {
+            $safe['feedback'] = array_intersect_key($record['feedback'], array_flip(['rating','comment','service','serviceKey','originalReference']));
+        }
         if (is_array($record['processingDeadline'] ?? null)) $safe['processingDeadline'] = self::processingDeadline($record['processingDeadline']);
         return $safe;
     }
 
-    public static function service(array $service): array
+    /**
+     * @param array|null $currentCharter The current, officially verified Citizen's Charter
+     *        document (ArtaReadiness::charterStatus()['document'] when ready), or null.
+     */
+    public static function service(array $service, ?array $currentCharter = null): array
     {
         $safe = array_intersect_key($service, array_flip(['key','label','desc','icon','announcement','requirements','walkinRequirements','appointmentRequirements','templates','examples']));
         $arta = $service['arta'] ?? null;
@@ -98,8 +108,28 @@ final class ApplicantResponse
             || !in_array($arta['classification'] ?? null, ['Simple','Complex','Highly Technical'], true)
             || !is_numeric($arta['processingTime'] ?? null) || (int)$arta['processingTime'] < 1
             || !in_array($arta['processingUnit'] ?? null, ['Minutes','Hours','Working Days'], true)) return $safe;
-        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','processingTime','processingUnit','charterReference','effectiveDate','procedures','fees']));
+        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
+        $document = self::publicCharterDocument($arta['charterDocumentSnapshot'] ?? null, $currentCharter);
+        if ($document) $safe['arta']['charterDocument'] = $document;
         return $safe;
+    }
+
+    /**
+     * Public Citizen's Charter details are returned only when the document the service
+     * was verified against is still the current, officially verified charter.
+     */
+    private static function publicCharterDocument(mixed $snapshot, ?array $currentCharter): ?array
+    {
+        if (!is_array($snapshot) || !$currentCharter || !ArtaReadiness::charterSnapshotMatches($snapshot, $currentCharter)) return null;
+        $document = [];
+        foreach (['documentTitle','edition','effectiveDate'] as $field) {
+            if (is_string($snapshot[$field] ?? null) && trim($snapshot[$field]) !== '') $document[$field] = trim($snapshot[$field]);
+        }
+        $url = is_string($snapshot['officialUrl'] ?? null) ? trim($snapshot['officialUrl']) : '';
+        if ($url !== '' && filter_var($url, FILTER_VALIDATE_URL) && in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['https','http'], true)) {
+            $document['officialUrl'] = $url;
+        }
+        return $document ?: null;
     }
 
     private static function followUpTask(array $task): array

@@ -49,7 +49,8 @@ class SendVisitNotifications extends Command
             try {
                 $message=\App\Support\PrivateNotification::read($row);
                 $actionLink=null;
-                $message['subject']=match($row->kind){'admin-credentials'=>'Your UniServe Admin Account','arta-extension'=>'Processing-period extension notice','arta-extension-effective'=>'Updated service-processing deadline','arta-suspension'=>'Processing interruption notice','service-disapproved'=>'Service request disapproved','calendar-change'=>'Appointment needs rescheduling','cancelled'=>'Appointment cancelled','appointment-declined'=>'Appointment declined','request-compliance'=>'Action required: request awaiting compliance','reminder'=>'Appointment reminder','rescheduled'=>'Appointment rescheduled','request-expired'=>'Appointment request needs rescheduling','request-received'=>'Appointment request received','document-correction'=>'Document correction required','follow-up-task'=>'Follow-up action updated','follow-up-reminder'=>'Follow-up action reminder','document-ready'=>'Document ready - choose delivery','pickup-ready'=>'Hard copy ready for pickup','feedback-required'=>'Feedback requested','no-show'=>'Missed appointment - request a new schedule','no-show-corrected'=>'Missed appointment record corrected','walkin-ticket'=>'Your walk-in ticket pass','appointment-ticket'=>(str_contains($message['body'],'Status: Pending confirmation')||str_contains($message['body'],'This is not a confirmed appointment'))?'Appointment request pass':'Your appointment ticket pass',default=>'Appointment confirmation'};
+                $pendingTicket=str_contains(mb_strtolower($message['body']),'status: pending confirmation')||str_contains(mb_strtolower($message['body']),'this is not a confirmed appointment');
+                $message['subject']=match($row->kind){'admin-credentials'=>'Your UniServe Admin Account','arta-extension'=>'Processing-period extension notice','arta-extension-effective'=>'Updated service-processing deadline','arta-suspension'=>'Processing interruption notice','service-disapproved'=>'Service request disapproved','calendar-change'=>'Appointment needs rescheduling','cancelled'=>'Appointment cancelled','appointment-declined'=>'Appointment declined','request-compliance'=>'Action required: request awaiting compliance','reminder'=>'Appointment reminder','rescheduled'=>'Appointment Ticket Pass','confirmation'=>'Appointment Ticket Pass','request-expired'=>'Appointment request needs rescheduling','request-received'=>'Appointment request received','document-correction'=>'Document correction required','follow-up-task'=>'Follow-up action updated','follow-up-reminder'=>'Follow-up action reminder','document-ready'=>'Document ready - choose delivery','pickup-ready'=>'Hard copy ready for pickup','feedback-required'=>'Feedback requested','no-show'=>'Missed appointment - request a new schedule','no-show-corrected'=>'Missed appointment record corrected','walkin-ticket'=>'Walk-in Ticket Pass','appointment-ticket'=>$pendingTicket?'Appointment Request Pass':'Appointment Ticket Pass',default=>'Appointment confirmation'};
                 if($row->kind==='admin-credentials'){
                     $account=DB::table('staff_users')->where('id',$row->visit_id)->where('role','ADMIN')->first();
                     $valid=$account&&$account->is_active&&!empty($account->is_temporary_password)&&!empty($account->temporary_password_expires_at)
@@ -78,8 +79,16 @@ class SendVisitNotifications extends Command
                 if($row->kind==='feedback-required'){
                     $queue=DB::table('queues')->where('visit_id',$row->visit_id)->first();
                     $visit=$queue?\App\Support\QueueData::read($queue->portal_payload):[];
-                    if(!$queue||$queue->status!=='Completed'||!empty($visit['feedback'])){DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>'superseded','updated_at'=>now()]);continue;}
-                    $message['body']="Your visit is complete. Please open Visit History in UniServe and share your feedback about your visit.\n\nVisit ID: ".$row->visit_id;
+                    if(!$queue||!\App\Support\FeedbackEligibility::eligible($visit,$queue->status,(string)$queue->id)){
+                        DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>'superseded','updated_at'=>now()]);continue;
+                    }
+                    $feedbackToken=\App\Support\FeedbackLink::issue((string)$queue->id,$visit);
+                    $feedbackUrl=\App\Support\FeedbackLink::visitorUrl($feedbackToken);
+                    if(!$feedbackUrl){
+                        DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>'failed','last_error'=>'The visitor feedback URL is not configured.','updated_at'=>now()]);continue;
+                    }
+                    $message['body']="You may share feedback about your completed service transaction. Participation is voluntary. Personal information shared will be kept confidential, and you may choose not to answer the form.\n\nService: ".($visit['serviceLabel']??$visit['serviceKey']??'Service')."\nVisit ID: ".$row->visit_id."\n\nYour feedback link expires in ".(int)config('feedback.email_link_days',7)." days.\n\nOffice of Student Services";
+                    $actionLink=['label'=>'Share Feedback','url'=>$feedbackUrl];
                 }
                 if(in_array($row->kind,['document-ready','pickup-ready'])){
                     $queue=DB::table('queues')->where('visit_id',$row->visit_id)->first();

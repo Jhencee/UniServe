@@ -11,7 +11,7 @@ beforeEach(function(){
 });
 afterEach(function(){foreach(['service_catalog','notification_outbox','system_audit','staff_users'] as $t)Schema::dropIfExists($t);});
 function artaHeaders($id){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];}
-function artaInput(){return ['classification'=>'Simple','processingTime'=>3,'processingUnit'=>'Working Days','charterReference'=>'Approved Charter, page 1','effectiveDate'=>now('Asia/Manila')->subDay()->toDateString(),'standardsVerified'=>true,'procedures'=>'Submit ID','fees'=>'None','personnel'=>'Staff'];}
+function artaInput(){return ['classification'=>'Simple','transactionType'=>'G2C','processingTime'=>3,'processingUnit'=>'Working Days','charterReference'=>'Approved Charter, page 1','effectiveDate'=>now('Asia/Manila')->subDay()->toDateString(),'standardsVerified'=>true,'procedures'=>'Submit ID','fees'=>'None','personnel'=>'Staff'];}
 it('rejects service-level edits to statutory extension rules and preserves existing snapshots',function(){
  $d=artaInput();$d['extensionRules']=['verified'=>true,'enabled'=>true,'charterReference'=>'Synthetic test charter','purpose'=>'synthetic_test','noticeMode'=>'signed'];
  $this->putJson('/api/services/test/arta',$d,artaHeaders('staff'))->assertForbidden();$this->putJson('/api/services/test/arta',$d,artaHeaders('head'))->assertUnprocessable();
@@ -66,10 +66,16 @@ it('validates changed structured procedure steps and safe totals without requiri
   ['procedure'=>'Release','personnel'=>'Records Officer','duration'=>1,'unit'=>'Working Days'],
  ]);
  $this->putJson('/api/services/test/arta',$d,$h)->assertOk(); // Total is 2; prescribed maximum is 3.
+ // Steps may use a different unit than the prescribed period; no unit conversion is applied.
+ $d['procedures']=$prefix.json_encode([
+  ['procedure'=>'Review','personnel'=>'Registrar','duration'=>30,'unit'=>'Minutes'],
+  ['procedure'=>'Approval','personnel'=>'Director','duration'=>2,'unit'=>'Hours'],
+  ['procedure'=>'Release','personnel'=>'Records Officer','duration'=>1,'unit'=>'Working Days'],
+ ]);
+ $this->putJson('/api/services/test/arta',$d,$h)->assertOk();
  foreach([
   [['procedure'=>'Review','personnel'=>'Registrar','duration'=>-1,'unit'=>'Working Days']],
   [['procedure'=>'Review','personnel'=>'Registrar','duration'=>1.5,'unit'=>'Working Days']],
-  [['procedure'=>'Review','personnel'=>'Registrar','duration'=>1,'unit'=>'Hours']],
   [['procedure'=>'Review','personnel'=>'Registrar','duration'=>9007199254740991,'unit'=>'Working Days'],['procedure'=>'Release','personnel'=>'Officer','duration'=>1,'unit'=>'Working Days']],
   [['procedure'=>'Review','personnel'=>'Registrar','duration'=>1,'unit'=>'Working Days','extra'=>'value']],
  ] as $steps){
@@ -147,4 +153,33 @@ it('checks working-day limits and marks hour and minute comparisons unverified',
   foreach(['Hours','Minutes'] as $unit){$d['processingUnit']=$unit;$d['processingTime']=9999;$this->putJson('/api/services/test/arta',$d,$h)->assertOk()->assertJsonPath('limitComparison','requires_policy_confirmation');}
  }
 });
-
+it('requires a type of transaction only when verifying service standards',function(){
+ $h=artaHeaders('head');$d=artaInput();unset($d['transactionType']);
+ $this->putJson('/api/services/test/arta',$d,$h)->assertUnprocessable();
+ expect(json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta']??null)->toBeNull();
+ $d['standardsVerified']=false;$this->putJson('/api/services/test/arta',$d,$h)->assertOk();
+ expect(json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta']['standardsVerified'])->toBeFalse();
+ $d=artaInput();$d['transactionType']='B2B';$this->putJson('/api/services/test/arta',$d,$h)->assertUnprocessable();
+});
+it('saves document output without changing verification and rejects unknown values',function(){
+ $h=artaHeaders('head');$d=artaInput();$this->putJson('/api/services/test/arta',$d,$h)->assertOk();
+ $before=json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta'];
+ expect(\App\Support\DocumentOutput::forService('test'))->toBe('not_confirmed');
+ $d['documentOutput']='physical';$this->putJson('/api/services/test/arta',$d,$h)->assertOk();
+ $after=json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta'];
+ expect($after['documentOutput'])->toBe('physical')->and($after['standardsVerified']??null)->toBe($before['standardsVerified']??null)->and($after['standardsVerifiedAt']??null)->toBe($before['standardsVerifiedAt']??null);
+ expect(\App\Support\DocumentOutput::forService('test'))->toBe('physical');
+ $d['documentOutput']='email';$this->putJson('/api/services/test/arta',$d,$h)->assertUnprocessable();
+});
+it('lets services verified before the type rule save operational settings but not changed standards',function(){
+ $h=artaHeaders('head');$d=artaInput();$this->putJson('/api/services/test/arta',$d,$h)->assertOk();
+ $catalog=json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true);
+ if(($catalog['arta']['standardsVerified']??false)!==true)return; // Verification is unavailable in local mock mode.
+ unset($catalog['arta']['transactionType']);DB::table('service_catalog')->where('key','test')->update(['payload'=>json_encode($catalog)]);
+ $verifiedAt=$catalog['arta']['standardsVerifiedAt'];unset($d['transactionType']);
+ $d['documentOutput']='digital';$this->putJson('/api/services/test/arta',$d,$h)->assertOk();
+ $saved=json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta'];
+ expect($saved['documentOutput'])->toBe('digital')->and($saved['standardsVerified'])->toBeTrue()->and($saved['standardsVerifiedAt'])->toBe($verifiedAt);
+ $d['processingTime']=2;$this->putJson('/api/services/test/arta',$d,$h)->assertUnprocessable();
+ expect(json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta']['processingTime'])->toBe(3);
+});

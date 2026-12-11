@@ -1,5 +1,6 @@
 /* Common controls use the existing UniServe theme tokens. */
 .field input[type="checkbox"] { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); flex-shrink:0; }
+.field input[type="radio"] { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); flex-shrink:0; }
 .service-file-add { display:inline-flex; align-items:center; justify-content:flex-start; gap:7px; min-height:36px; padding:6px 0; border:0; border-radius:0; background:transparent; color:var(--accent); box-shadow:none; font:inherit; font-size:.78rem; font-weight:600; line-height:1.4; cursor:pointer; }
 .service-file-add:hover,.service-file-add:focus { border:0; background:transparent; color:var(--accent-strong); box-shadow:none; }
 .service-file-add:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:3px; }
@@ -25,7 +26,7 @@
 :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .ux-calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; margin:12px 0; }
 .ux-calendar-grid > span { text-align:center; font-size:.75rem; color:var(--text-soft); padding:6px; }
-.ux-calendar-day { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); padding:6px 3px; font:inherit; cursor:pointer; min-height:46px; }
+.ux-calendar-day { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); padding:6px 3px; font:inherit; cursor:pointer; min-height:46px; transition:background .15s,border-color .15s,color .15s,transform .15s; }
 .ux-calendar-day small { display:block; font-size:.63rem; margin-top:4px; }
 .ux-calendar-day:disabled { cursor:default; }
 .ux-calendar-day.open { background:var(--ok-bg); color:var(--ok); border-color:var(--ok); }
@@ -34,7 +35,8 @@
 .ux-calendar-day.special { border-style:dashed; }
 .ux-calendar-day.past { opacity:.65; }
 .ux-calendar-day.today { box-shadow:inset 0 0 0 1px currentColor; font-weight:700; }
-.ux-calendar-day:not(:disabled):hover { box-shadow:inset 0 0 0 1px currentColor; }
+.ux-calendar-day:not(:disabled):hover { box-shadow:inset 0 0 0 1px currentColor; transform:translateY(-1px); }
+.ux-calendar-day:not(:disabled):active { transform:none; }
 .ux-calendar-toolbar .btn { width:36px; height:36px; min-height:36px; padding:0; font-size:1.4rem; flex-shrink:0; }
 .ux-calendar-toolbar h3 { font-size:1.1rem; text-align:center; }
 .ux-calendar-legend { display:flex; flex-wrap:wrap; gap:8px 16px; margin:14px 0 8px; font-size:.72rem; color:var(--text-soft); }
@@ -70,6 +72,28 @@
 .ux-audit input,.ux-audit select { min-width:0; }
 @media(max-width:600px) { .hero-actions .btn { flex:1 1 100%; } .modal-foot { flex-wrap:wrap; } .modal-foot .btn { min-height:44px; } .ux-hour-row { grid-template-columns:65px minmax(0,1fr) 28px; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
+
+/* Shared accessible single-select control used in staff dialogs and filter panels. */
+.ux-select { position:relative; display:block; width:100%; min-width:0; }
+.ux-select[hidden] { display:none !important; }
+.ux-select-native { position:absolute !important; width:1px !important; height:1px !important; min-height:0 !important; margin:-1px !important; padding:0 !important; overflow:hidden !important; clip:rect(0,0,0,0) !important; clip-path:inset(50%) !important; white-space:nowrap !important; border:0 !important; opacity:0 !important; pointer-events:none !important; }
+.ux-select-trigger { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-width:0; min-height:40px; padding:8px 11px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); font:inherit; font-size:.8rem; line-height:1.45; text-align:left; cursor:pointer; transition:border-color .15s,background .15s,color .15s; }
+.ux-select-trigger:hover:not(:disabled) { border-color:var(--text-soft); background:var(--surface-2); }
+.ux-select-trigger:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; }
+.ux-select-trigger:disabled { color:var(--text-soft); cursor:not-allowed; opacity:.78; }
+.ux-select-trigger.is-loading .ux-select-value { color:var(--text-soft); }
+.ux-select-trigger[aria-invalid="true"] { border-color:var(--danger); }
+.ux-select-value { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ux-select-trigger svg { flex:0 0 16px; color:var(--text-soft); transition:transform .15s; }
+.ux-select-trigger[aria-expanded="true"] svg { transform:rotate(180deg); }
+.ux-select-list { box-sizing:border-box; z-index:30000; display:grid; gap:2px; padding:4px; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); box-shadow:0 8px 24px rgb(20 20 20 / 16%); }
+.ux-select-list[hidden] { display:none; }
+.ux-select-option { min-height:36px; display:flex; align-items:center; padding:8px 10px; border-radius:4px; color:var(--text); font-size:.78rem; line-height:1.4; cursor:pointer; }
+.ux-select-option:hover,.ux-select-option.is-active,.ux-select-option[aria-selected="true"] { background:color-mix(in srgb,var(--accent) 8%,var(--surface)); color:var(--accent-strong); }
+.ux-select-option.is-disabled,.ux-select-option[aria-disabled="true"] { color:var(--text-soft); opacity:.62; cursor:not-allowed; }
+.ux-select-option:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:-2px; }
+.staff-filter-fields .ux-select { width:100%; min-width:0; }
+@media(prefers-reduced-motion:reduce) { .ux-select-trigger,.ux-select-trigger svg { transition:none; } }
 
 /* Shared loading and connection states used by all UniServe portals. */
 .ux-visually-hidden { position:absolute!important; width:1px!important; height:1px!important; padding:0!important; margin:-1px!important; overflow:hidden!important; clip:rect(0,0,0,0)!important; white-space:nowrap!important; border:0!important; }
@@ -171,7 +195,45 @@
 .office-calendar-modal .ux-calendar-day.today { color:var(--accent); border-color:var(--accent); box-shadow:none; }
 .office-calendar-modal .ux-calendar-day:not(:disabled):hover { background:var(--surface-2); box-shadow:none; border-color:var(--accent); }
 .office-calendar-modal .ux-calendar-note { font-size:.78rem; line-height:1.5; }
+.ux-calendar-popover { position:fixed; z-index:55; box-sizing:border-box; max-height:calc(100dvh - 24px); overflow-y:auto; padding:16px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface); color:var(--text); box-shadow:var(--shadow,0 14px 38px rgba(0,0,0,.2)); }
 @media(max-width:480px) { .office-calendar-modal .ux-calendar-day { min-height:48px; padding:6px 1px; } }
+
+/* Shared date/time inputs use the same trigger treatment as appointment scheduling. */
+.ux-date-time-control { position:relative; display:block; width:100%; min-width:0; }
+.ux-date-time-native { position:absolute !important; inset:auto auto 0 0 !important; width:1px !important; height:1px !important; min-height:0 !important; padding:0 !important; margin:0 !important; opacity:0 !important; pointer-events:none !important; clip-path:inset(50%) !important; overflow:hidden !important; }
+.ux-date-time-trigger { width:100%; min-width:0; }
+.ux-date-time-trigger[aria-invalid="true"] { border-color:var(--danger,#b42318); box-shadow:0 0 0 2px color-mix(in srgb,var(--danger,#b42318) 12%,transparent); }
+.ux-date-time-trigger .ux-date-time-value { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ux-date-time-trigger:disabled { color:var(--text-soft); background:var(--surface-2); cursor:not-allowed; opacity:.78; }
+/* Time triggers mirror the custom select (Schedule Appointment time dropdown). */
+.ux-time-trigger svg { flex:0 0 16px; transition:transform .15s; }
+.ux-time-trigger[aria-expanded="true"] svg { transform:rotate(180deg); }
+.ux-date-time-trigger[aria-expanded="true"] { border-color:var(--text-soft); }
+/* Popover visuals follow the Schedule Appointment calendar (ux-calendar-popover). */
+.ux-date-time-popover { position:fixed; z-index:10010; box-sizing:border-box; max-height:calc(100dvh - 24px); overflow-y:auto; padding:14px; border:1px solid var(--border); border-radius:var(--radius-lg,10px); background:var(--surface); color:var(--text); box-shadow:var(--shadow,0 14px 38px rgba(0,0,0,.2)); font-family:var(--font-body); }
+.ux-date-time-popover .ux-date-picker-month { display:flex; align-items:center; gap:4px; margin-bottom:10px; }
+.ux-date-time-popover .ux-date-picker-month strong { flex:1 1 auto; min-width:0; color:var(--text); font-size:.86rem; font-weight:600; text-align:center; }
+.ux-date-time-popover .ux-date-picker-nav { display:inline-flex; flex:0 0 30px; align-items:center; justify-content:center; width:30px; height:30px; padding:0; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text); cursor:pointer; transition:background .15s,border-color .15s; }
+.ux-date-time-popover .ux-date-picker-nav:hover { border-color:var(--text-soft); background:var(--surface-2); }
+.ux-date-time-popover .ux-date-picker-nav:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:1px; }
+.ux-date-time-popover .ux-date-picker-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; }
+.ux-date-time-popover .ux-date-picker-weekday { display:grid; min-height:26px; place-items:center; color:var(--text-soft); font-size:.66rem; font-weight:600; }
+.ux-date-time-popover .ux-date-picker-day { display:grid; min-width:0; min-height:34px; place-items:center; padding:2px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-size:.76rem; cursor:pointer; transition:background .15s,border-color .15s; }
+.ux-date-time-popover .ux-date-picker-number { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50%; }
+.ux-date-time-popover .ux-date-picker-day:hover:not(:disabled) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 6%,var(--surface)); }
+.ux-date-time-popover .ux-date-picker-day.is-today:not(.is-selected) .ux-date-picker-number { box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent-strong,var(--accent)); font-weight:600; }
+.ux-date-time-popover .ux-date-picker-day.is-selected { border-color:var(--accent); background:var(--accent); color:#fff; font-weight:600; }
+.ux-date-time-popover .ux-date-picker-day:disabled { color:var(--text-soft); background:color-mix(in srgb,var(--text-soft) 8%,var(--surface)); opacity:.6; cursor:not-allowed; }
+.ux-date-time-popover .ux-date-picker-day:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:1px; }
+.ux-date-time-popover .ux-date-picker-time { margin-top:12px; padding-top:10px; border-top:1px solid var(--border); }
+.ux-date-time-popover-time .ux-date-picker-time { margin-top:0; padding-top:0; border-top:0; }
+.ux-date-time-popover .ux-date-picker-time-label { display:block; margin-bottom:6px; color:var(--text-soft); font-size:.7rem; font-weight:500; }
+.ux-date-time-popover .ux-date-picker-time-fields { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) minmax(0,1fr); align-items:center; gap:6px; }
+.ux-date-time-popover .ux-date-picker-time-fields > span { color:var(--text-soft); }
+.ux-date-time-popover .ux-select-trigger { min-height:36px; padding:6px 9px; }
+html[data-theme="dark"] .ux-date-time-popover { color-scheme:dark; }
+@media(max-width:420px) { .ux-date-time-popover { padding:10px; } .ux-date-time-popover .ux-date-picker-day { min-height:32px; } }
+@media(prefers-reduced-motion:reduce) { .ux-time-trigger svg,.ux-date-time-popover .ux-date-picker-nav,.ux-date-time-popover .ux-date-picker-day { transition:none; } }
 
 /* Date indicators mirror the office calendar legend. */
 .office-calendar-modal .ux-calendar-day small::before { content:""; display:inline-block; width:5px; height:5px; border-radius:50%; margin-right:4px; vertical-align:middle; }

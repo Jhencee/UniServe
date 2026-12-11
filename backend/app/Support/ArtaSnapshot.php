@@ -43,6 +43,16 @@ final class ArtaSnapshot {
    $rawVersions=is_array($calendarPayload)?($calendarPayload['artaCalendars']??[]):[];
    if(is_array($rawVersions)&&!array_filter($rawVersions,fn($version)=>!is_array($version)))$calendar=PhilippineHolidayCalendar::applyToArtaVersions($rawVersions);
   }
+  // Preserve the service procedure and public charter reference as configured at intake.
+  // Informational only: deadlines continue to use the prescribed processing period above.
+  // Copied forward with the snapshot, so later catalog edits never rewrite history.
+  $snapshot['procedureSnapshotVersion']=1;
+  $snapshot['transactionType']=in_array($a['transactionType']??null,['G2C','G2B','G2G'],true)?$a['transactionType']:null;
+  foreach(['procedures'=>5000,'fees'=>2000,'personnel'=>2000,'charterPageReference'=>300] as $field=>$max){
+   $value=$a[$field]??'';
+   $snapshot[$field]=is_string($value)?mb_substr($value,0,$max):'';
+  }
+  $snapshot['charterDocument']=array_intersect_key(is_array($document)?$document:[],array_flip(['documentTitle','edition','effectiveDate','officialUrl']));
   $snapshot['readinessVersion']=2;
   $snapshot['institutionalDataSource']=$localMock?'local_mock':'official';
   $snapshot['citizenCharterVerified']=$charterVerified;

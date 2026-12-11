@@ -3188,6 +3188,84 @@ html[data-theme="dark"] .chx-msgs .bubble.staff .ts {
 .visitor-service-status > p + p { margin-top:6px; }
 .queue-record .visit-next-step, .queue-record .visitor-service-status { margin-top:10px; padding-top:10px; }
 .queue-record .visit-next-step > p, .queue-record .visitor-service-status > p { margin-top:4px; padding:0; border:0; font-size:.76rem; line-height:1.5; }
+.queue-record .feedback-action { display:inline-flex; width:auto; min-height:36px; align-items:center; justify-content:center; gap:7px; margin-top:12px; padding:8px 12px; font-size:.76rem; transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease; }
+.queue-record .feedback-action:hover { transform:translateY(-1px); box-shadow:0 3px 9px rgba(64,24,24,.14); }
+.queue-record .feedback-action:active { transform:translateY(0); }
+.queue-record .feedback-action svg { flex:0 0 auto; }
+.queue-record .feedback-acknowledgement { display:flex; align-items:center; gap:8px; margin:10px 0 0; color:var(--ok); font-size:.76rem; line-height:1.45; }
+.queue-record .feedback-acknowledgement svg { flex:0 0 auto; }
+#activeModal:has(.feedback-modal-form) > .modal { max-width:640px; }
+#activeModal:has(.feedback-modal-form) .modal-body { padding-top:18px; padding-bottom:20px; }
+.feedback-modal-form h4 { margin:0 0 6px; color:var(--text); font-size:.9rem; font-weight:600; }
+.feedback-modal-form .fb-card-sub { margin:0 0 12px; }
+.feedback-modal-form .btn { width:auto; min-height:38px; align-self:flex-end; padding:8px 14px; font-size:.78rem; }
+.feedback-modal-form { display:grid; gap:0; }
+.feedback-modal-form h5 { margin:18px 0 8px; color:var(--text); font-size:.82rem; font-weight:600; }
+.feedback-modal-form .csm-field { min-width:0; margin:9px 0; }
+.feedback-modal-form .csm-field label { display:block; margin:0 0 6px; font-size:.76rem; line-height:1.45; font-weight:500; }
+.feedback-modal-form .csm-field input,
+.feedback-modal-form .csm-field select,
+.feedback-modal-form .csm-field textarea { width:100%; min-width:0; }
+.feedback-modal-form .csm-field select:disabled { color:var(--text-soft); opacity:.8; }
+.feedback-modal-form .csm-context { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 14px; padding:10px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); font-size:.76rem; }
+.feedback-modal-form .csm-context span { color:var(--text-soft); }
+.feedback-modal-form .csm-context strong { min-width:0; font-weight:500; overflow-wrap:anywhere; }
+.feedback-modal-form .csm-demographics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }
+.feedback-modal-form .fb-card-sub { line-height:1.55; }
+.feedback-modal-form .csm-instruction { margin:0 0 8px; font-size:.7rem; }
+.feedback-modal-form .btn { justify-self:end; margin-top:12px; }
+@media(max-width:520px) {
+ .queue-record .feedback-action { min-height:44px; }
+ .feedback-modal-form .csm-demographics { grid-template-columns:minmax(0,1fr); }
+}
+/* Compact, accessible three-step CSM questionnaire. */
+#activeModal:has(.feedback-modal-form) > .modal { display:flex; flex-direction:column; max-height:90vh; overflow:hidden; }
+#activeModal:has(.feedback-modal-form) .modal-head { flex:0 0 auto; }
+#activeModal:has(.feedback-modal-form) .modal-body { min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.feedback-modal-form [hidden] { display:none !important; }
+.feedback-modal-form .csm-intro h4 { margin-bottom:5px; }
+.feedback-modal-form .csm-intro .fb-card-sub { margin-bottom:13px; }
+.feedback-modal-form .csm-step-progress { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 14px; padding:0 0 10px; border-bottom:1px solid var(--border); color:var(--text-soft); font-size:.73rem; }
+.feedback-modal-form .csm-step-progress-label { color:var(--text); font-weight:500; }
+.feedback-modal-form .csm-step-progress-track { display:flex; align-items:center; gap:5px; }
+.feedback-modal-form .csm-step-progress-track span { width:18px; height:4px; border-radius:999px; background:var(--border); transition:background-color .16s ease; }
+.feedback-modal-form .csm-step-progress-track span.is-current { background:var(--accent); }
+.feedback-modal-form .csm-step h5 { margin:0 0 10px; font-size:.86rem; }
+.feedback-modal-form .csm-step .csm-context { margin:0 0 9px; }
+.feedback-modal-form .csm-step .csm-demographics { column-gap:16px; }
+.feedback-modal-form .csm-step .csm-field { margin:8px 0 10px; }
+.feedback-modal-form .csm-instruction { margin:1px 0 8px; line-height:1.45; }
+.feedback-modal-form .csm-step-error,
+.feedback-modal-form .csm-validation-message:not([hidden]) { display:block; margin-top:5px; color:var(--danger); font-size:.7rem; line-height:1.4; }
+.feedback-modal-form .csm-step-error { margin:9px 0 0; }
+.feedback-modal-form [aria-invalid="true"] { border-color:var(--danger) !important; }
+.feedback-modal-form .csm-rating-list { display:grid; gap:3px; }
+.feedback-modal-form .csm-rating-section-label { margin:6px 0 2px; color:var(--text-soft); font-size:.7rem; font-weight:600; }
+.feedback-modal-form .csm-rating-field { min-width:0; margin:0; padding:8px 0 10px; border:0; border-bottom:1px solid var(--border); }
+.feedback-modal-form .csm-rating-field legend { width:100%; margin:0 0 7px; padding:0; color:var(--text); font-size:.74rem; line-height:1.45; font-weight:500; }
+.feedback-modal-form .csm-rating-options { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:5px; }
+.feedback-modal-form .csm-rating-option { position:relative; display:flex; min-width:0; min-height:48px; margin:0; cursor:pointer; }
+.feedback-modal-form .csm-rating-option input { position:absolute; width:1px; height:1px; margin:0; opacity:0; pointer-events:none; }
+.feedback-modal-form .csm-rating-visual { display:flex; width:100%; min-height:48px; flex-direction:column; align-items:center; justify-content:center; gap:3px; border:1px solid transparent; border-radius:6px; color:var(--text-soft); text-align:center; transition:color .15s ease,background-color .15s ease,border-color .15s ease; }
+.feedback-modal-form .csm-rating-visual svg { display:block; flex:0 0 auto; color:inherit; }
+.feedback-modal-form .csm-rating-label { font-size:.57rem; line-height:1.2; }
+.feedback-modal-form .csm-na-mark { display:grid; min-height:22px; place-items:center; font-size:.68rem; font-weight:600; }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual { border-color:color-mix(in srgb,var(--accent) 28%,transparent); background:color-mix(in srgb,var(--accent) 7%,var(--surface)); color:var(--accent); }
+html[data-theme="dark"] .feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual { border-color:rgba(242,160,160,.48); background:rgba(242,160,160,.1); color:#f2a0a0; }
+.feedback-modal-form .csm-rating-option:hover .csm-rating-visual { background:color-mix(in srgb,var(--accent) 5%,var(--surface)); }
+.feedback-modal-form .csm-rating-option:focus-within .csm-rating-visual { outline:2px solid var(--accent); outline-offset:1px; }
+.feedback-modal-form .csm-rating-field[aria-invalid="true"] .csm-rating-visual { border-color:var(--danger); }
+.feedback-modal-form .csm-step-controls { position:sticky; bottom:-20px; z-index:1; display:flex; align-items:center; gap:8px; margin:13px 0 -20px; padding:11px 0 18px; border-top:1px solid var(--border); background:var(--surface); }
+.feedback-modal-form .csm-step-controls .btn { min-height:38px; margin:0; }
+.feedback-modal-form #csmContinueButton,
+.feedback-modal-form #csmSubmitButton { margin-left:auto; }
+@media(max-width:520px) {
+  .feedback-modal-form .csm-demographics { grid-template-columns:minmax(0,1fr); }
+  .feedback-modal-form .csm-rating-options { grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 6px; }
+  .feedback-modal-form .csm-rating-option,
+  .feedback-modal-form .csm-rating-visual { min-height:50px; }
+  .feedback-modal-form .csm-rating-label { font-size:.63rem; }
+}
 @media(max-width:380px) {
  .queue-record .visit-document-status { grid-template-columns:minmax(0,1fr); }
  .queue-record .pickup-summary-actions { grid-column:1; grid-row:3; justify-content:flex-start; margin-top:8px; }
@@ -3488,13 +3566,6 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 .pickup-progress-group h4 { margin:0 0 12px; font-size:.78rem; font-weight:600; color:var(--text); }
 .pickup-progress-status, .pickup-progress-note { margin:0 0 12px; font-size:.75rem; color:var(--text-soft); line-height:1.5; }
 .queue-ticket-wrap .qt-side .vjt-v { justify-content:flex-start; flex:none; }
-.queue-ticket-wrap .fb-card { flex:none; padding:18px; border:1px solid var(--border); border-radius:10px; background:var(--surface); box-shadow:none; }
-.queue-ticket-wrap .fb-card h3 { font-size:.84rem; font-weight:600; text-transform:none; letter-spacing:0; color:var(--text); }
-.queue-ticket-wrap .fb-card .btn { width:auto; min-height:38px; padding:8px 14px; border-radius:6px; box-shadow:none; font-size:.78rem; }
-.queue-ticket-wrap .fb-card textarea#fbComment { min-height:76px; background:var(--surface); border-radius:6px; }
-@media(max-width:480px) {
- .queue-ticket-wrap .qt-actions .btn, .queue-ticket-wrap .fb-card .btn { min-height:44px; }
-}
 
 /* Appointment and walk-in passes share the same surface and maroon ink. */
 .queue-record .queue-ticket-wrap { max-width:none; gap:0; margin-top:16px; }
@@ -3511,7 +3582,6 @@ body #activeModal .visit-instructions-modal .modal-body { line-height:1.6; }
 .queue-record .qt-layout { gap:0; }
 .queue-record .queue-visit-journey { margin:20px 0; }
 .queue-record .qt-side { gap:0; }
-.queue-record .fb-card { margin-top:20px; }
 .queue-record .appointment-pass-actions .ticket-download-action { padding:8px 12px; }
 html[data-theme] .printable-ticket .ticket-v2-top, .printable-ticket .ticket-v2-top { background:linear-gradient(160deg,#800000,#5c0000); color:#fafafa; }
 .printable-ticket .ticket-v2-top::before { content:"✦"; position:absolute; left:20px; top:14px; color:rgba(255,255,255,.3); font-size:18px; line-height:1; pointer-events:none; }
@@ -3784,13 +3854,6 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 
 
 .feedback-required-message { margin:0; font-size:.85rem; line-height:1.4; }
-.evaluation-field { border:0; padding:0; margin:18px 0; min-width:0; }
-.evaluation-field legend { font-weight:600; margin-bottom:10px; }
-.evaluation-options { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; }
-.evaluation-options label { display:flex; flex-direction:column; align-items:center; text-align:center; gap:4px; cursor:pointer; min-width:0; min-height:44px; padding:4px 2px; }
-.evaluation-options input { accent-color:var(--primary, #800000); }
-.evaluation-options small { font-size:.68rem; overflow-wrap:anywhere; }
-
 .delivery-format-options { display:grid; gap:8px; margin:12px 0 0; padding:0; border:0; }
 .delivery-format-options legend { margin-bottom:8px; color:var(--text); font-size:.78rem; font-weight:600; }
 .delivery-format-option { display:flex; align-items:center; gap:10px; min-height:56px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:pointer; }
@@ -3858,6 +3921,7 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
 .appointment-status-summary ~ .printable-ticket { margin-top:16px; }
 .appointment-status-summary h4 { margin:3px 0 0; color:var(--text); font-size:.84rem; font-weight:600; line-height:1.4; }
 .appointment-status-summary > p { margin:14px 0 0; padding-top:12px; border-top:1px solid var(--border); font-size:.76rem; line-height:1.5; }
+.appointment-status-summary > p.appointment-action-note { color:color-mix(in srgb,var(--danger) 84%,var(--text-soft)); }
 .appointment-status-summary .visit-next-step, .appointment-status-summary .visitor-service-status { margin-top:10px; padding-top:10px; }
 .appointment-status-summary .visit-next-step > p, .appointment-status-summary .visitor-service-status > p { margin-top:4px; padding:0; border:0; font-size:.76rem; line-height:1.5; }
 
@@ -3881,4 +3945,53 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
   .visitor-session-row { grid-template-columns:32px minmax(0,1fr); gap:10px; padding:10px; }
   .visitor-session-icon { width:32px; height:32px; }
   .visitor-session-end { grid-column:2; justify-self:end; }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  .queue-record .feedback-action { transition:none; }
+  .queue-record .feedback-action:hover,.queue-record .feedback-action:active { transform:none; }
+}
+
+/* CSM simplification: two steps, optional demographics, and restrained ratings. */
+#activeModal:has(.feedback-modal-form) > .modal { height:min(650px,88vh); max-height:90vh; }
+.feedback-modal-form .csm-step-progress-track span { width:22px; }
+.feedback-modal-form .csm-required-mark { margin-left:2px; color:#B91C1C; }
+.feedback-modal-form .csm-rating-options { grid-template-columns:repeat(5,minmax(0,1fr)) auto; gap:4px; }
+.feedback-modal-form .csm-rating-option { align-items:stretch; }
+.feedback-modal-form .csm-rating-visual { border:0; color:var(--text); background:transparent; transition:background-color .15s ease; }
+.feedback-modal-form .csm-rating-visual svg { color:var(--text-soft); }
+.feedback-modal-form .csm-rating-label { color:var(--text); font-size:.64rem; font-weight:400; }
+.feedback-modal-form .csm-rating-option-na { min-width:48px; max-width:58px; }
+.feedback-modal-form .csm-rating-option-na .csm-rating-visual { padding:0 5px; }
+.feedback-modal-form .csm-rating-option-na .csm-na-mark { color:var(--text-soft); font-size:.73rem; font-weight:500; }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual,
+.feedback-modal-form .csm-rating-option:hover .csm-rating-visual { border:0; background:transparent; color:var(--text); }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual { background:#F4E5E5; }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual .csm-face { fill:#800000; stroke:#800000; }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual .csm-face-details { stroke:#fff; }
+.feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual .csm-rating-label { color:var(--text); }
+.feedback-modal-form .csm-rating-option-na input:checked + .csm-rating-visual { background:#F4E5E5; color:#800000; }
+.feedback-modal-form .csm-rating-option-na input:checked + .csm-rating-visual .csm-na-mark { color:#800000; }
+.feedback-modal-form .csm-rating-option input:focus-visible + .csm-rating-visual { outline:2px solid var(--accent); outline-offset:2px; }
+.feedback-modal-form .csm-rating-option:focus-within .csm-rating-visual { outline:none; }
+.feedback-modal-form .csm-rating-field[aria-invalid="true"] .csm-rating-visual { border:0; }
+.feedback-modal-form .csm-client-info { margin:10px 0 2px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+.feedback-modal-form .csm-client-info > summary { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:42px; color:var(--text); font-size:.76rem; font-weight:500; cursor:pointer; list-style:none; }
+.feedback-modal-form .csm-client-info > summary::-webkit-details-marker { display:none; }
+.feedback-modal-form .csm-client-info > summary svg { flex:0 0 auto; color:var(--text-soft); transition:transform .18s ease; }
+.feedback-modal-form .csm-client-info[open] > summary svg { transform:rotate(180deg); }
+.feedback-modal-form .csm-client-info-content { display:grid; grid-template-rows:0fr; transition:grid-template-rows .2s ease; }
+.feedback-modal-form .csm-client-info[open] .csm-client-info-content { grid-template-rows:1fr; }
+.feedback-modal-form .csm-client-info-inner { min-height:0; overflow:hidden; }
+.feedback-modal-form .csm-client-info .csm-demographics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; padding:2px 0 8px; }
+.feedback-modal-form .csm-client-info .csm-field { margin:7px 0; }
+@media(max-width:520px) {
+  .feedback-modal-form .csm-rating-options { grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+  .feedback-modal-form .csm-rating-option-na { min-width:0; max-width:none; }
+  .feedback-modal-form .csm-client-info .csm-demographics { grid-template-columns:minmax(0,1fr); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .feedback-modal-form .csm-client-info-content,
+  .feedback-modal-form .csm-client-info > summary svg,
+  .feedback-modal-form .csm-rating-visual { transition:none; }
 }

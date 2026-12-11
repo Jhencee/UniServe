@@ -2057,3 +2057,19 @@ it('publishes only verified Citizen Charter service information',function(){
  $service['arta']['standardsVerified']=false;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
  $services=$this->getJson('/api/services')->assertOk()->json('services');$published=collect($services)->firstWhere('key','good_moral');expect(array_key_exists('arta',$published))->toBeFalse();
 });
+it('applies the captured document output and blocks document handover for disapproved service requests',function(){
+ $f=physicalLifecycleFixture();config(['services.appointment_lifecycle_integration'=>false]);$q=$f['queue'];$h=$f['headers'];$path='/api/service-records/'.$q['transactionId'].'/pickup';
+ $read=fn()=>json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);
+ $write=function(array $changes)use($q,$read){DB::table('shared_transactions')->where('id',$q['transactionId'])->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode(array_replace($read(),$changes)))]);};
+ // Records captured before the setting existed keep the previous behaviour.
+ expect(\App\Support\DocumentOutput::of($read()))->toBe('not_confirmed');
+ $write(['documentOutputSnapshot'=>'none']);$this->patchJson($path,['status'=>'Ready'],$h)->assertConflict();
+ $write(['documentOutputSnapshot'=>'digital']);$this->patchJson($path,['status'=>'Ready'],$h)->assertOk();
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertConflict();
+ expect($read()['documentReleasedAt']??null)->toBeNull();
+ // A disapproved request cannot hand over a document marked ready earlier; the record is kept.
+ $write(['documentOutputSnapshot'=>'both','requestStatus'=>'Declined']);
+ $this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertConflict();
+ expect($read()['pickupStatus'])->toBe('Ready')->and($read()['documentReleasedAt']??null)->toBeNull();
+ $write(['requestStatus'=>'In Progress']);$this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();
+});

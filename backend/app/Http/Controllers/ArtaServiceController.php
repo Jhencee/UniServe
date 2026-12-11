@@ -14,6 +14,8 @@ class ArtaServiceController extends Controller {
   $user=StaffAuth::user($request,'SUPER_ADMIN');
   $data=$request->validate([
    'classification'=>'sometimes|nullable|in:Simple,Complex,Highly Technical',
+   // Citizen's Charter "Type of Transaction"; recorded only from the official charter, never inferred.
+   'transactionType'=>'sometimes|nullable|in:G2C,G2B,G2G',
    'processingTime'=>'sometimes|nullable|integer|min:1|max:9007199254740991',
    'processingUnit'=>'sometimes|nullable|in:Minutes,Hours,Working Days',
    'charterReference'=>'sometimes|nullable|string|max:1000',
@@ -24,6 +26,8 @@ class ArtaServiceController extends Controller {
    'fees'=>'present|nullable|string|max:2000',
    'personnel'=>'present|nullable|string|max:2000',
    'paymentRequirement'=>'sometimes|in:unverified,required,not_required',
+   // Operational setting confirmed by the office; not a Citizen's Charter standard, so it does not affect verification.
+   'documentOutput'=>'sometimes|in:not_confirmed,none,physical,digital,both',
    'extensionEligibility'=>'sometimes|array:eligible,charterReference,approvalReference,effectiveDate,noticeMethod',
    'extensionEligibility.eligible'=>'required_with:extensionEligibility|boolean',
    'extensionEligibility.charterReference'=>'required_if:extensionEligibility.eligible,true|string|min:10|max:1000',
@@ -42,7 +46,7 @@ class ArtaServiceController extends Controller {
    if($date>now('Asia/Manila')->toDateString())throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Future-effective extension eligibility cannot be recorded as current.']);
    $data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
-  $standardFields=['classification','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','standardsVerified'];
+  $standardFields=['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','standardsVerified'];
   $hasStandards=(bool)array_intersect(array_keys($data),$standardFields);
   $verificationRequested=($data['standardsVerified']??false)===true;
   if($hasStandards){
@@ -80,6 +84,11 @@ class ArtaServiceController extends Controller {
    $payload=json_decode($row->payload,true)??[];$old=$payload['arta']??[];
    $this->validateStructuredProcedures($data,$old,$verificationRequested);
    $materialChanged=$this->materialConfigurationChanged($data,$old);
+   // Type of transaction is required to verify standards; drafts may leave it blank. A service verified before
+   // this rule may still save operational settings (such as document output) while its standards are unchanged;
+   // any change to a service-standard field requires the type before verification.
+   $alreadyVerified=($old['standardsVerified']??false)===true&&!empty($old['standardsVerifiedAt']);
+   if($hasStandards&&$verificationRequested&&!isset($data['transactionType'])&&($materialChanged||!$alreadyVerified))throw ValidationException::withMessages(['transactionType'=>'Select the type of transaction from the Citizen’s Charter before verifying.']);
    if($hasStandards&&$verificationRequested){
     if(!in_array($data['paymentRequirement']??$old['paymentRequirement']??'unverified',['required','not_required'],true))throw ValidationException::withMessages(['paymentRequirement'=>'Confirm the service payment requirement before verifying these standards.']);
     if(($data['paymentRequirement']??$old['paymentRequirement']??null)==='required'&&!trim((string)($data['fees']??$old['fees']??'')))throw ValidationException::withMessages(['fees'=>'Record the applicable fee or payment details before verifying these standards.']);
@@ -95,7 +104,7 @@ class ArtaServiceController extends Controller {
     $data['standardsVerificationSource']=\App\Support\ArtaReadiness::isLocalMockMode()?'local_mock':'unverified';
    }
    $changes=[];
-   $labels=['classification'=>'Classification','processingTime'=>'Processing time','processingUnit'=>'Time unit','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at'];
+   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','processingTime'=>'Processing time','processingUnit'=>'Time unit','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
    $labels['effectiveDate']='Standards effective date';
    foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
    if(!$changes)return;
@@ -108,7 +117,7 @@ class ArtaServiceController extends Controller {
  }
 
  private function materialConfigurationChanged(array $data,array $old): bool {
-  foreach(['classification','processingTime','processingUnit','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
+  foreach(['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
    if(!array_key_exists($field,$data))continue;
    $before=$old[$field]??null;$after=$data[$field];
    if($before===''&&$after===null||$before===null&&$after==='')continue;
@@ -127,7 +136,7 @@ class ArtaServiceController extends Controller {
   $raw=$data['procedures']??'';
   if(!is_string($raw))return; // Request validation handles type and size.
   $oldRaw=$old['procedures']??'';
-  $standardFields=['classification','processingTime','processingUnit','effectiveDate','charterReference','charterPageReference','charterDocumentSnapshot'];
+  $standardFields=['classification','transactionType','processingTime','processingUnit','effectiveDate','charterReference','charterPageReference','charterDocumentSnapshot'];
   $standardsChanged=false;
   foreach($standardFields as $field)if(array_key_exists($field,$data)&&($old[$field]??null)!==$data[$field]){$standardsChanged=true;break;}
   if($raw===$oldRaw&&!$standardsChanged&&!$requireComplete)return; // Verify unchanged structured steps before confirming.
@@ -149,7 +158,8 @@ class ArtaServiceController extends Controller {
    if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>'Procedure durations must be positive safe whole numbers.']);
    if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a processing time.']);
    if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a valid time unit.']);
-   if($requireComplete&&$unit!==$expectedUnit)throw ValidationException::withMessages(['procedures'=>'Each step must use the prescribed processing time unit.']);
+   // Steps may use a different unit (minutes, hours or working days) than the prescribed
+   // period, as Citizen's Charters commonly do. No unit conversion is performed here.
    if($duration!==null){if($duration>self::SAFE_INTEGER_MAX-$total)throw ValidationException::withMessages(['procedures'=>'The combined procedure duration exceeds the safe numeric range.']);$total+=$duration;}
   }
  }

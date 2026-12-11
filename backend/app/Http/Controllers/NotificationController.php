@@ -48,8 +48,17 @@ class NotificationController extends Controller
                     if ($minutes < 10) continue;
                     $sendAt = $minutes > 120 ? $scheduled->subHour() : $now->addMinutes(max(1, intdiv($minutes, 2)));
                 }
-                $subject = match($kind){'reminder'=>'Appointment reminder','rescheduled'=>'Appointment rescheduled',default=>'Appointment confirmation'};
+                $ticketUpdate=in_array($kind,['confirmation','rescheduled'],true);
+                $subject=match($kind){'reminder'=>'Appointment reminder','rescheduled'=>'Appointment Ticket Pass','confirmation'=>'Appointment Ticket Pass',default=>'Appointment confirmation'};
+                if($ticketUpdate){
+                    $status=$kind==='rescheduled'?'Rescheduled':'Confirmed';
+                    $intro=$kind==='rescheduled'?'Your appointment has been confirmed for its updated date and time. Please present this pass when visiting the OSS.':'Your appointment has been confirmed. Please present this pass when visiting the OSS at your scheduled date and time.';
+                    $officeName=trim((string)($data['office']??''));
+                    $officeRow=$officeName!==''&&strcasecmp($officeName,'Office of Student Services')!==0?"\nOffice: ".$officeName:'';
+                    $body='Hi '.$data['name']."\n\n".$intro."\n\nStatus: ".$status.$officeRow."\nService: ".$data['service']."\nAppointment date: ".$scheduled->format('M j, Y')."\nAppointment time: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nOffice of Student Services";
+                } else {
                 $body = 'Hi '.$data['name'].",\n\nYour appointment ".($kind==='rescheduled'?'has been rescheduled.':($kind==='reminder'?'is coming up.':'is confirmed.'))."\n\nOffice: ".($data['office']??'Office of Student Services')."\nService: ".$data['service']."\nDate: ".$scheduled->format('l, F j, Y')."\nTime: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nBring your required documents and show your Visit ID at the OSS counter. An Admin will check you in when you arrive.\n\nOffice of Student Services";
+                }
                 $body=str_replace("\n\nOffice of Student Services","\n\nArrival guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
                 $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>$sendAt->utc(),'kind'=>$kind,'dedup_key'=>hash('sha256',$snapshot.'|'.$kind),'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);

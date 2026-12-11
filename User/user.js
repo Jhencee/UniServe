@@ -391,16 +391,45 @@ function duplicateWarningHtml(dup) {
     : `You already have a pending scheduled request (${escapeHtml(dup.entry.code)}) for this same service.`;
   return `<div class="dup-warn">${icon('alert', 13)} Possible duplicate visit: ${desc} Use Check My Visit to view it, or continue only if you need a separate visit. <button class="btn btn-ghost btn-sm" onclick="closeModal();navigateVisitor('checkvisit')">Check My Visit</button></div>`;
 }
-function visitorHistoryFor(db, email) {
+function visitorHistoryFor(db, email, verifiedQueues = [], verifiedAppointments = []) {
   const em = normEmail(email);
   if (!em) return [];
-  const known = new Set(), rows = [];
+  const known = new Set(), knownEntities = new Set(), rows = [];
   const emailVisitIds = new Set();
-  db.queues.concat(db.appointments).forEach(x => { if (normEmail(x.email) === em && x.visitId) emailVisitIds.add(x.visitId); });
-  const mine = x => normEmail(x.email) === em || (x.visitId && emailVisitIds.has(x.visitId));
-  db.transactions.filter(mine).forEach(t => { if (t.visitId) known.add(t.visitId); rows.push({ when: t.createdAt, label: serviceLabel(db, t.service), status: t.status, ref: t.visitId || t.code }); });
-  db.appointments.filter(mine).forEach(a => { if (!known.has(a.visitId||a.code)) { known.add(a.visitId||a.code); rows.push({ when: a.createdAt, label: a.service, status: a.status, ref: a.visitId || a.code }); } });
-  db.queues.filter(mine).forEach(q => { if (!known.has(q.visitId)) rows.push({ when: q.createdAt, label: serviceQueueLabel(db, q), status: q.status, ref: q.visitId || q.number }); });
+  const verifiedQueueIds=new Set(verifiedQueues.map(row=>row.id).filter(Boolean)),verifiedAppointmentIds=new Set(verifiedAppointments.map(row=>row.id).filter(Boolean));
+  const allQueues=[...db.queues,...verifiedQueues],allAppointments=[...db.appointments,...verifiedAppointments];
+  const queuesById=new Map(allQueues.filter(row=>row.id).map(row=>[row.id,row]));
+  const appointmentsById=new Map(allAppointments.filter(row=>row.id).map(row=>[row.id,row]));
+  const queueVisitIds=new Map(allQueues.filter(row=>row.id&&row.visitId).map(row=>[row.id,row.visitId]));
+  const appointmentVisitIds=new Map(allAppointments.filter(row=>row.id&&(row.visitId||row.requestReference||row.code)).map(row=>[row.id,row.visitId||row.requestReference||row.code]));
+  [...db.queues,...db.appointments,...verifiedQueues,...verifiedAppointments].forEach(x => {
+    const verified=verifiedQueueIds.has(x.id)||verifiedAppointmentIds.has(x.id);
+    if ((verified||normEmail(x.email)===em)&&x.visitId) emailVisitIds.add(x.visitId);
+  });
+  const mine = x => normEmail(x.email) === em || (x.visitId && emailVisitIds.has(x.visitId)) || verifiedQueueIds.has(x.id) || verifiedAppointmentIds.has(x.id) || verifiedQueueIds.has(x.queueId) || verifiedAppointmentIds.has(x.appointmentId);
+  const add = (row, entityKeys) => {
+    if (!row.ref || known.has(row.ref) || entityKeys.some(key=>knownEntities.has(key))) return;
+    known.add(row.ref);entityKeys.forEach(key=>knownEntities.add(key));rows.push(row);
+  };
+  db.transactions.filter(mine).forEach(t => {
+    const linkedQueue=t.queueId?queuesById.get(t.queueId):null,linkedAppointment=t.appointmentId?appointmentsById.get(t.appointmentId):null;
+    const appointmentQueue=linkedAppointment?.queueId?queuesById.get(linkedAppointment.queueId):null;
+    const ref=linkedQueue?.visitId||appointmentQueue?.visitId||queueVisitIds.get(t.queueId)||appointmentVisitIds.get(t.appointmentId)||t.visitId||t.code;if(!ref)return;
+    const queueId=linkedQueue?.id||appointmentQueue?.id||t.queueId||linkedAppointment?.queueId||null;
+    const appointmentId=linkedAppointment?.id||t.appointmentId||null;
+    const entityKeys=[queueId&&`queue:${queueId}`,!queueId&&appointmentId&&`appointment:${appointmentId}`,!queueId&&!appointmentId&&`transaction:${t.id||ref}`].filter(Boolean);
+    add({when:linkedQueue?.createdAt||appointmentQueue?.createdAt||t.createdAt,label:linkedQueue?.serviceLabel||linkedAppointment?.service||serviceLabel(db,t.service),status:linkedQueue?.status||t.status,ref,visitId:linkedQueue?.visitId||appointmentQueue?.visitId||t.visitId,queueId,appointmentId,entryType:linkedQueue?'queue':linkedAppointment?'appointment':'transaction'},entityKeys);
+  });
+  db.appointments.filter(mine).forEach(a => {
+    const linkedQueue=a.queueId?queuesById.get(a.queueId):null,ref=linkedQueue?.visitId||queueVisitIds.get(a.queueId)||a.visitId||a.requestReference||a.code;if(!ref)return;
+    const queueId=linkedQueue?.id||a.queueId||null,entityKeys=[queueId&&`queue:${queueId}`,!queueId&&`appointment:${a.id}`].filter(Boolean);
+    add({when:linkedQueue?.createdAt||a.createdAt,label:linkedQueue?.serviceLabel||a.service,status:linkedQueue?.status||a.status,ref,visitId:linkedQueue?.visitId||a.visitId,queueId,appointmentId:a.id,entryType:linkedQueue?'queue':'appointment'},entityKeys);
+  });
+  db.queues.filter(mine).forEach(q => {
+    const ref=q.visitId||q.number;if(!ref)return;
+    const entityKeys=[q.id&&`queue:${q.id}`,!q.id&&`reference:${ref}`].filter(Boolean);
+    add({when:q.createdAt,label:serviceQueueLabel(db,q),status:q.status,ref,visitId:q.visitId,queueId:q.id,appointmentId:q.appointmentId,entryType:'queue'},entityKeys);
+  });
   return rows.sort((a, b) => new Date(b.when) - new Date(a.when));
 }
 
@@ -423,20 +452,32 @@ function requirementsBoxHtml(svc) {
     ? `<div class="req-box"><div class="req-title">${icon('folder',16)}<span>Requirements</span></div><ol class="document-requirements">${svc.requirements.map(r => `<li><span class="documents-file-icon">${icon('folder',16)}</span><span>${escapeHtml(r)}</span></li>`).join('')}</ol>${svc.requirements.length>5?'<button type="button" class="requirements-toggle" aria-expanded="false" onclick="toggleRequirements(this)"><span>See more</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':''}</div>` : '';
 }
 function serviceStandardsHtml(service) {
+  // Present only when the server includes verified, public service standards (ApplicantResponse::service).
   const standards=service?.arta;
   if(!standards)return '';
-  const rows=[];
-  if(standards.processingTime&&standards.processingUnit)rows.push(`<div class="kv"><span>Prescribed processing period</span><span>${escapeHtml(standards.processingTime+' '+standards.processingUnit)}</span></div>`);
-  const raw=String(standards.procedures||'');
-  const prefix='UniServeProcedureSteps:v1\n';
-  let procedure='';
-  if(raw.startsWith(prefix)){
-    try{const steps=JSON.parse(raw.slice(prefix.length));if(Array.isArray(steps)&&steps.length)procedure='<ol>'+steps.map(step=>`<li>${escapeHtml(step.procedure||'')}${step.personnel?` <span class="field-hint">(${escapeHtml(step.personnel)})</span>`:''}</li>`).join('')+'</ol>';}catch{}
-  } else if(raw.trim()) procedure=raw.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>`<p>${escapeHtml(line)}</p>`).join('');
-  if(procedure)rows.push(`<div class="documents-standard-block"><strong>Procedure</strong>${procedure}</div>`);
-  if(String(standards.fees||'').trim())rows.push(`<div class="documents-standard-block"><strong>Fees</strong>${String(standards.fees).split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>`<p>${escapeHtml(line)}</p>`).join('')}</div>`);
-  if(!rows.length)return '';
-  return `<section class="documents-file-card service-standards"><h4 class="documents-file-heading">Service standards</h4>${rows.join('')}<p class="documents-file-hint">Citizen’s Charter: ${escapeHtml(standards.charterReference)} · Effective ${escapeHtml(standards.effectiveDate)}</p></section>`;
+  const lines=value=>String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const units={Minutes:['minute','minutes'],Hours:['hour','hours'],'Working Days':['working day','working days']};
+  const period=Number(standards.processingTime),unit=units[standards.processingUnit];
+  const facts=[];
+  if(standards.classification)facts.push(['Classification',escapeHtml(standards.classification)]);
+  const transactionType=({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[standards.transactionType];
+  if(transactionType)facts.push(['Type of transaction',escapeHtml(transactionType)]);
+  if(Number.isSafeInteger(period)&&period>0&&unit)facts.push(['Processing time',escapeHtml(period+' '+(period===1?unit[0]:unit[1]))]);
+  const fees=lines(standards.fees);if(fees.length)facts.push(['Fees',fees.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
+  const personnel=lines(standards.personnel);if(personnel.length)facts.push(['Responsible personnel',personnel.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
+  // Structured and legacy procedures; malformed serialized records render nothing.
+  const procedureRenderer=globalThis.UniServeProcedures,rawProcedure=String(standards.procedures||'');
+  const steps=procedureRenderer?procedureRenderer.html(rawProcedure,{agencyLabel:'Office:'})
+    :/^UniServeProcedureSteps:/i.test(rawProcedure.trim())?'':lines(rawProcedure).length?`<div class="service-procedure-text">${lines(rawProcedure).map(line=>`<p>${escapeHtml(line)}</p>`).join('')}</div>`:'';
+  const svg=(name,size)=>typeof icon==='function'?icon(name,size):'';
+  if(!facts.length&&!steps)return '';
+  const reference=String(standards.charterReference||'').trim(),page=String(standards.charterPageReference||'').trim();
+  const fullReference=page&&!reference.includes(page)?reference+'; '+page:reference;
+  const effective=/^\d{4}-\d{2}-\d{2}$/.test(standards.effectiveDate||'')?new Date(standards.effectiveDate+'T12:00:00+08:00').toLocaleDateString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'}):'';
+  const url=String(standards.charterDocument?.officialUrl||'');
+  const link=/^https?:\/\//i.test(url)?`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">View Citizen’s Charter${svg('external',13)}<span class="sr-only"> (opens in a new tab)</span></a>`:'';
+  const charter=fullReference||link?`<p class="service-standards-charter">${fullReference?`<span>Citizen’s Charter: ${escapeHtml(fullReference)}${effective?' · Effective '+escapeHtml(effective):''}</span>`:''}${link}</p>`:'';
+  return `<section class="documents-file-card service-standards" aria-labelledby="serviceStandardsHeading"><h4 class="documents-file-heading" id="serviceStandardsHeading">${svg('clock',16)}<span>Service standards</span></h4>${facts.length?`<dl class="service-standards-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`:''}${steps?`<h5 class="service-standards-subheading">Service steps</h5>${steps}`:''}${charter}</section>`;
 }
 function toggleRequirements(button) {
   const expanded=button.getAttribute('aria-expanded')==='true';
@@ -822,7 +863,7 @@ function renderDocumentsPage() {
   const services=loadDB().services||[],service=services.find(s=>s.key===documentsServiceKey);
   const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
   const selectedService=service?{...service,requirements:serviceRequirements(service,documentsVisitType)}:null;
-  const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div><fieldset class="documents-visit-type"><legend>Visit type</legend><div class="documents-visit-options">${[['walkin','Walk-in'],['appointment','Appointment']].map(([value,label])=>`<label><input type="radio" name="documentsVisitType" value="${value}" ${documentsVisitType===value?'checked':''} onchange="documentsVisitType=this.value;renderDocumentsPage()"><span>${label}</span></label>`).join('')}</div></fieldset>${requirementsBoxHtml(selectedService)||'<p class="field-hint">No requirements listed for this visit type.</p>'}${serviceStandardsHtml(service)}${documentsFormsHtml(service,documentsVisitType)}${documentsExamplesListHtml(service,documentsVisitType)}`:list;
+  const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3><p>Requirements and forms for this service.</p></div><fieldset class="documents-visit-type"><legend>Visit type</legend><div class="documents-visit-options">${[['walkin','Walk-in'],['appointment','Appointment']].map(([value,label])=>`<label><input type="radio" name="documentsVisitType" value="${value}" ${documentsVisitType===value?'checked':''} onchange="documentsVisitType=this.value;renderDocumentsPage()"><span>${label}</span></label>`).join('')}</div></fieldset>${requirementsBoxHtml(selectedService)||'<p class="field-hint">No requirements listed for this visit type.</p>'}${documentsFormsHtml(service,documentsVisitType)}${documentsExamplesListHtml(service,documentsVisitType)}${serviceStandardsHtml(service)}`:list;
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
 }
 function openDocumentService(key){documentsServiceKey=key;renderDocumentsPage();const button=document.querySelector('#visitorSectionBar button');if(button){const label=key?'Back to all services':'Back to services';button.setAttribute('aria-label',label);button.title=label;}}
@@ -1369,26 +1410,154 @@ function pickupSummaryHtml(q) {
   if(!label)return '';
   let action='';
   if(!q.pickupOfVisitId&&q.status==='Completed'&&['Preparing','Ready'].includes(status)&&!['Queued','Processing','Uncertain','Sent'].includes(q.digitalDeliveryStatus)){
+    // Mirrors PickupController: a disapproved service request (requestStatus Declined) or a service with no
+    // document output cannot choose delivery or join pickup. An existing pickup visit stays viewable.
+    const deliveryClosed=q.requestStatus==='Declined'||q.documentOutputSnapshot==='none';
     if(hasActivePickup(q)) action='<button type="button" class="btn btn-primary btn-sm pickup-summary-action" onclick="joinDocumentPickup()">View pickup queue</button>';
+    else if(deliveryClosed) action='';
     else if(status==='Ready'&&q.deliveryFormat==='hard') {const open=isOfficeHours();action='<button type="button" class="btn btn-primary btn-sm pickup-summary-action" onclick="joinDocumentPickup()" '+(open?'':'disabled aria-describedby="pickupClosedNotice"')+'>Join pickup queue</button><button type="button" class="btn btn-ghost btn-sm pickup-summary-action" onclick="chooseDocumentDelivery()">Change delivery</button>'+(open?'':'<span class="pickup-closed-notice" id="pickupClosedNotice">Pickup queue is available during OSS office hours.</span>');}
     else action='<button type="button" class="btn btn-primary btn-sm pickup-summary-action" onclick="chooseDocumentDelivery()">'+(q.deliveryFormat?'Change delivery':'Choose delivery')+'</button>';
   }
   return '<div class="visit-document-status"><span class="visit-status-caption">Document status</span><h4>'+escapeHtml(label)+'</h4>'+(deliveryNote?'<p>'+escapeHtml(deliveryNote)+'</p>':'')+(action?'<div class="pickup-summary-actions">'+action+'</div>':'')+'</div>';
 }
 function feedbackSectionHtml(q) {
-  if (q.status !== 'Completed' || q.pickupOfVisitId || q.pickupTransactionId) return '';
+  if (q.status !== 'Completed') return '';
   if (q.feedback) {
-    return `<div class="fb-card fb-card-done"><h3>${icon('check', 12)} Feedback Received</h3>
-      <div class="fb-stars fb-stars-static">${[1, 2, 3, 4, 5].map(n => `<span class="fb-star ${n <= q.feedback.rating ? 'on' : ''}">&#9733;</span>`).join('')}</div>
-      ${q.feedback.comment ? `<p class="fb-comment-echo">&ldquo;${escapeHtml(q.feedback.comment)}&rdquo;</p>` : ''}
-      <p class="fb-thanks">Thank you for helping OSS improve.</p></div>`;
+    return `<p class="feedback-acknowledgement" role="status">${icon('check', 15)}<span>Thank you for sharing your feedback.</span></p>`;
   }
-  if (q.evaluationEligible === false || (q.pickupStatus && q.pickupStatus !== 'Claimed') || (q.caseStatus && !['Resolved','Closed'].includes(q.caseStatus))) return '';
-  const options=['Poor','Fair','Satisfactory','Very Satisfactory','Outstanding'];
-  return `<div class="fb-card"><h3>Customer Satisfaction Evaluation</h3><p class="fb-card-sub">Participation is voluntary. Please rate your experience with the Office of Student Services.</p>
-    ${[['quality','Quality of Service'],['timeliness','Timeliness of Service'],['courtesy','Courtesy of Personnel']].map(([key,label])=>`<fieldset class="evaluation-field"><legend>${label}</legend><div class="evaluation-options">${options.map((name,i)=>`<label><input type="radio" name="evaluation-${key}" value="${i+1}"><span>${i+1}</span><small>${name}</small></label>`).join('')}</div></fieldset>`).join('')}
-    <label for="fbComment">Comments and Suggestions (Optional)</label><textarea id="fbComment" maxlength="${FEEDBACK_MAX}" placeholder="Share your feedback about our service."></textarea>
-    <button class="btn btn-primary btn-block btn-sm" onclick="submitVisitFeedback('${q.id}')">Submit Evaluation</button></div>`;
+  if (q.evaluationEligible !== true) return '';
+  return `<button type="button" class="btn btn-primary btn-sm feedback-action" data-queue-id="${escapeHtml(q.id)}" onclick="openVisitFeedback(this)">${icon('chat', 15)}<span>Share Feedback</span></button>`;
+}
+let currentFeedbackLinkToken = null;
+const CSM_AGREEMENT_OPTIONS = [['1','Strongly Disagree'],['2','Disagree'],['3','Neutral'],['4','Agree'],['5','Strongly Agree'],['na','N/A']];
+const CSM_QUESTIONS = [
+  'I am satisfied with the service that I availed.',
+  'I spent a reasonable amount of time for my transaction.',
+  'The office followed the transaction’s requirements and steps based on the information provided.',
+  'The steps (including payment) I needed to do for my transaction were easy and simple.',
+  'I easily found information about my transaction from the office’s website.',
+  'I paid a reasonable amount of fees for my transaction. If the service was free, select N/A.',
+  'I am confident my online transaction was secure.',
+  'The office’s online support was available, and (if asked questions) online support was quick to respond.',
+  'I got what I needed from the government office, or (if denied) denial of request was sufficiently explained to me.'
+];
+function csmSelect(id,label,options,required=true){
+  return `<div class="field csm-field"><label for="${id}">${label}${required?' <span class="csm-required-mark" aria-hidden="true">*</span>':''}</label><select id="${id}" ${required?'required':''} ${id==='csmCc1'?'onchange="syncCsmCharterAnswers()"':''}><option value="">Select an answer</option>${options.map(([value,text])=>`<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`).join('')}</select><span class="csm-validation-message" hidden></span></div>`;
+}
+function csmSmileySvg(score){
+  const mouths={1:'M7 17 Q12 11 17 17',2:'M7 16 Q12 13 17 16',3:'M8 15 H16',4:'M7 14 Q12 18 17 14',5:'M6.5 13 Q12 20 17.5 13'};
+  return `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="csm-face" cx="12" cy="12" r="9.25"/><path class="csm-face-details" d="M8.5 9.2h.01M15.5 9.2h.01 ${mouths[score]}"/></svg>`;
+}
+function csmRatingField(index,question){
+  const id=`csmSqd${index}`;
+  const options=CSM_AGREEMENT_OPTIONS.map(([value,label])=>{
+    const score=Number(value),isNa=value==='na';
+    return `<label class="csm-rating-option${isNa?' csm-rating-option-na':''}"><input type="radio" name="${id}" value="${value}" required><span class="csm-rating-visual">${isNa?'<span class="csm-na-mark" aria-hidden="true">N/A</span>':csmSmileySvg(score)}<span class="csm-rating-label">${label}</span></span></label>`;
+  }).join('');
+  return `<fieldset class="csm-rating-field" aria-describedby="${id}-error"><legend>${escapeHtml(question)} <span class="csm-required-mark" aria-hidden="true">*</span></legend><div class="csm-rating-options">${options}</div><span class="csm-validation-message csm-question-error" id="${id}-error" hidden></span></fieldset>`;
+}
+function feedbackFormHtml(queueId,serviceName='Office of Student Services') {
+  const clientTypes=[['Citizen','Citizen'],['Business','Business'],['Government','Government (employee or another agency)']];
+  const sexOptions=[['Male','Male'],['Female','Female']];
+  const cc1Options=[['1','I know what a Citizen\u2019s Charter (CC) is and I saw this office\u2019s CC.'],['2','I know what a CC is but I did not see this office\u2019s CC.'],['3','I learned of the CC only when I saw this office\u2019s CC.'],['4','I do not know what a CC is and I did not see one in this office. (Answer N/A on the remaining questions)']];
+  const cc2Options=[['1','Easy to see'],['2','Somewhat easy to see'],['3','Difficult to see'],['4','Not visible at all'],['5','N/A']];
+  const cc3Options=[['1','Helped very much'],['2','Somewhat helped'],['3','Did not help'],['4','N/A']];
+  return `<form class="feedback-modal-form" id="csmSurveyForm" onsubmit="event.preventDefault();submitVisitFeedback('${escapeHtml(queueId)}')" oninput="clearCsmFieldError(event.target)" onchange="clearCsmFieldError(event.target)">
+    <div class="csm-intro"><h4>Client Satisfaction Measurement</h4><p class="fb-card-sub">Your participation is voluntary. Personal information shared will be kept confidential.</p></div>
+    <div class="csm-step-progress" id="csmStepProgress" aria-live="polite"><span class="csm-step-progress-label">Step 1 of 2 \u2014 Citizen\u2019s Charter</span><span class="csm-step-progress-track" aria-hidden="true"><span class="is-current"></span><span></span></span></div>
+    <section class="csm-step" data-csm-step="1" aria-labelledby="csmStep1Title"><h5 id="csmStep1Title" tabindex="-1">Citizen\u2019s Charter</h5>
+      <div class="csm-context"><span>Service availed</span><strong>${escapeHtml(serviceName||'Service')}</strong><span>Date</span><strong>${escapeHtml(new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium'}).format(new Date()))}</strong></div>
+      ${csmSelect('csmCc1','Which statement best describes your awareness of the Citizen\u2019s Charter?',cc1Options)}
+      ${csmSelect('csmCc2','If you are aware of the Charter, would you say this office\u2019s Charter was...',cc2Options)}
+      ${csmSelect('csmCc3','If you are aware of the Charter, how much did it help with your transaction?',cc3Options)}
+    </section>
+    <section class="csm-step" data-csm-step="2" aria-labelledby="csmStep2Title" hidden><h5 id="csmStep2Title" tabindex="-1">Service experience</h5>
+      <div class="csm-rating-list"><div class="csm-rating-section-label">Overall satisfaction</div>${csmRatingField(0,CSM_QUESTIONS[0])}<div class="csm-rating-section-label">Service quality</div>${CSM_QUESTIONS.slice(1).map((question,index)=>csmRatingField(index+1,question)).join('')}</div>
+      <div class="field csm-field"><label for="fbComment">Suggestions for improving services (optional)</label><textarea id="fbComment" maxlength="${FEEDBACK_MAX}"></textarea><span class="csm-validation-message" hidden></span></div>
+      <details class="csm-client-info"><summary><span>Additional client information</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="csm-client-info-content"><div class="csm-client-info-inner"><div class="csm-demographics">
+        ${csmSelect('csmClientType','Client type',clientTypes,false)}
+        ${csmSelect('csmSex','Sex',sexOptions,false)}
+        <div class="field csm-field"><label for="csmAge">Age</label><input type="number" id="csmAge" min="1" max="120" inputmode="numeric"><span class="csm-validation-message" hidden></span></div>
+        <div class="field csm-field"><label for="csmRegion">Region of residence</label><input type="text" id="csmRegion" maxlength="100"><span class="csm-validation-message" hidden></span></div>
+      </div></div></div></details>
+      <div class="field csm-field"><label for="csmEmail">Email address (optional)</label><input type="email" id="csmEmail" maxlength="120" autocomplete="email"><span class="csm-validation-message" hidden></span></div>
+    </section>
+    <div class="csm-step-error" role="alert" aria-live="polite" hidden></div>
+    <div class="csm-step-controls"><button type="button" class="btn btn-ghost btn-sm" id="csmBackButton" onclick="navigateCsmStep(-1)" hidden>Back</button><button type="button" class="btn btn-primary btn-sm" id="csmContinueButton" onclick="navigateCsmStep(1)">Continue</button><button type="submit" class="btn btn-primary btn-sm" id="csmSubmitButton" hidden>Submit Feedback</button></div></form>`;
+}
+let currentCsmStep=1;
+function setCsmStep(step){
+  const form=document.getElementById('csmSurveyForm');if(!form)return;
+  currentCsmStep=Math.max(1,Math.min(2,step));
+  form.querySelectorAll('.csm-step').forEach(panel=>{const active=Number(panel.dataset.csmStep)===currentCsmStep;panel.hidden=!active;panel.setAttribute('aria-hidden',String(!active));});
+  form.querySelector('#csmStepProgress .csm-step-progress-label').textContent=`Step ${currentCsmStep} of 2 \u2014 ${currentCsmStep===1?'Citizen\u2019s Charter':'Service Experience'}`;
+  form.querySelectorAll('.csm-step-progress-track span').forEach((node,index)=>node.classList.toggle('is-current',index+1===currentCsmStep));
+  form.querySelector('#csmBackButton').hidden=currentCsmStep===1;
+  form.querySelector('#csmContinueButton').hidden=currentCsmStep===2;
+  form.querySelector('#csmSubmitButton').hidden=currentCsmStep!==2;
+  const error=form.querySelector('.csm-step-error');error.hidden=true;error.textContent='';
+  form.querySelector(`[data-csm-step="${currentCsmStep}"] h5`)?.focus({preventScroll:true});
+}
+function validateCsmStep(step){
+  const form=document.getElementById('csmSurveyForm'),panel=form?.querySelector(`[data-csm-step="${step}"]`);if(!panel)return false;
+  form.querySelectorAll('.csm-validation-message').forEach(message=>{message.hidden=true;message.textContent='';});
+  form.querySelectorAll('[aria-invalid="true"]').forEach(control=>control.removeAttribute('aria-invalid'));
+  const invalid=[];
+  panel.querySelectorAll('.csm-field input,.csm-field select,.csm-field textarea').forEach(control=>{if(!control.disabled&&!control.checkValidity())invalid.push(control);});
+  panel.querySelectorAll('.csm-rating-field').forEach(field=>{const radios=[...field.querySelectorAll('input[type="radio"]')];if(radios.length&&!radios.some(radio=>radio.checked))invalid.push(radios[0]);});
+  if(!invalid.length)return true;
+  const first=invalid[0];
+  for(const control of invalid){
+    control.setAttribute('aria-invalid','true');
+    const host=control.closest('.csm-rating-field')||control.closest('.csm-field'),message=host?.querySelector('.csm-validation-message');
+    if(host?.classList.contains('csm-rating-field'))host.setAttribute('aria-invalid','true');
+    if(message){message.textContent=control.type==='email'?'Enter a valid email address.':'Please complete this response.';message.hidden=false;}
+  }
+  const error=form.querySelector('.csm-step-error');error.textContent='Please review the highlighted response before continuing.';error.hidden=false;
+  const disclosure=first.closest('details');if(disclosure)disclosure.open=true;
+  first.focus();if(first.type!=='radio')first.reportValidity?.();return false;
+}
+function clearCsmFieldError(control){
+  const host=control?.closest?.('.csm-rating-field')||control?.closest?.('.csm-field');if(!host)return;
+  const valid=control.type==='radio'?[...host.querySelectorAll('input[type="radio"]')].some(radio=>radio.checked):control.checkValidity();
+  if(!valid)return;
+  host.removeAttribute('aria-invalid');host.querySelectorAll('[aria-invalid="true"]').forEach(input=>input.removeAttribute('aria-invalid'));
+  const message=host.querySelector('.csm-validation-message');if(message){message.hidden=true;message.textContent='';}
+  const form=host.closest('form'),error=form?.querySelector('.csm-step-error');if(error&&!form.querySelector('[aria-invalid="true"]')){error.hidden=true;error.textContent='';}
+}
+function navigateCsmStep(direction){
+  const next=currentCsmStep+direction;
+  if(direction>0&&!validateCsmStep(currentCsmStep))return;
+  setCsmStep(next);
+}
+function openVisitFeedback(button) {
+  const id=button?.dataset?.queueId,queue=loadDB().queues.find(q=>q.id===id);
+  if(!queue||queue.status!=='Completed'||queue.evaluationEligible!==true||queue.feedback)return;
+  currentFeedbackLinkToken=null;
+  currentCsmStep=1;
+  openModal('Share feedback',feedbackFormHtml(queue.id,queue.serviceLabel||queue.service||'Office of Student Services'));
+}
+async function openFeedbackFromEmailLink(token){
+  currentFeedbackLinkToken=token;
+  try{
+    const result=await SharedAppointments.request('/feedback-link','POST',{token});
+    const queue=result.queue||{};
+    currentCsmStep=1;
+    openModal('Share feedback',feedbackFormHtml(queue.id,queue.service||'Service'));
+  }catch(error){currentFeedbackLinkToken=null;openModal('Feedback link unavailable',`<p role="status">${escapeHtml(error.message||'This feedback link is invalid, expired, or no longer available.')}</p>`,[{label:'Close',cls:'btn-ghost',action:closeModal}]);}
+}
+function syncCsmCharterAnswers(){
+  const unknown=document.getElementById('csmCc1')?.value==='4';
+  const cc2=document.getElementById('csmCc2'),cc3=document.getElementById('csmCc3');
+  if(cc2){cc2.disabled=unknown;cc2.closest('.csm-field').hidden=unknown;if(unknown)cc2.value='5';else if(cc2.value==='5')cc2.value='';}
+  if(cc3){cc3.disabled=unknown;cc3.closest('.csm-field').hidden=unknown;if(unknown)cc3.value='4';else if(cc3.value==='4')cc3.value='';}
+}
+function collectCsmSurvey(){
+  const form=document.getElementById('csmSurveyForm');if(!form)return null;
+  const data={clientType:form.querySelector('#csmClientType').value,sex:form.querySelector('#csmSex').value||null,age:form.querySelector('#csmAge').value||null,region:form.querySelector('#csmRegion').value.trim()||null,cc1:form.querySelector('#csmCc1').value,cc2:form.querySelector('#csmCc2').value,cc3:form.querySelector('#csmCc3').value,sqd:{},suggestions:form.querySelector('#fbComment').value.trim(),email:form.querySelector('#csmEmail').value.trim()};
+  for(const number of Array.from({length:9},(_,index)=>index))data.sqd[number]=form.querySelector(`input[name="csmSqd${number}"]:checked`)?.value||'';
+  if(!validateCsmStep(currentCsmStep)||!form.reportValidity())return null;
+  return data;
 }
 function setFeedbackStars(n) { feedbackStars = n; document.querySelectorAll('#fbStars .fb-star').forEach(b => b.classList.toggle('on', Number(b.dataset.n) <= n)); }
 function submitVisitFeedback(queueId) {
@@ -1464,11 +1633,12 @@ async function renderQueueTicket(queueAlreadyRefreshed = false, background = fal
   const another = `<button class="btn btn-primary" onclick="resetVisit()">Start another visit</button>`;
   const pickupStatus=q.pickupStatus||q.pickupProgress?.documentStatus;
   const activePickup=hasActivePickup(q);
-  const nextStep = isDone ? (pickupStatus==='Preparing'?'Wait for OSS to prepare your document.':pickupStatus==='Ready'?(q.deliveryFormat==='digital'?(q.digitalDeliveryStatus==='Sent'?'Check your verified email for your document.':q.digitalDeliveryStatus==='Failed'?'Delivery failed — contact OSS.':q.digitalDeliveryStatus==='Uncertain'?'Delivery needs review — contact OSS.':'Wait for OSS to send your soft copy to your verified email.'):activePickup?'View your pickup queue and bring a valid ID.':q.deliveryFormat==='hard'?'Join the pickup queue before coming to OSS.':'Choose how to receive your document.'):pickupStatus==='Claimed'?'Your document has been released.':q.feedback?'Your visit is complete. Thank you for your feedback.':(q.pickupOfVisitId||q.pickupTransactionId)?'Your pickup visit is complete.':'Your visit is complete. You may share feedback about your service below.') : q.status==='Called' ? 'Proceed to '+(q.assignedAdminName || 'the OSS counter')+' now and show your Visit ID.' : q.status==='Serving' ? 'Your service is in progress. Follow the instructions from OSS staff.' : q.status==='Skipped' ? 'Speak with the OSS front desk to review your missed call.' : q.status==='Cancelled' ? 'Start another visit if you still need assistance.' : q.status==='Unfinished' ? (q.returnPlan==='walkin' ? 'Return to OSS with your requirements when walk-ins are available. Show your Visit ID to an Admin.' : 'Your visit is unfinished. Contact OSS about your return appointment.') : 'Stay near OSS and watch for your queue number to be called.';
-  const nextStepText=q.status==='Waiting'?(isAppt&&!due?'Wait for your scheduled time. You will be called when it arrives.':'Stay near the OSS and wait for your queue number to be called.'):nextStep;
+  const nextStep = isDone ? (pickupStatus==='Preparing'?'Wait for OSS to prepare your document.':pickupStatus==='Ready'?(q.deliveryFormat==='digital'?(q.digitalDeliveryStatus==='Sent'?'Check your verified email for your document.':q.digitalDeliveryStatus==='Failed'?'Delivery failed — contact OSS.':q.digitalDeliveryStatus==='Uncertain'?'Delivery needs review — contact OSS.':'Wait for OSS to send your soft copy to your verified email.'):activePickup?'View your pickup queue and bring a valid ID.':q.deliveryFormat==='hard'?'Join the pickup queue before coming to OSS.':'Choose how to receive your document.'):pickupStatus==='Claimed'?'Your document has been released.':(q.pickupOfVisitId||q.pickupTransactionId)?'Your pickup visit is complete.':'Your visit is complete.') : q.status==='Called' ? 'Proceed to '+(q.assignedAdminName || 'the OSS counter')+' now and show your Visit ID.' : q.status==='Serving' ? 'Your service is in progress. Follow the instructions from OSS staff.' : q.status==='Skipped' ? 'Speak with the OSS front desk to review your missed call.' : q.status==='Cancelled' ? 'Start another visit if you still need assistance.' : q.status==='Unfinished' ? (q.returnPlan==='walkin' ? 'Return to OSS with your requirements when walk-ins are available. Show your Visit ID to an Admin.' : 'Your visit is unfinished. Contact OSS about your return appointment.') : 'Stay near OSS and watch for your queue number to be called.';
+  const completedNextStep=isDone?(q.feedback?'Your service is complete.':q.evaluationEligible===true?'Your service is complete. Share your feedback about your experience with the OSS.':nextStep):nextStep;
+  const nextStepText=q.status==='Waiting'?(isAppt&&!due?'Wait for your scheduled time. You will be called when it arrives.':'Stay near the OSS and wait for your queue number to be called.'):completedNextStep;
   const progressOpen=lastTicketRender.id===q.id ? (document.querySelector('.queue-visit-journey')?.open ?? !isDone) : !isDone;
   document.getElementById('visitorContent').innerHTML = `
-    <div class="visitor-page-wrap"><div class="card card-pad queue-record"><h3>Your Visit Pass</h3><p class="field-hint">Keep your Visit ID to access your pass through Check My Visit.</p><section class="visit-status-summary" aria-label="Queue and service status"><span class="visit-status-caption">Queue status</span><h4>${statusPill(UniServeUX.visitStatus(q))}</h4>${pickupSummaryHtml(q)}<div class="visit-next-step"><strong>What's next?</strong><p>${escapeHtml(nextStepText)}</p></div>${applicantServiceStatusHtml(q,db)}</section><div class="queue-ticket-wrap">
+    <div class="visitor-page-wrap"><div class="card card-pad queue-record"><h3>Your Visit Pass</h3><p class="field-hint">Keep your Visit ID to access your pass through Check My Visit.</p><section class="visit-status-summary" aria-label="Queue and service status"><span class="visit-status-caption">Queue status</span><h4>${statusPill(UniServeUX.visitStatus(q))}</h4>${pickupSummaryHtml(q)}<div class="visit-next-step"><strong>What's next?</strong><p>${escapeHtml(nextStepText)}</p>${isDone?feedbackSectionHtml(q):''}</div>${applicantServiceStatusHtml(q,db)}</section><div class="queue-ticket-wrap">
       ${waitBanner}
       <div class="qt-layout">
         <div class="qt-main ${isDone ? 'qt-main-complete' : ''}">
@@ -1504,7 +1674,6 @@ async function renderQueueTicket(queueAlreadyRefreshed = false, background = fal
           </div>
         </div>
         <div class="qt-side">
-          ${feedbackSectionHtml(q)}
           <details class="visit-journey queue-visit-journey" ${progressOpen?'open':''}><summary><span class="visit-journey-title">Visit progress</span><span class="visit-journey-status">${escapeHtml(UniServeUX.visitStatus(q))}</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m6 9 6 6 6-6"/></svg></summary><div class="queue-journey-body">${visitProgressHtml(q, q.appointmentProgress || linkedAppt)}</div></details>
           ${isDone ? '' : nowServing}
           ${q.caseStatus?`<div class="card card-pad"><h3>Case follow-up</h3><p>Visit: Completed &middot; Case: ${escapeHtml(q.caseStatus)}</p><p class="field-hint">${q.caseStatus==='Resolved'?'Your concern has been resolved.':'Your visit is complete. Your concern remains under review.'}</p></div>`:''}
@@ -1539,8 +1708,10 @@ function selectDeliveryFormat(input){
 function chooseDocumentDelivery(){
   const q=loadDB().queues.find(item=>item.id===myActiveQueueId);if(!q?.visitId)return;
   if(hasActivePickup(q)){joinDocumentPickup();return;}
-  const choice=q.deliveryFormat||'';
-  const options=`<fieldset class="delivery-format-options"><legend>Choose how to receive your document</legend><label class="delivery-format-option"><input type="checkbox" name="deliveryFormatChoice" value="hard" ${choice==='hard'?'checked':''} onchange="selectDeliveryFormat(this)"><span><strong>Hard copy at OSS</strong><small>Pick up your document in person.</small></span></label><label class="delivery-format-option"><input type="checkbox" name="deliveryFormatChoice" value="digital" ${choice==='digital'?'checked':''} onchange="selectDeliveryFormat(this)"><span><strong>Soft copy by email</strong><small>Receive it at your verified email address.</small></span></label></fieldset>`;
+  // Offer only the copies the office confirmed for this service; unconfirmed services offer both, as before.
+  const output=q.documentOutputSnapshot,allowHard=!['none','digital'].includes(output),allowDigital=!['none','physical'].includes(output);
+  const choice=q.deliveryFormat||(allowHard!==allowDigital?(allowHard?'hard':'digital'):'');
+  const options=`<fieldset class="delivery-format-options"><legend>Choose how to receive your document</legend>${allowHard?`<label class="delivery-format-option"><input type="checkbox" name="deliveryFormatChoice" value="hard" ${choice==='hard'?'checked':''} onchange="selectDeliveryFormat(this)"><span><strong>Hard copy at OSS</strong><small>Pick up your document in person.</small></span></label>`:''}${allowDigital?`<label class="delivery-format-option"><input type="checkbox" name="deliveryFormatChoice" value="digital" ${choice==='digital'?'checked':''} onchange="selectDeliveryFormat(this)"><span><strong>Soft copy by email</strong><small>Receive it at your verified email address.</small></span></label>`:''}</fieldset>`;
   openModal('Document delivery',options,[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Save',cls:'btn-primary',action:async()=>{const format=document.querySelector('input[name="deliveryFormatChoice"]:checked')?.value;if(!format){toast('Choose a delivery format.','err');return;}try{const result=await SharedAppointments.visitorRequest('/visits/'+encodeURIComponent(q.visitId)+'/delivery','PATCH',{format});if(!result)return;closeModal();await renderQueueTicket();if(format==='hard'&&q.pickupStatus==='Ready'&&isOfficeHours())joinDocumentPickup();else toast(format==='digital'?'OSS will process your soft-copy request.':(q.pickupStatus==='Ready'?'Hard-copy pickup selected. Join the pickup queue during OSS office hours.':'Hard-copy pickup selected.'),'ok');}catch(e){toast(escapeHtml(e.message),'err');}}}
@@ -1649,7 +1820,7 @@ function showPassModalReadonly(apptIn, embedded = false) {
 
   const statusLabel = UniServeUX.appointmentStatus(appt);
   const queueStatus = linked ? '<p><strong>Queue status:</strong> '+statusPill(UniServeUX.visitStatus(linked))+'</p>' : '';
-  const summary = '<section class="visit-status-summary appointment-status-summary" aria-label="Appointment and service status"><span class="visit-status-caption">Appointment status</span><h4>'+statusPill(statusLabel)+'</h4>'+queueStatus+((bookingConflict||appt.needsRescheduling)?'<p><strong>Action needed:</strong> Needs rescheduling</p>':'')+'<div class="visit-next-step"><strong>What\'s next?</strong><p>'+note+'</p></div>'+applicantServiceStatusHtml(appt,db)+'</section>';
+  const summary = '<section class="visit-status-summary appointment-status-summary" aria-label="Appointment and service status"><span class="visit-status-caption">Appointment status</span><h4>'+statusPill(statusLabel)+'</h4>'+queueStatus+((bookingConflict||appt.needsRescheduling)?'<p class="appointment-action-note">Needs rescheduling</p>':'')+'<div class="visit-next-step"><strong>What\'s next?</strong><p>'+note+'</p></div>'+applicantServiceStatusHtml(appt,db)+'</section>';
   const body = `${summary}${banner}${appt.rescheduleRequested?'<div class="reschedule-pending-note" role="status"><span class="reschedule-note-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><strong>Schedule change requested</strong><p>'+ (appt.needsRescheduling?'The previous requested slot has been released. Wait for OSS to confirm a new time.':appt.status==='No-show'?'Your missed appointment is not confirmed again. Wait for OSS to arrange a new time.':'Waiting for OSS confirmation. Your current appointment stays the same for now.') +'</p></div></div>':''}${ticketAvailable?appointmentPassHtml(appt):(appt.visitId||appt.requestReference||appt.code?`<div class="appointment-reference"><span>${appt.visitId?'Visit ID':'Request reference'}</span><strong>${escapeHtml(appt.visitId||appt.requestReference||appt.code)}</strong></div>`:'')}${appointmentJourneyHtml(appt)}${visitExtrasHtml(appt)}${requirementsBlockHtml(db, appt)}`;
   if (embedded) {
     visitorView = 'checkvisit';
@@ -1692,10 +1863,11 @@ function renderHistoryStep() {
   if(f.step==='email')body=`<div class="modal-body"><p class="field-hint">Verify your email to view your past visits.</p><div class="field"><label for="hsEmail">Email</label><input id="hsEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(f.email)}" aria-describedby="historyInlineError" onkeydown="if(event.key==='Enter')sendHistoryCode()">${error}</div><p class="field-hint">Use the email address you provided when starting your visit.</p></div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="visitorSectionBack()">Cancel</button><button type="button" id="historySendCodeButton" class="btn btn-primary" onclick="sendHistoryCode()">Send Code</button></div>`;
   else if(f.step==='code')body=`<div class="modal-body"><div class="history-code-note"><p>A verification code has been requested for ${escapeHtml(f.email)}.</p></div><div class="field history-code-field"><label class="verification-code-label" for="hsCode">Verification code</label><input id="hsCode" class="verification-code-input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="historyInlineError" oninput="clearHistoryCodeError(this)" onkeydown="if(event.key==='Enter')verifyHistoryCode()">${error}</div><div class="history-resend-row"><button class="btn btn-ghost btn-sm resend-text" onclick="resendHistoryCode()">Resend code</button></div></div><div class="modal-foot"><button class="btn btn-ghost" onclick="changeHistoryEmail()">Cancel</button><button id="hsVerifyButton" class="btn btn-primary history-verify-button" onclick="verifyHistoryCode()">Verify</button></div>`;
   else {
-    const db=loadDB(),rows=visitorHistoryFor(db,f.email);
+    const db=loadDB(),rows=visitorHistoryFor(db,f.email,f.queues||[],f.appointments||[]);
     body=rows.length?`<div class="visitor-history-list">${rows.map(r=>{
-      const appt=db.appointments.find(a=>(a.visitId||a.requestReference||a.code)===r.ref),queue=db.queues.find(q=>q.visitId===r.ref);
-      return `<article class="visitor-history-item"><div class="visitor-history-icon" aria-hidden="true">${icon(appt?'calendar':'ticket',18)}</div><div class="visitor-history-detail"><div class="visitor-history-title"><b>${escapeHtml(r.label)}</b>${statusPill(r.status)}</div><div class="visitor-history-meta"><span>${escapeHtml(formatVisitorDateTime(r.when))}</span><span class="visitor-history-ref">${escapeHtml(r.ref)}</span><span>${appt?'Appointment':'Walk-in'}</span></div></div><div class="visitor-history-actions">${appt||queue?`<button class="btn btn-ghost btn-sm" onclick="openHistoryVisit('${escapeHtml(r.ref)}')">View visit</button>`:''}</div></article>`;
+      const appt=db.appointments.find(a=>(r.appointmentId&&a.id===r.appointmentId)||(a.visitId||a.requestReference||a.code)===r.ref),queue=db.queues.find(q=>(r.queueId&&q.id===r.queueId)||q.visitId===r.ref);
+      const appointmentVisit=!!appt||r.entryType==='appointment'||!!r.appointmentId;
+      return `<article class="visitor-history-item"><div class="visitor-history-icon" aria-hidden="true">${icon(appointmentVisit?'calendar':'ticket',18)}</div><div class="visitor-history-detail"><div class="visitor-history-title"><b>${escapeHtml(r.label)}</b>${statusPill(r.status)}</div><div class="visitor-history-meta"><span>${escapeHtml(formatVisitorDateTime(r.when))}</span><span class="visitor-history-ref">${escapeHtml(r.ref)}</span><span>${appointmentVisit?'Appointment':'Walk-in'}</span></div></div><div class="visitor-history-actions"><button class="btn btn-ghost btn-sm" onclick="openHistoryVisit('${escapeHtml(r.ref)}','${escapeHtml(r.queueId||'')}','${escapeHtml(r.appointmentId||'')}')">View visit</button></div></article>`;
     }).join('')}</div>`:'<p class="field-hint">No visits were found for this email yet.</p>';
     body+='<div class="visitor-history-footer"><div class="visitor-history-footer-actions"><button class="btn btn-ghost btn-sm" onclick="openVisitorSessions()">Manage sessions</button><button class="btn btn-ghost btn-sm" onclick="changeHistoryEmail()">Use a different email</button></div></div>';
   }
@@ -1796,6 +1968,7 @@ async function verifyHistoryCode() {
     const result=await UniServeUX.request('/history/verify','POST',{challengeId:f.challengeId,code:entered});
     if(historyFlow!==f)return;
     if(result.visitorToken) sessionStorage.setItem('ossuniserve_visitor_token',result.visitorToken); if(result.appointments) SharedAppointments.cache({appointments:result.appointments});const db=loadDB();for(const queue of result.queues){db.queues=db.queues.filter(q=>q.id!==queue.id).concat(queue);}saveDB(db);
+    f.queues=Array.isArray(result.queues)?result.queues:[];f.appointments=Array.isArray(result.appointments)?result.appointments:[];
     f.step='verified';f.code='';renderHistoryStep();
   }catch(error){if(historyFlow===f)visitorFormError(error.message||'Could not verify the code. Please try again.', 'historyInlineError');}
   finally{historyRequestBusy=false;if(verifyButton){verifyButton.disabled=false;verifyButton.textContent='Verify';}}
@@ -1894,17 +2067,32 @@ function clearHistoryCodeError(input){
   input.value=input.value.replace(/[^0-9]/g,'');input.removeAttribute('aria-invalid');input.closest('.field')?.classList.remove('has-error');
   const error=document.getElementById('historyInlineError');if(error){error.hidden=true;error.textContent='';}
 }
-function openHistoryVisit(ref) {
+async function openHistoryVisit(ref, queueId='', appointmentId='') {
   window.historyVisitOpen=true;updateVisitorBackButton();
-  const db=loadDB(),queue=db.queues.find(q=>q.visitId===ref),appt=db.appointments.find(a=>(a.visitId||a.requestReference||a.code)===ref);
+  const db=loadDB(),queue=(queueId&&db.queues.find(q=>q.id===queueId))||db.queues.find(q=>q.visitId===ref),appt=(appointmentId&&db.appointments.find(a=>a.id===appointmentId))||db.appointments.find(a=>(a.visitId||a.requestReference||a.code)===ref);
   if(queue){myActiveQueueId=queue.id;visitorView='checkvisit';persistSession();renderVisitorSidebar();renderQueueTicket();}
   else if(appt)showPassModalReadonly(appt,true);
+  else {
+    try {
+      const result=await UniServeUX.request('/visits/'+encodeURIComponent(queueId||ref));
+      if(!result.queue)throw new Error('This visit is no longer available.');
+      const updated=loadDB();updated.queues=updated.queues.filter(q=>q.id!==result.queue.id).concat(result.queue);saveDB(updated);
+      myActiveQueueId=result.queue.id;visitorView='checkvisit';persistSession();renderVisitorSidebar();renderQueueTicket();
+    } catch(error) { toast(escapeHtml(error.message||'Could not open this visit.'),'err'); }
+  }
 }
 
 const initialVisitorParams = new URLSearchParams(location.search);
 const initialServiceKey = initialVisitorParams.get('service');
 const initialVisitorFlow = initialVisitorParams.get('flow');
-if (initialServiceKey) {
+const initialFeedbackToken = new URLSearchParams(location.hash.slice(1)).get('feedback_token');
+if (initialFeedbackToken) {
+  // The bearer token is intentionally carried in the fragment and removed before
+  // any API request or page interaction can copy it into a referrer or later URL.
+  history.replaceState(null,'',location.pathname+location.search);
+  navigateVisitor('checkvisit');
+  document.addEventListener('DOMContentLoaded',()=>openFeedbackFromEmailLink(initialFeedbackToken),{once:true});
+} else if (initialServiceKey) {
   navigateVisitor('documents',initialServiceKey);
 } else if (initialVisitorFlow && Object.prototype.hasOwnProperty.call(VISITOR_TITLES, initialVisitorFlow)) {
   navigateVisitor(initialVisitorFlow);

@@ -1,0 +1,44 @@
+/* Read-only service procedure steps (visitor Requirements & Forms, Admin services and transactions). */
+.service-procedure-steps { display:grid; gap:12px; margin:0; padding:0; list-style:none; }
+.service-procedure-step { display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; gap:10px; margin:0; }
+.service-procedure-number { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:color-mix(in srgb,var(--accent) 10%,var(--surface)); color:var(--accent-strong,var(--accent)); font-size:.7rem; font-weight:600; line-height:1; }
+.service-procedure-body { display:grid; gap:2px; min-width:0; }
+.service-procedure-body p { margin:0; overflow-wrap:anywhere; }
+.service-procedure-primary { color:var(--text); font-size:.8rem; line-height:1.45; }
+.service-procedure-secondary { color:var(--text-soft); font-size:.76rem; line-height:1.45; }
+.service-procedure-label { color:var(--text-soft); font-weight:600; }
+.service-procedure-meta { color:var(--text-soft); font-size:.72rem; line-height:1.4; }
+.service-procedure-text { display:grid; gap:4px; }
+.service-procedure-text p { margin:0; color:var(--text); font-size:.8rem; line-height:1.5; overflow-wrap:anywhere; }
+.service-procedure-empty { margin:0; color:var(--text-soft); font-size:.76rem; }
+
+/* Visitor Requirements & Forms: Service standards section. */
+.service-standards-facts { display:grid; gap:8px; margin:14px 0 0; }
+.service-standards-facts > div { display:grid; grid-template-columns:minmax(120px,38%) minmax(0,1fr); gap:10px; margin:0; }
+.service-standards-facts dt { color:var(--text-soft); font-size:.76rem; }
+.service-standards-facts dd { margin:0; color:var(--text); font-size:.8rem; line-height:1.45; overflow-wrap:anywhere; }
+.service-standards-facts dd p { margin:0; }
+.service-standards-subheading { margin:16px 0 10px; padding-top:14px; border-top:1px solid var(--border); color:var(--text); font-size:.8rem; font-weight:600; }
+.service-standards-charter { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin:16px 0 0; padding-top:12px; border-top:1px solid var(--border); color:var(--text-soft); font-size:.74rem; line-height:1.5; }
+.service-standards-charter a { display:inline-flex; align-items:center; gap:4px; color:var(--accent-strong,var(--accent)); font-weight:500; text-decoration:none; transition:color .15s; }
+.service-standards-charter a:hover { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+.service-standards-charter a:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; border-radius:3px; }
+.service-standards-charter a svg { flex:none; }
+@media(max-width:520px) { .service-standards-facts > div { grid-template-columns:minmax(0,1fr); gap:2px; } }
+@media(prefers-reduced-motion:reduce) { .service-standards-charter a { transition:none; } }
+
+/* Admin: compact read-only procedure guidance. */
+.service-editor-processing-list > .service-editor-procedures { grid-column:1 / -1; }
+.service-editor-processing-list > .service-editor-procedures dd { white-space:normal; }
+.service-editor-processing-list .service-procedure-steps { gap:10px; margin-top:4px; }
+.txn-procedure-details { margin:14px 0 0; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.txn-procedure-details > summary { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; color:var(--text); font-size:.8rem; font-weight:600; cursor:pointer; list-style:none; border-radius:8px; transition:background .15s; }
+.txn-procedure-details > summary::-webkit-details-marker { display:none; }
+.txn-procedure-details > summary:hover { background:var(--surface-2); }
+.txn-procedure-details > summary:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; }
+.txn-procedure-details > summary svg { flex:none; color:var(--text-soft); transition:transform .15s; }
+.txn-procedure-details[open] > summary svg { transform:rotate(180deg); }
+.txn-procedure-details > summary small { margin-left:auto; color:var(--text-soft); font-size:.7rem; font-weight:400; }
+.txn-procedure-body { display:grid; gap:10px; padding:4px 12px 12px; }
+.txn-procedure-note { margin:0; color:var(--text-soft); font-size:.72rem; line-height:1.45; }
+@media(prefers-reduced-motion:reduce) { .txn-procedure-details > summary, .txn-procedure-details > summary svg { transition:none; } }

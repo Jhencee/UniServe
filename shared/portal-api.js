@@ -183,6 +183,7 @@
       if(result.activityLog)serverAudit=result.activityLog;
       for(const key of ['activityLog','transactions','appointments','queues'])if(Array.isArray(result[key]))db[key]=result[key];
       db.feedbackSummary=result.feedbackSummary;
+      db.csmSummary=result.csmSummary;
       db.services=catalog.services.map(service=>({...service,examples:(service.examples||[]).map(({dataUrl,...metadata})=>metadata)}));
       saveDB(db);
     }
@@ -227,7 +228,7 @@
       const enter=async()=>{
         const result=await request('/history','GET',undefined,{headers:{Accept:'application/json','X-Visitor-Token':sessionStorage.getItem('ossuniserve_visitor_token')||''}});
         SharedAppointments.cache({appointments:result.appointments});cache({queues:result.queues});
-        historyFlow={step:'verified',email:result.email,code:''};
+        historyFlow={step:'verified',email:result.email,code:'',queues:Array.isArray(result.queues)?result.queues:[],appointments:Array.isArray(result.appointments)?result.appointments:[]};
         window.visitorHistoryGateEntering=true;
         try{navigateVisitor('history');}finally{window.visitorHistoryGateEntering=false;}
       };
@@ -267,11 +268,17 @@
     window.refreshChatIfNeeded=async function(id){try{const result=cache(await request('/chats/'+id+'/read','POST',{}));const area=document.getElementById('chatMsgArea');if(area)area.innerHTML=renderBubbles(result.chat);}catch(_){};};
     let feedbackBusy=false;
     submitVisitFeedback=async function(id,draft){
-      if(feedbackBusy)return;const data=draft||{quality:Number(document.querySelector('input[name="evaluation-quality"]:checked')?.value),timeliness:Number(document.querySelector('input[name="evaluation-timeliness"]:checked')?.value),courtesy:Number(document.querySelector('input[name="evaluation-courtesy"]:checked')?.value),comment:document.getElementById('fbComment')?.value.trim()||''};
-      if(!data.quality||!data.timeliness||!data.courtesy){toast('Please rate each service criterion.','err');return;}
+      if(feedbackBusy)return;
+      const data=draft||collectCsmSurvey();if(!data)return;
       feedbackBusy=true;
-      try{cache(await request('/queue/'+id+'/feedback','POST',data));feedbackStars=0;renderQueueTicket();toast('Thanks for your feedback!','ok');}
-      catch(e){if(e.status===401)SharedAppointments.verify(()=>submitVisitFeedback(id,data));else toast(escapeHtml(e.message),'err');}
+      try{
+        const emailLink=!!currentFeedbackLinkToken;
+        cache(await request('/queue/'+encodeURIComponent(id)+'/feedback','POST',{...data,...(emailLink?{feedbackToken:currentFeedbackLinkToken}:{})}));
+        closeModal();
+        if(emailLink){currentFeedbackLinkToken=null;toast('Thank you. Your feedback has been recorded.','ok');}
+        else {renderQueueTicket();toast('Thank you for your feedback.','ok');}
+      }
+      catch(e){if(e.status===401&&!currentFeedbackLinkToken)SharedAppointments.verify(()=>submitVisitFeedback(id,data));else toast(escapeHtml(e.message),'err');}
       finally{feedbackBusy=false;}
     };
     const oldLookup=lookupMyVisit;

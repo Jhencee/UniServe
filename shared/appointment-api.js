@@ -301,6 +301,7 @@
       recordRefreshPromise=(async()=>{
         const result=await request('/service-records','GET',undefined,{signal:AbortSignal.timeout(30000)}),db=loadDB();
         window.UniServeLifecycleIntegration=result.lifecycleIntegration===true;
+        window.UniServeDigitalDeliveryAvailable=result.digitalDeliveryAvailable!==false;
         db.transactions=db.transactions.filter(t=>!t.shared && !result.transactions.some(s=>s.id===t.id||s.visitId&&s.visitId===t.visitId)).concat(result.transactions);
         db.visitorLog=db.visitorLog.filter(l=>!l.shared && !result.visitorLog.some(s=>s.id===l.id||s.visitId&&s.visitId===l.visitId)).concat(result.visitorLog);
         (window.SecureState?SecureState.persist(snapshot(db)):localStorage.setItem(DB_KEY,JSON.stringify(snapshot(db))));
@@ -356,7 +357,7 @@
         const db=loadDB(),q=db.queues.find(q=>q.id===id);
         if(q&&typeof queueRequirementState==='function'&&!queueRequirementState(db,q).ready){toast('Check all requirements before completing this visit.','warn');return;}
         const complete=async(documentPreparation=false)=>{const outcome=document.getElementById('queueServiceOutcome')?.value||'',reason=document.getElementById('queueOutcomeReason')?.value.trim()||'',confirmation=document.getElementById('queueFulfillmentConfirm');if(outcome==='Completed'&&!confirmation?.checked){toast('Confirm that the service has been fulfilled.','err');return;}try{cache(await request('/queue/'+encodeURIComponent(id),'PATCH',{status:'Completed',documentPreparation,...(outcome?{serviceOutcome:outcome,outcomeReason:reason,...(outcome==='Completed'?{fulfillmentConfirmed:confirmation.checked}:{})}:{})}));sessionStorage.removeItem('uniserve_document_preparation:'+id);closeModal();await records();await renderQueueDashboard();renderSidebar();toast(documentPreparation?'Visit completed. Document is being prepared for delivery.':'Visit completed and logged.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
-        if(q&&!q.pickupTransactionId){const preparation=typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);const outcome=window.UniServeLifecycleIntegration&&!q.restricted?'<div class="field"><label for="queueServiceOutcome">Service request outcome</label><select id="queueServiceOutcome"><option value="">No status change</option><option value="Under Review">Under review</option><option value="Awaiting Requirements">Awaiting requirements</option><option value="In Progress">In progress</option><option value="Approved">Approved</option>'+(preparation?'':'<option value="Completed">Service fulfilled</option>')+'<option value="Disapproved">Disapproved</option></select></div><div class="field" id="queueFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="queueFulfillmentConfirm"><input type="checkbox" id="queueFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div><div class="field"><label for="queueOutcomeReason">Reason or note</label><textarea id="queueOutcomeReason" maxlength="1000" placeholder="Add an optional note."></textarea></div>':'';openModal('Complete visit','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record. The service request may continue.')+'</p>'+outcome,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete visit',cls:'btn-primary',action:()=>complete(preparation)}]);const statusControl=document.getElementById('queueServiceOutcome'),fulfillmentField=document.getElementById('queueFulfillmentField'),fulfillmentControl=document.getElementById('queueFulfillmentConfirm'),note=document.getElementById('queueOutcomeReason');if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Requirements'?'Explain what requirements remain outstanding.':statusControl.value==='Disapproved'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}return;}
+        if(q&&!q.pickupTransactionId){const preparation=q.requestStatus!=='Declined'&&q.documentOutputSnapshot!=='none'&&typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);const outcome=window.UniServeLifecycleIntegration&&!q.restricted?'<div class="field"><label for="queueServiceOutcome">Service request outcome</label><select id="queueServiceOutcome"><option value="">No status change</option><option value="Under Review">Under review</option><option value="Awaiting Requirements">Awaiting requirements</option><option value="In Progress">In progress</option><option value="Approved">Approved</option>'+(preparation?'':'<option value="Completed">Service fulfilled</option>')+(preparation?'':'<option value="Disapproved">Disapproved</option>')+'</select></div><div class="field" id="queueFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="queueFulfillmentConfirm"><input type="checkbox" id="queueFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div><div class="field"><label for="queueOutcomeReason">Reason or note</label><textarea id="queueOutcomeReason" maxlength="1000" placeholder="Add an optional note."></textarea></div>':'';openModal('Complete visit','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record. The service request may continue.')+'</p>'+outcome,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete visit',cls:'btn-primary',action:()=>complete(preparation)}]);const statusControl=document.getElementById('queueServiceOutcome'),fulfillmentField=document.getElementById('queueFulfillmentField'),fulfillmentControl=document.getElementById('queueFulfillmentConfirm'),note=document.getElementById('queueOutcomeReason');if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Requirements'?'Explain what requirements remain outstanding.':statusControl.value==='Disapproved'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}return;}
         await complete();}catch(e){toast(escapeHtml(e.message),'err');}
     };
     const original=renderAppointments;
@@ -418,39 +419,37 @@
 })();
 
 let staffSlotVersion=0;
-function selectStaffAppointmentSlot(button) {
- const input=document.getElementById('mApptTime');if(!input||input.disabled||button.disabled)return;
- input.value=button.dataset.time;
- document.querySelectorAll('#staffSlotChoices button[data-time]').forEach(row=>row.setAttribute('aria-pressed',String(row===button)));
+function selectStaffAppointmentSlot(input) {
+ if(!input||input.disabled)return;
  if(typeof calendarAppointmentWarning==='function')calendarAppointmentWarning();
+ if(typeof updateStaffScheduleAction==='function')updateStaffScheduleAction();
 }
-function staffAppointmentSlotsHtml(result,selected='') {
+function staffAppointmentSlotsHtml(result) {
  const slots=result.availability||result.slots.map(time=>({time,available:true,status:'available'}));
- const count=slots.filter(slot=>slot.available).length;
- return '<p class="staff-slot-summary" role="status">'+count+' '+(count===1?'time slot available':'time slots available')+'</p><div class="staff-slot-list" role="group" aria-label="Appointment times">'+slots.map(slot=>{
-  const occupied=slot.occupied===undefined?'':slot.occupied+'/'+slot.capacity;
-  const reserved=result.currentReservation?.time===slot.time;
-  const label=slot.status==='past'?'Time passed':!slot.available?'Full':reserved?'Your reserved time':slot.remaining===undefined?'Available':slot.remaining+' available';
-  const breakdown=slot.pending===undefined?'':'<small class="staff-slot-breakdown">'+slot.pending+' pending &middot; '+slot.confirmed+' confirmed'+(reserved?' &middot; excludes this appointment':'')+'</small>';
-  return '<button type="button" class="staff-slot-option" data-time="'+escapeHtml(slot.time)+'" aria-pressed="'+(slot.available&&slot.time===selected)+'" '+(!slot.available?'disabled':'')+' onclick="selectStaffAppointmentSlot(this)"><span>'+escapeHtml(UniServeUX.timeLabel(slot.time))+'</span><span class="staff-slot-availability">'+label+(occupied?' <small>'+occupied+'</small>':'')+breakdown+'</span></button>';
- }).join('')+'</div>'+(slots.length?'':'<p class="field-hint">No appointment times for this date. Choose another date.</p>')+'';
+ const available=slots.filter(slot=>slot.available).length;
+ return {slots,available,options:slots.map(slot=>{
+  const remaining=slot.remaining!==undefined&&slot.remaining!==null&&Number.isFinite(Number(slot.remaining))?Number(slot.remaining):null;
+  const label=UniServeUX.timeLabel(slot.time)+(slot.available&&remaining!==null?' \u00B7 '+remaining+' available':'');
+  return '<option value="'+escapeHtml(slot.time)+'" '+(!slot.available?'disabled':'')+'>'+escapeHtml(label)+'</option>';
+ }).join('')};
 }
 async function refreshStaffAppointmentSlots(){
  const version=++staffSlotVersion,input=document.getElementById('mApptTime'),date=document.getElementById('mApptDate')?.value,host=document.getElementById('staffSlotChoices');
- if(!input)return;input.disabled=true;input.innerHTML='<option value="">'+(date?'Loading slots...':'Choose a date first')+'</option>';
- if(host)host.innerHTML='<p class="field-hint" role="status">'+(date?'Loading appointment times?':'Choose a date to see appointment times.')+'</p>';
- if(!date)return;
+ if(!input)return;input.disabled=true;input.dataset.loading=date?'true':'false';input.dataset.placeholder=date?'Loading available times':'Choose a date first';input.innerHTML='<option value="">'+escapeHtml(input.dataset.placeholder)+'</option>';UniServeUX.refreshSelect?.(input);
+ if(host){host.textContent='';host.setAttribute('role','status');}
+ if(!date){if(typeof updateStaffScheduleAction==='function')updateStaffScheduleAction();return;}
  try{
   const result=await SharedAppointments.request('/appointment-slots?'+new URLSearchParams({date,office:input.dataset.office,exclude:input.dataset.appointmentId}));
   if(version!==staffSlotVersion||!input.isConnected)return;
-  input.innerHTML='<option value="">'+(result.slots.length?'Select an available time':'No available slots')+'</option>'+result.slots.map(time=>'<option value="'+time+'">'+escapeHtml(UniServeUX.timeLabel(time))+'</option>').join('');
-  input.value=result.slots.includes(input.dataset.current)?input.dataset.current:'';input.disabled=!result.slots.length;
-  if(host)host.innerHTML=staffAppointmentSlotsHtml(result,input.value);
+  const options=staffAppointmentSlotsHtml(result);input.dataset.loading='false';input.dataset.placeholder=options.available?'Select an available time':'No available times';input.innerHTML='<option value="">'+escapeHtml(input.dataset.placeholder)+'</option>'+options.options;input.value='';input.disabled=!options.available;UniServeUX.refreshSelect?.(input);
+  if(host)host.textContent=options.available?options.available+' available '+(options.available===1?'time':'times'):'No available times for this date. Choose another date.';
   if(typeof calendarAppointmentWarning==='function')calendarAppointmentWarning();
+  if(typeof updateStaffScheduleAction==='function')updateStaffScheduleAction();
  }catch(error){
   if(version!==staffSlotVersion||!input.isConnected)return;
-  input.innerHTML='<option value="">Availability could not be loaded</option>';
-  if(host)host.innerHTML='<p class="field-hint" role="alert">Could not load times. <button type="button" class="btn btn-ghost btn-sm" onclick="refreshStaffAppointmentSlots()">Retry</button></p>';
+  input.dataset.loading='false';input.dataset.placeholder='Availability could not be loaded';input.innerHTML='<option value="">Availability could not be loaded</option>';input.disabled=true;UniServeUX.refreshSelect?.(input);
+  if(host){host.textContent='Could not load times.';host.setAttribute('role','alert');const retry=document.createElement('button');retry.type='button';retry.className='btn btn-ghost btn-sm';retry.textContent='Retry';retry.onclick=()=>refreshStaffAppointmentSlots();host.append(' ',retry);}
+  if(typeof updateStaffScheduleAction==='function')updateStaffScheduleAction();
   toast(escapeHtml(error.message),'err');
  }
 }
