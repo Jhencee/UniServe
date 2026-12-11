@@ -2236,7 +2236,7 @@ function openTxnDetail(id) {
     <div class="kv"><span>Source</span><span>${escapeHtml(r.entryMethod || 'Not recorded')}</span></div>
     <div class="kv"><span>Classification</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.classification) : 'Not set'}</span></div>
     <div class="kv"><span>Type of transaction</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(transactionTypeLabel(r.artaSnapshot.transactionType)||'Not recorded') : 'Not set'}</span></div>
-    <div class="kv"><span>Processing time</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(r.artaSnapshot.processingTime+' '+r.artaSnapshot.processingUnit) : 'Not set'}</span></div>
+    <div class="kv"><span>Processing time</span><span>${r.artaSnapshot && r.artaSnapshot.serviceKey===r.service ? escapeHtml(artaDurationDisplay(r.artaSnapshot.processingDuration,r.artaSnapshot.processingTime,r.artaSnapshot.processingUnit)||'Not set') : 'Not set'}</span></div>
     <div class="kv"><span>Personnel</span><span>${escapeHtml(assignment?.assignedName || 'Unassigned')}</span></div>
     <div class="txn-detail-section-head"><h4 class="staff-detail-heading">Receipt information</h4>${canRecordReceipt?`<button type="button" class="btn btn-arta-outline btn-sm txn-detail-inline-action" onclick="recordCanonicalReceipt('transaction','${escapeHtml(id)}')">Record receipt</button>`:''}</div>
     <div class="kv"><span>Record received</span><span>${r.receivedAt ? fmtDateTime(r.receivedAt) : 'Not recorded'}</span></div>
@@ -2315,7 +2315,7 @@ function artaDelayDetails(t){
  const state=t.monitorState||(t.status!=='calculated'?'unavailable':t.completedAt?(t.overdue?'completed_beyond_deadline':'completed_within_deadline'):(t.overdue?'overdue':'within_deadline'));
  const status=ArtaTiming.label(state),statusClass=['overdue','overdue_unassigned','completed_beyond_deadline'].includes(state)?'is-danger':['within_deadline','completed_within_deadline'].includes(state)?'is-ok':['approaching','due_today'].includes(state)?'is-warn':'is-neutral';
  const value=(label,raw)=>`<div class="arta-delay-fact"><span>${label}</span><strong>${escapeHtml(raw||'Not recorded')}</strong></div>`;
- const period=t.processingTime?`${t.processingTime} ${t.processingUnit||''}`.trim():'Not recorded';
+ const period=artaDurationDisplay(t.processingDuration,t.processingTime,t.processingUnit)||'Not recorded';
  const elapsed=t.elapsedWorkingSeconds==null?'Unavailable':ArtaTiming.duration(t.elapsedWorkingSeconds);
  return `<div class="arta-delay-status-row"><span>Processing status</span><strong class="arta-delay-status ${statusClass}">${escapeHtml(status)}</strong></div><div class="arta-delay-facts">${value('Service classification',t.classification)}${value('Prescribed processing period',period)}${value('Processing start',t.processingStart?UniServeUX.dateTimeText(t.processingStart):'Not recorded')}${value('Date completed',t.completedAt?UniServeUX.dateTimeText(t.completedAt):'Not completed')}${value('Original deadline',t.originalDeadline?UniServeUX.dateTimeText(t.originalDeadline):'Not available')}${value('Applicable deadline',(t.applicableDeadline||t.extendedDeadline||t.correctedDeadline||t.originalDeadline)?UniServeUX.dateTimeText(t.applicableDeadline||t.extendedDeadline||t.correctedDeadline||t.originalDeadline):'Not available')}${value('Elapsed working time',elapsed)}</div>`;
 }
@@ -2671,12 +2671,16 @@ function numberServiceRequirements(textarea) {
   textarea.setSelectionRange(nextCaret,nextCaret);
 }
 // Citizen's Charter "Type of Transaction" labels; values come only from Super Admin configuration.
+function artaDurationDisplay(components,legacyTime=null,legacyUnit=''){
+ const parts=components&&typeof components==='object'?components:{workingDays:legacyUnit==='Working Days'?Number(legacyTime)||0:0,hours:legacyUnit==='Hours'?Number(legacyTime)||0:0,minutes:legacyUnit==='Minutes'?Number(legacyTime)||0:0};
+ return [['workingDays','working day'],['hours','hour'],['minutes','minute']].filter(([key])=>Number(parts[key])>0).map(([key,label])=>Number(parts[key])+' '+label+(Number(parts[key])===1?'':'s')).join(', ');
+}
 function transactionTypeLabel(value){return ({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[value]||'';}
 function artaServiceReadout(a) {
   if (!a) return '<p class="service-processing-empty">No processing requirements configured.</p>';
   // Read-only for Admin; official standards are managed and verified by the Super Admin.
   const procedures=globalThis.UniServeProcedures?UniServeProcedures.html(a.procedures,{agencyLabel:'Agency:',invalidText:'Procedure steps could not be read. Ask the Super Admin to review this service.'}):'';
-  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Processing time',a.processingTime&&a.processingUnit?`${a.processingTime} ${a.processingUnit}`:''],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
+  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Processing time',artaDurationDisplay(a.processingDuration,a.processingTime,a.processingUnit)],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
   return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div${value===null?' class="service-editor-procedures"':''}><dt>${escapeHtml(label)}</dt><dd>${value===null?(procedures||'Not specified'):escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
 }
 let svcEditing = null;

@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class ArtaServiceController extends Controller {
- private const PROCEDURE_STEPS_PREFIX="UniServeProcedureSteps:v1\n";
+ private const PROCEDURE_STEPS_PREFIX_V1="UniServeProcedureSteps:v1\n";
+ private const PROCEDURE_STEPS_PREFIX_V2="UniServeProcedureSteps:v2\n";
  private const SAFE_INTEGER_MAX=9007199254740991;
 
  public function update(Request $request, string $key) {
@@ -18,6 +19,10 @@ class ArtaServiceController extends Controller {
    'transactionType'=>'sometimes|nullable|in:G2C,G2B,G2G',
    'processingTime'=>'sometimes|nullable|integer|min:1|max:9007199254740991',
    'processingUnit'=>'sometimes|nullable|in:Minutes,Hours,Working Days',
+   'processingDuration'=>'sometimes|array:workingDays,hours,minutes',
+   'processingDuration.workingDays'=>'required_with:processingDuration|integer|min:0|max:9007199254740991',
+   'processingDuration.hours'=>'required_with:processingDuration|integer|min:0|max:9007199254740991',
+   'processingDuration.minutes'=>'required_with:processingDuration|integer|min:0|max:9007199254740991',
    'charterReference'=>'sometimes|nullable|string|max:1000',
    'charterPageReference'=>'sometimes|nullable|string|max:300',
    'effectiveDate'=>'sometimes|nullable|date_format:Y-m-d',
@@ -46,11 +51,20 @@ class ArtaServiceController extends Controller {
    if($date>now('Asia/Manila')->toDateString())throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Future-effective extension eligibility cannot be recorded as current.']);
    $data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
-  $standardFields=['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','standardsVerified'];
+  if(array_key_exists('processingDuration',$data)){
+   $components=\App\Support\ArtaDuration::normalize($data['processingDuration']);
+   if($components===null)throw ValidationException::withMessages(['processingDuration'=>'Enter whole-number duration components of zero or more.']);
+   $data['processingDuration']=$components;
+   [$data['processingTime'],$data['processingUnit']]=\App\Support\ArtaDuration::legacyPair($components);
+  }elseif(array_key_exists('processingTime',$data)||array_key_exists('processingUnit',$data)){
+   $components=\App\Support\ArtaDuration::normalize(null,$data['processingTime']??null,$data['processingUnit']??null);
+   if($components!==null){$data['processingDuration']=$components;[$data['processingTime'],$data['processingUnit']]=\App\Support\ArtaDuration::legacyPair($components);}
+  }
+  $standardFields=['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','standardsVerified'];
   $hasStandards=(bool)array_intersect(array_keys($data),$standardFields);
   $verificationRequested=($data['standardsVerified']??false)===true;
   if($hasStandards){
-   if($verificationRequested)foreach(['classification','processingTime','processingUnit','effectiveDate'] as $field)if(!isset($data[$field]))throw ValidationException::withMessages([$field=>'Provide the approved service standards and effective date before verifying.']);
+   if($verificationRequested)foreach(['classification','processingDuration','effectiveDate'] as $field)if(!isset($data[$field]))throw ValidationException::withMessages([$field=>'Provide the approved service standards and effective date before verifying.']);
    if(array_key_exists('charterReference',$data)&&$data['charterReference']!==null){$data['charterReference']=trim($data['charterReference']);if($verificationRequested&&mb_strlen($data['charterReference'])<10)throw ValidationException::withMessages(['charterReference'=>'Provide a specific Citizen’s Charter title, page or section.']);}
    if(array_key_exists('charterPageReference',$data))$data['charterPageReference']=trim((string)$data['charterPageReference']);
    $effectiveDate=$data['effectiveDate']??null;
@@ -59,9 +73,10 @@ class ArtaServiceController extends Controller {
   }
   foreach(['procedures','fees','personnel'] as $field) $data[$field]=$data[$field]??'';
   if($hasStandards&&$verificationRequested){
-   $data['processingTime']=(int)$data['processingTime'];
-   $limit=\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingTime'],$data['processingUnit']);
-   if($data['processingUnit']==='Working Days'&&!$limit['ready']) throw ValidationException::withMessages(['processingTime'=>$limit['reason']]);
+   if(!\App\Support\ArtaDuration::isPositive($data['processingDuration']??[]))throw ValidationException::withMessages(['processingDuration'=>'The total processing duration must be greater than zero before verification.']);
+   $limit=\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingDuration']);
+   $maximum=\App\Support\ArtaReadiness::STATUTORY_LIMITS[$data['classification']]??null;
+   if($maximum!==null&&($data['processingDuration']['workingDays']??0)>$maximum)throw ValidationException::withMessages(['processingDuration'=>$limit['reason']??'The prescribed period exceeds the statutory working-day limit.']);
   }
   DB::transaction(function()use($key,&$data,$user,$hasStandards,$verificationRequested){
    $settingsRow=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();
@@ -104,7 +119,7 @@ class ArtaServiceController extends Controller {
     $data['standardsVerificationSource']=\App\Support\ArtaReadiness::isLocalMockMode()?'local_mock':'unverified';
    }
    $changes=[];
-   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','processingTime'=>'Processing time','processingUnit'=>'Time unit','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
+   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','processingTime'=>'Processing time','processingUnit'=>'Time unit','processingDuration'=>'Processing time','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
    $labels['effectiveDate']='Standards effective date';
    foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
    if(!$changes)return;
@@ -112,12 +127,12 @@ class ArtaServiceController extends Controller {
    DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);
    SystemAudit::record($user,'Settings',$hasStandards?'Updated Citizen’s Charter service standards':'Updated ARTA service configuration',$key,$changes);
   });
-  $comparison=$hasStandards&&$verificationRequested?\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingTime'],$data['processingUnit']):null;
+  $comparison=$hasStandards&&$verificationRequested?\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingDuration']??null):null;
   return response()->json(['saved'=>true,'verified'=>($data['standardsVerified']??false)===true&&($data['standardsVerificationSource']??'')==='official','limitComparison'=>$comparison['comparison']??($comparison&&!$comparison['ready']?'requires_authoritative_review':null),'localMock'=>\App\Support\ArtaReadiness::isLocalMockMode()]);
  }
 
  private function materialConfigurationChanged(array $data,array $old): bool {
-  foreach(['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
+  foreach(['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
    if(!array_key_exists($field,$data))continue;
    $before=$old[$field]??null;$after=$data[$field];
    if($before===''&&$after===null||$before===null&&$after==='')continue;
@@ -136,34 +151,38 @@ class ArtaServiceController extends Controller {
   $raw=$data['procedures']??'';
   if(!is_string($raw))return; // Request validation handles type and size.
   $oldRaw=$old['procedures']??'';
-  $standardFields=['classification','transactionType','processingTime','processingUnit','effectiveDate','charterReference','charterPageReference','charterDocumentSnapshot'];
+  $standardFields=['classification','transactionType','processingTime','processingUnit','processingDuration','effectiveDate','charterReference','charterPageReference','charterDocumentSnapshot'];
   $standardsChanged=false;
   foreach($standardFields as $field)if(array_key_exists($field,$data)&&($old[$field]??null)!==$data[$field]){$standardsChanged=true;break;}
   if($raw===$oldRaw&&!$standardsChanged&&!$requireComplete)return; // Verify unchanged structured steps before confirming.
-  if(!str_starts_with($raw,self::PROCEDURE_STEPS_PREFIX)){
-   if(str_starts_with((string)$oldRaw,self::PROCEDURE_STEPS_PREFIX))throw ValidationException::withMessages(['procedures'=>'Changed structured procedure steps must remain structured and pass validation.']);
+  $prefix=str_starts_with($raw,self::PROCEDURE_STEPS_PREFIX_V2)?self::PROCEDURE_STEPS_PREFIX_V2:(str_starts_with($raw,self::PROCEDURE_STEPS_PREFIX_V1)?self::PROCEDURE_STEPS_PREFIX_V1:null);
+  if($prefix===null){
+   if(str_starts_with((string)$oldRaw,self::PROCEDURE_STEPS_PREFIX_V1)||str_starts_with((string)$oldRaw,self::PROCEDURE_STEPS_PREFIX_V2))throw ValidationException::withMessages(['procedures'=>'Changed structured procedure steps must remain structured and pass validation.']);
    return; // Legacy free-text remains supported.
   }
-  $steps=json_decode(substr($raw,strlen(self::PROCEDURE_STEPS_PREFIX)),true);
+  $steps=json_decode(substr($raw,strlen($prefix)),true);
   if(!is_array($steps)||!array_is_list($steps))throw ValidationException::withMessages(['procedures'=>'Structured procedure steps are malformed.']);
-  $total=0;$expectedUnit=$data['processingUnit']??$old['processingUnit']??null;
-  if($requireComplete&&!in_array($expectedUnit,['Minutes','Hours','Working Days'],true))throw ValidationException::withMessages(['procedures'=>'A valid prescribed processing unit is required for structured steps.']);
-  $allowed=['clientAction','procedure','personnel','duration','unit'];
+  $allowed=['clientAction','procedure','personnel','duration','unit','durationComponents'];
   foreach($steps as $index=>$step){
    $stepNumber=$index+1;
-   if(!is_array($step)||array_diff(array_keys($step),$allowed)||($requireComplete&&array_diff(['procedure','personnel','duration','unit'],array_keys($step))))throw ValidationException::withMessages(['procedures'=>"Procedure step {$stepNumber} is malformed or incomplete."]);
+   if(!is_array($step)||array_diff(array_keys($step),$allowed)||($requireComplete&&(!isset($step['procedure'],$step['personnel'])||(!array_key_exists('durationComponents',$step)&&(!array_key_exists('duration',$step)||!array_key_exists('unit',$step))))))throw ValidationException::withMessages(['procedures'=>"Procedure step {$stepNumber} is malformed or incomplete."]);
    if(isset($step['clientAction'])&&(!is_string($step['clientAction'])||mb_strlen($step['clientAction'])>1000))throw ValidationException::withMessages(['procedures'=>"Client action in step {$stepNumber} must be no more than 1,000 characters."]);
    $procedure=$step['procedure']??null;$personnel=$step['personnel']??null;$duration=$step['duration']??null;$unit=$step['unit']??null;
    if($procedure!==null&&(!is_string($procedure)||mb_strlen($procedure)>1000))throw ValidationException::withMessages(['procedures'=>"Agency action in step {$stepNumber} must be no more than 1,000 characters."]);
    if($personnel!==null&&(!is_string($personnel)||mb_strlen($personnel)>300))throw ValidationException::withMessages(['procedures'=>"Responsible designation in step {$stepNumber} must be no more than 300 characters."]);
    if($requireComplete&&(!is_string($procedure)||trim($procedure)===''))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs an agency action."]);
    if($requireComplete&&(!is_string($personnel)||trim($personnel)===''))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a responsible designation."]);
-   if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>"Duration in step {$stepNumber} must be a positive whole number."]);
-   if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a processing time."]);
-   if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a valid time unit."]);
-   // Steps may use a different unit (minutes, hours or working days) than the prescribed
-   // period, as Citizen's Charters commonly do. No unit conversion is performed here.
-   if($duration!==null){if($duration>self::SAFE_INTEGER_MAX-$total)throw ValidationException::withMessages(['procedures'=>'The combined procedure duration exceeds the safe numeric range.']);$total+=$duration;}
+   if(array_key_exists('durationComponents',$step)){
+    $parts=$step['durationComponents'];
+    if(!is_array($parts)||array_diff(array_keys($parts),\App\Support\ArtaDuration::COMPONENTS)||array_diff(\App\Support\ArtaDuration::COMPONENTS,array_keys($parts)))throw ValidationException::withMessages(['procedures'=>"Duration in step {$stepNumber} must include working days, hours, and minutes."]);
+    $components=\App\Support\ArtaDuration::normalize($parts);
+    if($components===null)throw ValidationException::withMessages(['procedures'=>"Duration components in step {$stepNumber} must be non-negative whole numbers."]);
+    if($requireComplete&&!\App\Support\ArtaDuration::isPositive($components))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a positive total duration."]);
+   }else{
+    if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>"Duration in step {$stepNumber} must be a positive whole number."]);
+    if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a processing time."]);
+    if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a valid time unit."]);
+   }
   }
  }
 }

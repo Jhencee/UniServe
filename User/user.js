@@ -451,18 +451,22 @@ function requirementsBoxHtml(svc) {
   return svc && svc.requirements && svc.requirements.length
     ? `<div class="req-box"><div class="req-title">${icon('folder',16)}<span>Requirements</span></div><ol class="document-requirements">${svc.requirements.map(r => `<li><span class="documents-file-icon">${icon('folder',16)}</span><span>${escapeHtml(r)}</span></li>`).join('')}</ol>${svc.requirements.length>5?'<button type="button" class="requirements-toggle" aria-expanded="false" onclick="toggleRequirements(this)"><span>See more</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':''}</div>` : '';
 }
+function serviceDurationDisplay(standards){
+ const legacyTime=Number(standards?.processingTime)||0,unit=standards?.processingUnit||'';
+ const parts=standards?.processingDuration&&typeof standards.processingDuration==='object'?standards.processingDuration:{workingDays:unit==='Working Days'?legacyTime:0,hours:unit==='Hours'?legacyTime:0,minutes:unit==='Minutes'?legacyTime:0};
+ return [['workingDays','working day'],['hours','hour'],['minutes','minute']].filter(([key])=>Number(parts[key])>0).map(([key,label])=>Number(parts[key])+' '+label+(Number(parts[key])===1?'':'s')).join(', ');
+}
 function serviceStandardsHtml(service) {
   // Present only when the server includes verified, public service standards (ApplicantResponse::service).
   const standards=service?.arta;
   if(!standards)return '';
   const lines=value=>String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
-  const units={Minutes:['minute','minutes'],Hours:['hour','hours'],'Working Days':['working day','working days']};
-  const period=Number(standards.processingTime),unit=units[standards.processingUnit];
+  const period=serviceDurationDisplay(standards);
   const facts=[];
   if(standards.classification)facts.push(['Classification',escapeHtml(standards.classification)]);
   const transactionType=({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[standards.transactionType];
   if(transactionType)facts.push(['Type of transaction',escapeHtml(transactionType)]);
-  if(Number.isSafeInteger(period)&&period>0&&unit)facts.push(['Processing time',escapeHtml(period+' '+(period===1?unit[0]:unit[1]))]);
+  if(period)facts.push(['Processing time',escapeHtml(period)]);
   const fees=lines(standards.fees);if(fees.length)facts.push(['Fees',fees.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   const personnel=lines(standards.personnel);if(personnel.length)facts.push(['Responsible personnel',personnel.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   // Structured and legacy procedures; malformed serialized records render nothing.
@@ -1351,7 +1355,7 @@ function applicantServiceStatusHtml(record,db){
   const rawStatus=record?.transactionStatus||record?.requestStatus||'';
   const status=({'Awaiting Compliance':'Awaiting Requirements','For Release':'Ready for Release','Released':'Completed','Declined':'Disapproved'})[rawStatus]||rawStatus;
   const service=findService(db,record?.serviceKey||record?.serviceLabel||record?.service),standard=service?.arta;
-  const period=standard&&Number(standard.processingTime)>0&&['Minutes','Hours','Working Days'].includes(standard.processingUnit)?`${standard.processingTime} ${standard.processingUnit}`:'';
+  const period=standard?serviceDurationDisplay(standard):'';
   const rows=[];
   if(status&&status!=='Pending')rows.push(`<p><strong>Service status:</strong> ${statusPill(status)}</p>`);
   if(period)rows.push(`<p><strong>Prescribed processing period:</strong> ${escapeHtml(period)}</p>`);

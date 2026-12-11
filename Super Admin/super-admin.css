@@ -3602,6 +3602,9 @@ html[data-theme="dark"] .arta-status-badge.is-verified { border-color:rgba(74,22
 .arta-procedure-field { display:block; min-width:0; margin:0 !important; }
 .arta-procedure-time-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; }
 .arta-procedure-time-fields > div { min-width:0; }
+.arta-procedure-duration-fields,.arta-processing-duration-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.arta-procedure-duration-fields > div,.arta-processing-duration-fields > div { min-width:0; }
+.arta-processing-duration-fields { margin-top:6px; }
 .arta-required { color:var(--danger,#dc2626); font-weight:700; }
 .arta-field-error { display:block; margin-top:5px; color:var(--danger,#dc2626); font-size:.72rem; line-height:1.4; }
 .arta-procedure-field > .arta-procedure-custom:not([hidden]) { margin-top:8px; }
@@ -3680,7 +3683,7 @@ html[data-theme="dark"] .arta-status-badge.is-verified { border-color:rgba(74,22
  .arta-readiness-popover { width:min(344px,calc(100vw - 48px)); }
  .arta-authority-row { grid-template-columns:minmax(0,1fr) auto; gap:10px; }
 }
-@media(max-width:480px) { .arta-details dl,.arta-form-requirements dl,.arta-form-pair,.arta-procedure-custom-time,.arta-procedure-time-fields { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:480px) { .arta-details dl,.arta-form-requirements dl,.arta-form-pair,.arta-procedure-custom-time,.arta-procedure-time-fields { grid-template-columns:minmax(0,1fr); }.arta-procedure-duration-fields,.arta-processing-duration-fields { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; } }
 
 /* ARTA Working Calendar reuses the Admin calendar and office-hours controls. */
 #activeModal > .modal.arta-calendar-modal {

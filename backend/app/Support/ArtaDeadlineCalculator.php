@@ -62,7 +62,13 @@ final class ArtaDeadlineCalculator
     {
         $unavailable=static fn(string $reason)=>['status'=>'unavailable','reason'=>$reason];
         $snapshot=$input['service']??null;
-        if(!is_array($snapshot)||!isset(ArtaReadiness::STATUTORY_LIMITS[$snapshot['classification']??''])||!in_array($snapshot['processingUnit']??null,['Minutes','Hours','Working Days'],true)||!is_int($snapshot['processingTime']??null)||$snapshot['processingTime']<1)return $unavailable('Service classification or prescribed period is unverified.');
+        if(!is_array($snapshot)||!isset(ArtaReadiness::STATUTORY_LIMITS[$snapshot['classification']??'']))return $unavailable('Service classification or prescribed period is unverified.');
+        $duration=ArtaDuration::normalize($snapshot['processingDuration']??null,$snapshot['processingTime']??null,$snapshot['processingUnit']??null);
+        if($duration===null||!ArtaDuration::isPositive($duration))return $unavailable('Service classification or prescribed period is unverified.');
+        if(!ArtaDuration::isSingleUnit($duration))return $unavailable('The Charter duration is recorded in compound units. Deadline calculation is unavailable until an officially confirmed counting rule defines how those units combine.');
+        [$snapshot['processingTime'],$snapshot['processingUnit']]=ArtaDuration::legacyPair($duration);
+        $input['service']=$snapshot;
+        if(!in_array($snapshot['processingUnit']??null,['Minutes','Hours','Working Days'],true)||!is_int($snapshot['processingTime']??null)||$snapshot['processingTime']<1)return $unavailable('Service classification or prescribed period is unverified.');
         $readinessBlockers=ArtaReadiness::deadlineBlockers($input);
         if($readinessBlockers)return $unavailable($readinessBlockers[0]);
         $policy=$input['policy']??null;

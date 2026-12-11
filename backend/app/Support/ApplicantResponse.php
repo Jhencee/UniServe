@@ -106,9 +106,10 @@ final class ApplicantResponse
             || !checkdate((int) substr($arta['effectiveDate'],5,2), (int) substr($arta['effectiveDate'],8,2), (int) substr($arta['effectiveDate'],0,4))
             || $arta['effectiveDate'] > CarbonImmutable::now('Asia/Manila')->toDateString()
             || !in_array($arta['classification'] ?? null, ['Simple','Complex','Highly Technical'], true)
-            || !is_numeric($arta['processingTime'] ?? null) || (int)$arta['processingTime'] < 1
-            || !in_array($arta['processingUnit'] ?? null, ['Minutes','Hours','Working Days'], true)) return $safe;
-        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','processingTime','processingUnit','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
+            || !($duration = ArtaDuration::normalize($arta['processingDuration'] ?? null, $arta['processingTime'] ?? null, $arta['processingUnit'] ?? null))
+            || !ArtaDuration::isPositive($duration)) return $safe;
+        $arta['processingDuration'] = $duration;
+        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
         $document = self::publicCharterDocument($arta['charterDocumentSnapshot'] ?? null, $currentCharter);
         if ($document) $safe['arta']['charterDocument'] = $document;
         return $safe;

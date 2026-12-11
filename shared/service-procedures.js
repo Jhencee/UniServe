@@ -1,25 +1,24 @@
 // Readable, read-only presentation of configured service procedures.
-// Supports structured "UniServeProcedureSteps:v1" records and legacy free text.
+// Supports v1 single-unit and v2 compound structured records plus legacy free text.
 // Serialized data is never rendered: malformed structured records render nothing.
 (function (root) {
   'use strict';
-  const PREFIX = 'UniServeProcedureSteps:v1\n';
-  const UNITS = { Minutes: ['minute', 'minutes'], Hours: ['hour', 'hours'], 'Working Days': ['working day', 'working days'] };
+  const PREFIXES = ['UniServeProcedureSteps:v2\n', 'UniServeProcedureSteps:v1\n'];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   const text = value => typeof value === 'string' ? value.trim() : '';
 
   function parse(raw) {
     const value = typeof raw === 'string' ? raw : '';
-    if (value.startsWith(PREFIX)) {
+    const prefix = PREFIXES.find(candidate => value.startsWith(candidate));
+    if (prefix) {
       try {
-        const steps = JSON.parse(value.slice(PREFIX.length));
+        const steps = JSON.parse(value.slice(prefix.length));
         if (!Array.isArray(steps)) return { kind: 'invalid' };
         const clean = steps.filter(step => step && typeof step === 'object').map(step => ({
           clientAction: text(step.clientAction),
           agencyAction: text(step.procedure),
           personnel: text(step.personnel),
-          duration: Number.isSafeInteger(step.duration) && step.duration > 0 ? step.duration : null,
-          unit: UNITS[step.unit] ? step.unit : ''
+          durationComponents: normalizeDuration(step.durationComponents, step.duration, step.unit)
         })).filter(step => step.clientAction || step.agencyAction);
         return clean.length ? { kind: 'steps', steps: clean } : { kind: 'empty' };
       } catch (_) {
@@ -32,10 +31,25 @@
     return lines.length ? { kind: 'text', lines } : { kind: 'empty' };
   }
 
+  function normalizeDuration(parts, legacyDuration, legacyUnit) {
+    const result = { workingDays: 0, hours: 0, minutes: 0 };
+    if (parts && typeof parts === 'object' && !Array.isArray(parts)) {
+      for (const key of Object.keys(result)) {
+        const value = parts[key] ?? 0;
+        if (!Number.isSafeInteger(Number(value)) || Number(value) < 0) return result;
+        result[key] = Number(value);
+      }
+      return result;
+    }
+    const key = legacyUnit === 'Working Days' ? 'workingDays' : legacyUnit === 'Hours' ? 'hours' : legacyUnit === 'Minutes' ? 'minutes' : '';
+    if (key && Number.isSafeInteger(legacyDuration) && legacyDuration > 0) result[key] = legacyDuration;
+    return result;
+  }
+
   function duration(step) {
-    if (!step.duration || !step.unit) return '';
-    const [one, many] = UNITS[step.unit];
-    return `${step.duration} ${step.duration === 1 ? one : many}`;
+    const labels = { workingDays: ['working day', 'working days'], hours: ['hour', 'hours'], minutes: ['minute', 'minutes'] };
+    return Object.entries(labels).filter(([key]) => step.durationComponents?.[key] > 0)
+      .map(([key, forms]) => `${step.durationComponents[key]} ${forms[step.durationComponents[key] === 1 ? 0 : 1]}`).join(', ');
   }
 
   /**

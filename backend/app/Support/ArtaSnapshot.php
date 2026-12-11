@@ -11,18 +11,15 @@ final class ArtaSnapshot {
   if(!is_array($a))return null;
   $localMock=ArtaReadiness::isLocalMockMode();
   $reference=$a['charterReference']??null;$verifiedAt=$a['standardsVerifiedAt']??null;
-  $period=$a['processingTime']??null;
-  if(is_int($period))$periodString=(string)$period;
-  elseif(is_string($period)&&preg_match('/^[0-9]+$/',$period))$periodString=ltrim($period,'0')?:'0';
-  else return null;
-  $safeMaximum='9007199254740991';
-  if(strlen($periodString)>strlen($safeMaximum)||(strlen($periodString)===strlen($safeMaximum)&&strcmp($periodString,$safeMaximum)>0)||(int)$periodString<1)return null;
+  $duration=ArtaDuration::normalize($a['processingDuration']??null,$a['processingTime']??null,$a['processingUnit']??null);
+  if($duration===null||!ArtaDuration::isPositive($duration))return null;
   $officialStandards=($a['standardsVerified']??false)===true&&is_string($verifiedAt)&&$verifiedAt!=='';
-  if((!$officialStandards&&!$localMock)||!is_string($reference)||mb_strlen(trim($reference))<10||!in_array($a['classification']??null,['Simple','Complex','Highly Technical'],true)||!in_array($a['processingUnit']??null,['Minutes','Hours','Working Days'],true))return null;
+  if((!$officialStandards&&!$localMock)||!is_string($reference)||mb_strlen(trim($reference))<10||!in_array($a['classification']??null,['Simple','Complex','Highly Technical'],true))return null;
   $effectiveDate=$a['effectiveDate']??null;
   if(!is_string($effectiveDate)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$effectiveDate)||!checkdate((int)substr($effectiveDate,5,2),(int)substr($effectiveDate,8,2),(int)substr($effectiveDate,0,4)))return null;
   if($effectiveDate>CarbonImmutable::now('Asia/Manila')->toDateString())return null;
-  $snapshot=['serviceKey'=>$key,'classification'=>$a['classification'],'processingTime'=>(int)$periodString,'processingUnit'=>$a['processingUnit'],'charterReference'=>trim($reference),'standardsVerifiedAt'=>$officialStandards?$verifiedAt:null,'paymentRequirement'=>in_array($a['paymentRequirement']??null,['required','not_required'],true)?$a['paymentRequirement']:'unverified'];
+  [$legacyTime,$legacyUnit]=ArtaDuration::legacyPair($duration);
+  $snapshot=['serviceKey'=>$key,'classification'=>$a['classification'],'processingTime'=>$legacyTime,'processingUnit'=>$legacyUnit,'processingDuration'=>$duration,'charterReference'=>trim($reference),'standardsVerifiedAt'=>$officialStandards?$verifiedAt:null,'paymentRequirement'=>in_array($a['paymentRequirement']??null,['required','not_required'],true)?$a['paymentRequirement']:'unverified'];
   $snapshot['effectiveDate']=$effectiveDate;
   // Capture configuration at registration so later policy/calendar edits cannot
   // establish a different first deadline for an already registered visit.

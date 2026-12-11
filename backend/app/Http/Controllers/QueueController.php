@@ -468,7 +468,7 @@ class QueueController extends Controller
             if(($stored['serviceKey']??null)!==($queue['serviceKey']??null)){
                 $changes[]=['field'=>'Service','from'=>$stored['serviceLabel']??'','to'=>$queue['serviceLabel']];
                 $changes[]=['field'=>'Transfer type','from'=>'','to'=>$event['type']];$changes[]=['field'=>'Processing period','from'=>'','to'=>'Policy confirmation required'];
-                $snapshotLabel=static fn($a)=>$a?($a['classification'].' / '.$a['processingTime'].' '.$a['processingUnit']):'ARTA Configuration Pending';
+                $snapshotLabel=static fn($a)=>$a?($a['classification'].' / '.(\App\Support\ArtaDuration::format(\App\Support\ArtaDuration::normalize($a['processingDuration']??null,$a['processingTime']??null,$a['processingUnit']??null)??[])?:'Processing time unavailable')):'ARTA Configuration Pending';
                 $changes[]=['field'=>'ARTA configuration','from'=>$snapshotLabel($stored['artaSnapshot']??null),'to'=>$snapshotLabel($queue['artaSnapshot']??null)];
             }
             if(($stored['recallCount']??0)!==($queue['recallCount']??0))$changes[]=['field'=>'Recall count','from'=>(string)($stored['recallCount']??0),'to'=>(string)$queue['recallCount']];
