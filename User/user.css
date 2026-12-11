@@ -3733,11 +3733,14 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 .documents-page .field { margin:20px 0; }
 .documents-page .field select { width:100%; }
 .documents-page .visit-entry-heading { margin-bottom:18px; }
-.documents-page .ux-search { max-width:none; margin-bottom:14px; }
-.documents-service-list { display:grid; gap:8px; }
-.documents-service-list .svc-item { width:100%; min-height:68px; padding:10px 12px; gap:12px; text-align:left; box-shadow:none; }
-.documents-service-list .svc-item-ic { width:36px; height:36px; }
-.documents-service-list .svc-item-tx small { display:block; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.documents-page .ux-search { width:100%; min-width:0; max-width:none; margin-bottom:14px; box-sizing:border-box; }
+.documents-service-list { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; width:100%; min-width:0; max-width:100%; box-sizing:border-box; }
+.documents-service-list .svc-item { width:100%; min-width:0; max-width:100%; min-height:68px; padding:10px 12px; gap:12px; text-align:left; box-shadow:none; box-sizing:border-box; }
+.documents-service-list .svc-item-ic { flex:0 0 36px; width:36px; height:36px; }
+.documents-service-list .svc-item-tx { flex:1 1 auto; min-width:0; max-width:100%; }
+.documents-service-list .svc-item-tx b { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.documents-service-list .svc-item-tx small { display:block; width:100%; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; box-sizing:border-box; }
+.documents-service-list .svc-item-go { flex:0 0 auto; }
 .documents-service-heading { margin-bottom:20px; }
 .documents-service-heading h3 { margin:0; font-size:1rem; color:var(--text); overflow-wrap:anywhere; }
 .documents-service-heading p { margin:6px 0 0; font-size:.8rem; line-height:1.5; color:var(--text-soft); }
