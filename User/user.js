@@ -1347,15 +1347,17 @@ function processingDeadlineHtml(record) {
   if(!timing)return '';
   const rows=[];
   if(timing?.status==='calculated'&&timing.deadline){
-    const label=timing.extended?'Updated processing deadline':'Processing deadline';
+    const operational=timing.deadlineBasis==='office_operational_policy';
+    const label=operational?'Operational processing deadline':timing.extended?'Updated processing deadline':'Processing deadline';
     rows.push(`<p class="processing-deadline"><strong>${label}:</strong> ${escapeHtml(String(fmtDateTime(timing.deadline)).replace(/&middot;/g,' '+String.fromCharCode(183)+' '))}</p>`);
+    if(operational)rows.push('<p class="field-hint">Calculated from the office working calendar for operational monitoring; this is not an official ARTA interpretation or statutory compliance decision.</p>');
   } else {
     rows.push('<p class="processing-deadline"><strong>Prescribed deadline:</strong> Unavailable; contact the office for current timing information.</p>');
   }
   const assessment=timing.statutoryLimitAssessment;
   if(assessment){
     const labels={within_limit:'Within statutory working-day limit',within_cap:'Within statutory working-day limit',exceeds_cap:'Exceeds statutory working-day limit',not_assessed:'Not assessed'};
-    const local=assessment.scope==='local_test_only'?' (local testing only; not official)':'';
+    const local=assessment.scope==='local_test_only'?' (local testing only; not official)':assessment.scope==='unresolved_operational'?' (operational deadline; statutory compliance not assessed)':'';
     rows.push(`<p><strong>Statutory-limit assessment:</strong> ${escapeHtml((labels[assessment.status]||'Not assessed')+local)}</p>`);
   }
   return rows.join('');

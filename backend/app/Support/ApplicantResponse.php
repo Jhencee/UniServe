@@ -141,7 +141,7 @@ final class ApplicantResponse
     private static function processingDeadline(array $timing): array
     {
         $assessment=is_array($timing['statutoryLimitAssessment']??null)?array_intersect_key($timing['statutoryLimitAssessment'],array_flip(['status','basis','maximumWorkingDays','scope','reason'])):null;
-        if (($timing['status'] ?? null) !== 'calculated' || empty($timing['deadline'])) return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
-        return ['status'=>'calculated','prescribedDeadlineStatus'=>'calculated','deadline'=>$timing['deadline'],'extended'=>(bool)($timing['extended'] ?? false),'statutoryLimitAssessment'=>$assessment];
+        if (($timing['status'] ?? null) !== 'calculated' || empty($timing['deadline'])) return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment,'deadlineBasis'=>$timing['deadlineBasis']??null];
+        return ['status'=>'calculated','prescribedDeadlineStatus'=>'calculated','deadline'=>$timing['deadline'],'extended'=>(bool)($timing['extended'] ?? false),'countingPolicyScope'=>$timing['countingPolicyScope']??null,'deadlineBasis'=>$timing['deadlineBasis']??null,'statutoryLimitAssessment'=>$assessment];
     }
 }

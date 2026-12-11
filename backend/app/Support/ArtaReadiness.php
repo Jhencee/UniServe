@@ -147,6 +147,7 @@ final class ArtaReadiness
             $components = ArtaDuration::normalize($duration);
             if ($components === null || !ArtaDuration::isPositive($components)) return self::notReady('A positive processing duration is required.');
             if (!ArtaDuration::isSingleUnit($components)) return ['ready' => false, 'reason' => 'Compound duration limits cannot be assessed until an official comparison rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
+            if ($components['workingDays'] > 0 && $components['workingDays'] <= $maximum && $classification === 'Highly Technical') return ['ready' => false, 'reason' => 'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
             if ($components['workingDays'] > 0 && $components['workingDays'] <= $maximum) return ['ready' => true, 'reason' => null, 'maximumWorkingDays' => $maximum, 'comparison' => 'within_statutory_limit', 'assessment' => 'within_limit'];
             if ($components['workingDays'] > $maximum) return ['ready' => false, 'reason' => "The prescribed period exceeds the {$maximum} working-day limit for {$classification} services.", 'maximumWorkingDays' => $maximum, 'comparison' => 'exceeds_statutory_limit', 'assessment' => 'exceeds_cap'];
             return ['ready' => false, 'reason' => 'Hour and minute periods cannot be compared with the working-day limit until an official rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
@@ -155,6 +156,7 @@ final class ArtaReadiness
             return self::notReady('A classification and prescribed processing period are required.');
         }
         if ($unit === 'Working Days' && $duration > $maximum) return ['ready' => false, 'reason' => "The prescribed period exceeds the {$maximum} working-day limit for {$classification} services.", 'maximumWorkingDays' => $maximum, 'comparison' => 'exceeds_statutory_limit', 'assessment' => 'exceeds_cap'];
+        if ($unit === 'Working Days' && $classification === 'Highly Technical') return ['ready' => false, 'reason' => 'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
         if ($unit === 'Working Days') return ['ready' => true, 'reason' => null, 'maximumWorkingDays' => $maximum, 'comparison' => 'within_statutory_limit', 'assessment' => 'within_limit'];
         return ['ready' => false, 'reason' => 'Hour and minute periods cannot be compared with the working-day limit until an official rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
     }
@@ -187,13 +189,15 @@ final class ArtaReadiness
         $isCompound = count($units) > 1;
         $workingDayRule = !$isCompound && $units === ['workingDays'];
         $hourMinuteRule = !$isCompound && (in_array('hours', $units, true) || in_array('minutes', $units, true));
-        $deadlineRuleReady = !$isCompound && $profile && ($profile['afterHoursRule'] ?? null) === 'next_working_interval'
+        $operationalCompoundReady = $isCompound && $profile && ($profile['assessmentScope'] ?? null) === 'operational'
+            && ($profile['durationOrder'] ?? null) === 'working_days_then_hours_then_minutes';
+        $deadlineRuleReady = (!$isCompound || $operationalCompoundReady) && $profile && ($profile['afterHoursRule'] ?? null) === 'next_working_interval'
             && ($workingDayRule ? in_array($profile['receiptDayRule'] ?? null, ['include_receipt_date','exclude_receipt_date'], true)
-                : ($hourMinuteRule && in_array($profile['breakTreatment'] ?? null, ['include_configured_breaks','exclude_configured_breaks'], true)));
+                : ($hourMinuteRule ? in_array($profile['breakTreatment'] ?? null, ['include_configured_breaks','exclude_configured_breaks'], true) : $operationalCompoundReady));
         $durationLabel = $isCompound ? 'compound durations' : ($workingDayRule ? 'working-day periods' : 'hour and minute periods');
-        $deadlineReason = $isCompound ? 'Compound deadlines need an officially confirmed rule for combining the stated units.'
-            : (!$profile ? 'The counting rules needed for '.$durationLabel.' have not been officially confirmed.'
-                : (!$deadlineRuleReady ? 'A counting rule needed for '.$durationLabel.' has not been officially confirmed.'
+        $deadlineReason = $isCompound && !$operationalCompoundReady ? 'Compound deadlines need an officially confirmed rule for combining the stated units.'
+            : (!$profile ? 'The counting rules needed for '.$durationLabel.' are not activated.'
+                : (!$deadlineRuleReady ? 'A counting rule needed for '.$durationLabel.' is unavailable.'
                     : (!$calendarStatus['ready'] ? ($calendarStatus['reason'] ?? 'The Working Calendar needs verification.') : null)));
         $serviceApplicable = $charterReady && $duration !== null && ArtaDuration::isPositive($duration) && isset(self::STATUTORY_LIMITS[$class]);
         $deadlineReady = $serviceApplicable && $deadlineRuleReady && $calendarStatus['ready'];
@@ -215,7 +219,7 @@ final class ArtaReadiness
         $limitStatus = !$serviceApplicable ? 'not_configured' : ($limitReady ? $limitAssessment : ($isCompound || $hourMinuteRule ? 'not_assessed' : 'pending_policy'));
         return [
             'citizensCharter' => ['ready' => $charterReady, 'status' => $charterReady ? 'verified' : 'not_configured', 'reason' => $charterReady ? null : 'Verify the service standard against the current Citizen’s Charter.'],
-            'prescribedDeadline' => ['applicable' => $serviceApplicable, 'ready' => $deadlineReady, 'status' => $deadlineStatus, 'reason' => $deadlineReady ? null : ($deadlineReason ?? 'The service standard is not verified.')],
+            'prescribedDeadline' => ['applicable' => $serviceApplicable, 'ready' => $deadlineReady, 'status' => $deadlineStatus, 'policyScope' => $profile['assessmentScope'] ?? null, 'reason' => $deadlineReady ? null : ($deadlineReason ?? 'The service standard is not verified.')],
             'statutoryLimit' => ['applicable' => $serviceApplicable, 'ready' => $limitReady, 'status' => $limitStatus, 'reason' => $limitReady ? ($limit['reason'] ?? null) : ($isCompound ? 'Compound duration comparison needs official confirmation.' : ($limit['reason'] ?? 'The statutory limit has not been assessed.'))],
             'extensionEligibility' => ['applicable' => $charterReady, 'eligible' => $extensionEligible, 'ready' => $extensionEligibilityVerified, 'status' => $extensionEligibilityVerified ? ($extensionEligible ? 'eligible' : 'not_applicable') : 'not_configured', 'reason' => $extensionEligibilityVerified ? null : 'Record the verified Citizen’s Charter extension eligibility.'],
             'extensionCalculation' => ['applicable' => $extensionApplicable, 'eligible' => $extensionEligible, 'ready' => $extensionReady, 'status' => !$extensionEligibilityVerified ? 'not_configured' : (!$extensionEligible ? 'not_applicable' : (!$extensionDurationConfigured ? 'not_configured' : ($extensionReady ? 'ready' : 'pending_policy'))), 'reason' => !$extensionEligibilityVerified ? 'Verify whether the Citizen’s Charter allows an extension.' : (!$extensionEligible ? 'The Citizen’s Charter does not allow an extension for this service.' : (!$extensionDurationConfigured ? 'Record a positive prescribed processing duration before assessing extension calculation.' : ($extensionReady ? null : 'Extension calculation needs confirmed working-day counting rules.')))],
@@ -260,6 +264,8 @@ final class ArtaReadiness
         if ($localSnapshot && !$allowLocalMock) $blockers[] = 'This transaction captured local mock institutional data and cannot be used outside local testing.';
         $calculationVersion = is_int($input['deadlineCalculationVersion'] ?? null) ? $input['deadlineCalculationVersion'] : 1;
         $profile = is_array($policy) ? ArtaCountingPolicy::calculationProfile($policy, $allowLocalMock, $calculationVersion) : null;
+        $legacyEstablishedProfile = $profile && ($profile['version'] ?? null) === ArtaCountingPolicy::VERSION
+            && ($profile['afterHoursRule'] ?? null) === 'legacy' && !empty($input['legacyDeadlineEstablished']);
         if (!$profile) {
             $blockers[] = is_array($policy) && ($policy['policyActivation'] ?? null) === 'not_activated'
                 ? 'No officially confirmed counting policy is active for this transaction.'
@@ -280,10 +286,10 @@ final class ArtaReadiness
         $classification = $service['classification'] ?? null;
         $duration = ArtaDuration::normalize($service['processingDuration'] ?? null, $service['processingTime'] ?? null, $service['processingUnit'] ?? null);
         $units = $duration ? array_keys(array_filter($duration, fn($value) => $value > 0)) : [];
-        if (!$profile || ($profile['afterHoursRule'] ?? null) !== 'next_working_interval') $blockers[] = 'An officially confirmed rule for receipts outside working hours is required.';
-        if ($units === ['workingDays'] && empty($input['countReceiptDateForPeriod']) && !in_array($profile['receiptDayRule'] ?? null, ['include_receipt_date','exclude_receipt_date'], true)) $blockers[] = 'An officially confirmed receipt-day counting rule is required for working-day periods.';
-        if (count($units) === 1 && in_array($units[0], ['hours','minutes'], true) && !in_array($profile['breakTreatment'] ?? null, ['include_configured_breaks','exclude_configured_breaks'], true)) $blockers[] = 'An officially confirmed break rule is required for hour and minute periods.';
-        if (count($units) > 1) $blockers[] = 'An officially confirmed compound-duration rule is required.';
+        if (!$profile || (($profile['afterHoursRule'] ?? null) !== 'next_working_interval' && !$legacyEstablishedProfile)) $blockers[] = 'The active policy does not define the next working interval for after-hours receipts.';
+        if ($units === ['workingDays'] && empty($input['countReceiptDateForPeriod']) && (!$profile || (!in_array($profile['receiptDayRule'] ?? null, ['include_receipt_date','exclude_receipt_date'], true) && !$legacyEstablishedProfile))) $blockers[] = 'The active policy does not define how to count the receipt date.';
+        if (count($units) === 1 && in_array($units[0], ['hours','minutes'], true) && (!$profile || !in_array($profile['breakTreatment'] ?? null, ['include_configured_breaks','exclude_configured_breaks'], true))) $blockers[] = 'The active policy does not define break treatment for hour and minute periods.';
+        if (count($units) > 1 && (($profile['assessmentScope'] ?? null) !== 'operational' || ($profile['durationOrder'] ?? null) !== 'working_days_then_hours_then_minutes')) $blockers[] = 'The active policy does not define compound-duration order.';
 
         $versions = $input['calendarVersions'] ?? $service['calendarVersions'] ?? [];
         $receipt = $input['requirementsReceivedAt'] ?? null;

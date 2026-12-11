@@ -72,18 +72,65 @@ final class ArtaCountingPolicy
         ]);
     }
 
-    /** Policy captured for new transactions; no local convention is selected in production by default. */
+    /** Capture the selected office-operational or officially confirmed policy for new transactions. */
     public static function transactionSnapshot(): array
     {
         if (\App\Support\ArtaReadiness::isLocalMockMode()) return self::localTestingSnapshot();
 
         $selected = trim((string)config('services.arta_counting_policy_version', ''));
+        $operational = self::operationalPolicySnapshot($selected);
+        if ($operational !== null) return $operational;
         $official = self::officialPolicySnapshot($selected);
         if ($official !== null) return $official;
 
         return array_merge(self::snapshot(), [
             'policyActivation' => 'not_activated',
             'calculationProfile' => null,
+        ]);
+    }
+
+    /** Registered office convention; it deliberately carries no official approval metadata. */
+    private static function operationalPolicySnapshot(string $version): ?array
+    {
+        $definition = config('arta.counting_policies.'.$version);
+        $rules = [
+            'receipt_day' => 'exclude',
+            'after_hours_receipt' => 'next_working_interval',
+            'processing_intervals' => 'configured_working_intervals',
+            'breaks' => 'exclude_configured_breaks',
+            'closed_days' => 'exclude_calendar_closed_days',
+            'compound_order' => 'working_days_then_hours_then_minutes',
+            'processing_start' => 'complete_requirements_and_applicable_payment_received',
+        ];
+        if (!is_array($definition) || ($definition['version'] ?? null) !== $version
+            || ($definition['type'] ?? null) !== 'operational' || ($definition['documented'] ?? false) !== true
+            || !is_string($definition['documentation'] ?? null) || trim($definition['documentation']) === ''
+            || ($definition['rules'] ?? null) !== $rules || ($definition['deadlineCalculationVersion'] ?? null) !== 5) return null;
+
+        return array_merge(self::snapshot(), [
+            'version' => $version,
+            'source' => 'documented_office_operational_policy',
+            'policyActivation' => 'operational',
+            'policyType' => 'office_operational',
+            'policyDocumentation' => trim((string)($definition['documentation'] ?? '')),
+            'officiallyConfirmed' => false,
+            'receiptDayRule' => 'exclude_receipt_date',
+            'partialReceiptDayRule' => 'do_not_count_receipt_date',
+            'afterHoursRule' => 'next_working_interval',
+            'breakTreatment' => 'exclude_configured_breaks',
+            'hourMinuteStatutoryComparison' => 'not_supported',
+            'durationOrder' => 'working_days_then_hours_then_minutes',
+            'deadlineCalculationVersion' => 5,
+            'assessmentScope' => 'operational',
+            'unresolvedInterpretations' => [
+                'receipt_day_rule_requires_official_confirmation',
+                'after_hours_rule_requires_official_confirmation',
+                'break_treatment_requires_official_confirmation',
+                'compound_duration_rule_requires_official_confirmation',
+                'hour_minute_statutory_comparison_requires_official_confirmation',
+                'compound_statutory_comparison_requires_official_confirmation',
+                'extension_calculation_for_hour_minute_and_compound_periods',
+            ],
         ]);
     }
 
@@ -149,6 +196,18 @@ final class ArtaCountingPolicy
             ];
         }
         $version = trim((string)config('services.arta_counting_policy_version', ''));
+        $operational = self::operationalPolicySnapshot($version);
+        if ($operational !== null) return [
+            'ready' => true,
+            'operationalReady' => true,
+            'officiallyConfirmed' => false,
+            'localTestReady' => false,
+            'mock' => false,
+            'version' => $version,
+            'policyType' => 'office_operational',
+            'hourMinuteStatutoryComparison' => 'not_supported',
+            'reason' => 'Documented office-based deadline monitoring is active; statutory compliance remains separately assessed.',
+        ];
         $policy = self::officialPolicySnapshot($version);
         return $policy !== null
             ? ['ready' => true, 'localTestReady' => false, 'mock' => false, 'version' => $version, 'hourMinuteStatutoryComparison' => $policy['hourMinuteStatutoryComparison'], 'reason' => null]
@@ -186,6 +245,21 @@ final class ArtaCountingPolicy
             ];
         }
 
+        if (($policy['policyActivation'] ?? null) === 'operational'
+            && ($operational = self::operationalPolicySnapshot((string)($policy['version'] ?? ''))) !== null
+            && self::supports($policy)) {
+            return [
+                'version' => $operational['version'],
+                'receiptDayRule' => $operational['receiptDayRule'],
+                'afterHoursRule' => $operational['afterHoursRule'],
+                'breakTreatment' => $operational['breakTreatment'],
+                'hourMinuteStatutoryComparison' => 'not_supported',
+                'durationOrder' => $operational['durationOrder'],
+                'deadlineCalculationVersion' => 5,
+                'assessmentScope' => 'operational',
+            ];
+        }
+
         $official = self::officialPolicySnapshot((string)($policy['version'] ?? ''));
         if ($official !== null && self::supports($policy)) {
             return [
@@ -214,6 +288,14 @@ final class ArtaCountingPolicy
             $expected = self::localTestingSnapshot();
             foreach (['version','source','implementationReady','policyActivation','receiptDayRule','partialReceiptDayRule','afterHoursRule','breakTreatment','hourMinuteStatutoryComparison','deadlineCalculationVersion','statutoryLimits','processingStart','incompleteRequirements','workingDayDefinition','extensionRule','suspensionRule','automaticApprovalRule','references','unresolvedInterpretations'] as $field) {
                 if($field==='deadlineCalculationVersion'&&in_array($policy[$field]??null,[self::PRIOR_LOCAL_TEST_CALCULATION_VERSION,self::LOCAL_TEST_CALCULATION_VERSION],true))continue;
+                if (($policy[$field] ?? null) !== ($expected[$field] ?? null)) return false;
+            }
+            return true;
+        }
+        if (($policy['policyActivation'] ?? null) === 'operational') {
+            $expected = self::operationalPolicySnapshot((string)($policy['version'] ?? ''));
+            if ($expected === null) return false;
+            foreach (['version','source','policyActivation','policyType','policyDocumentation','officiallyConfirmed','receiptDayRule','partialReceiptDayRule','afterHoursRule','breakTreatment','hourMinuteStatutoryComparison','durationOrder','deadlineCalculationVersion','statutoryLimits','processingStart','incompleteRequirements','workingDayDefinition','extensionRule','suspensionRule','automaticApprovalRule','references','unresolvedInterpretations'] as $field) {
                 if (($policy[$field] ?? null) !== ($expected[$field] ?? null)) return false;
             }
             return true;

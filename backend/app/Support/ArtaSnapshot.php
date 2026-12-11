@@ -60,8 +60,13 @@ final class ArtaSnapshot {
   $snapshot['countingPolicy']=ArtaCountingPolicy::transactionSnapshot();
   if(isset($snapshot['countingPolicy']['deadlineCalculationVersion']))$snapshot['deadlineCalculationVersion']=$snapshot['countingPolicy']['deadlineCalculationVersion'];
   $eligibility=$a['extensionEligibility']??null;
-  if(is_array($eligibility)&&($eligibility['eligible']??false)===true&&($eligibility['verified']??false)===true&&in_array($eligibility['noticeMethod']??null,['signed','alternative'],true)&&is_string($eligibility['charterReference']??null)&&mb_strlen(trim($eligibility['charterReference']))>=10&&is_string($eligibility['approvalReference']??null)&&mb_strlen(trim($eligibility['approvalReference']))>=8&&is_string($eligibility['effectiveDate']??null)&&preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$eligibility['effectiveDate'])&&checkdate((int)substr($eligibility['effectiveDate'],5,2),(int)substr($eligibility['effectiveDate'],8,2),(int)substr($eligibility['effectiveDate'],0,4))&&$eligibility['effectiveDate']<=CarbonImmutable::now('Asia/Manila')->toDateString()){
-   $snapshot['extensionEligibility']=$eligibility;
+  $eligibilityDate=is_array($eligibility)?($eligibility['effectiveDate']??null):null;
+  $eligibilityDateValid=is_string($eligibilityDate)&&preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$eligibilityDate)&&checkdate((int)substr($eligibilityDate,5,2),(int)substr($eligibilityDate,8,2),(int)substr($eligibilityDate,0,4))&&$eligibilityDate<=CarbonImmutable::now('Asia/Manila')->toDateString();
+  $eligibilityEvidence=is_array($eligibility)&&($eligibility['verified']??false)===true&&is_string($eligibility['charterReference']??null)&&mb_strlen(trim($eligibility['charterReference']))>=10&&is_string($eligibility['approvalReference']??null)&&mb_strlen(trim($eligibility['approvalReference']))>=8&&$eligibilityDateValid;
+  $extensionEligible=$eligibilityEvidence&&($eligibility['eligible']??false)===true&&in_array($eligibility['noticeMethod']??null,['signed','alternative'],true);
+  $extensionIneligible=$eligibilityEvidence&&($eligibility['eligible']??false)===false&&($eligibility['ineligibleConfirmed']??false)===true;
+  if($extensionEligible||$extensionIneligible){
+   $snapshot['extensionEligibility']=array_intersect_key($eligibility,array_flip(['eligible','ineligibleConfirmed','verified','charterReference','approvalReference','effectiveDate','noticeMethod','recordedById','recordedBy','recordedAt']));
   }
   return $snapshot;
  }

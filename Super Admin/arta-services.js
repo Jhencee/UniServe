@@ -197,9 +197,10 @@ function renderArtaReadinessPopover(){
    else if(key==='extensionEligibility') {status=`${counts.ready} of ${counts.total} Verified`;state='missing';}
    else if(counts.ready){status=`${counts.ready} of ${counts.total} Assessed`;state='missing';}
    else {status='Unavailable';state='unavailable';}
+   const operational=key==='prescribedDeadline'&&counts.entries.some(entry=>entry.policyScope==='operational');
    const explanation=counts.reasons.slice(0,2).join(' ');
    const confirmedIneligible=key==='extensionCalculation'?artaCapabilityCounts('extensionEligibility').notApplicable:0;
-   detail=`Applies to ${counts.total} verified service${counts.total===1?'':'s'}; ${counts.ready} assessed as ready.${counts.unconfigured?` ${counts.unconfigured} catalog service${counts.unconfigured===1?' is':'s are'} not configured and excluded.`:''}${counts.excludedVerified?` ${counts.excludedVerified} verified service${counts.excludedVerified===1?' lacks':'s lack'} the duration or classification needed here.`:''}${notApplicable?` ${notApplicable} are not applicable.`:''}${confirmedIneligible?` ${confirmedIneligible} officially confirmed service${confirmedIneligible===1?' is':'s are'} not eligible for extension.`:''}${explanation?' '+explanation:''}`;
+   detail=`Applies to ${counts.total} verified service${counts.total===1?'':'s'}; ${counts.ready} assessed as ready.${operational?' Deadlines use the documented office-calendar operating rules; this is not an official ARTA interpretation or statutory compliance assessment.':''}${counts.unconfigured?` ${counts.unconfigured} catalog service${counts.unconfigured===1?' is':'s are'} not configured and excluded.`:''}${counts.excludedVerified?` ${counts.excludedVerified} verified service${counts.excludedVerified===1?' lacks':'s lack'} the duration or classification needed here.`:''}${notApplicable?` ${notApplicable} are not applicable.`:''}${confirmedIneligible?` ${confirmedIneligible} officially confirmed service${confirmedIneligible===1?' is':'s are'} not eligible for extension.`:''}${explanation?' '+explanation:''}`;
   }
   return artaReadinessItem(label,status,state,detail);
  });
@@ -257,7 +258,6 @@ async function openArtaService(index) {
  const service=artaServices[index],a=service.arta||{},recorded=artaStandardsVerified(a);
  const procedureState=readArtaProcedureSteps(a);
  let procedureRows=procedureState.steps.map(step=>({...step,expanded:false}));
- const classLimits={Simple:3,Complex:7,'Highly Technical':20};
  const initialProcessingDuration=normalizeArtaDuration(a.processingDuration,a.processingTime,a.processingUnit)||{workingDays:0,hours:0,minutes:0};
  const select=(id,values,current)=>'<select id="'+id+'"><option value="">Select</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'"'+(value===current?' selected':'')+'>'+escapeHtml(value==='Working Days'?'Working days':value)+'</option>').join('')+'</select>';
  const actionField=(index,kind,label,value,maxLength,required=false)=>{
@@ -333,8 +333,6 @@ async function openArtaService(index) {
    // still requires the type whenever a service-standard field changes.
    if(standardsVerified&&!transactionType&&!artaStandardsVerified(a))focusServiceField('#artaTransactionType','Select the type of transaction from the Citizen\'s Charter before confirming.');
    if(standardsVerified&&!artaDurationPositive(processingDuration))focusServiceField('#artaProcessingworkingDays','Enter a positive total processing duration before confirming.');
-   const workingDayLimit=classLimits[classification]||0;
-   if(standardsVerified&&processingDuration.workingDays>workingDayLimit)focusServiceField('#artaProcessingworkingDays','The working-day component exceeds the statutory limit for this service classification.');
    if(standardsVerified&&!charterConfigured)focusServiceField('#artaConfigureCharter','Configure the Citizen\'s Charter in System Settings before confirming service standards.');
    if(standardsVerified&&!artaValidDate(effectiveDate))focusServiceField('#artaEffectiveDate','Enter the effective date of the approved service standards before confirming.');
    const paymentRequirement=value('artaPaymentRequirement'),feeDetails=value('artaFees');
@@ -392,7 +390,7 @@ async function openArtaService(index) {
     throw error;
    }
    const saveMessage=result.verified===true?'Service standards saved and verified.':result.localMock===true?'Draft saved for local testing; standards remain unverified.':'Draft saved; standards remain unverified.';
-   const finalMessage=result.limitComparison==='requires_authoritative_review'?saveMessage+' Compound duration was recorded, but statutory comparison and deadline calculation need an officially confirmed counting rule.':result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage;
+   const finalMessage=result.limitComparison==='exceeds_statutory_limit'?saveMessage+' The verified Charter period exceeds the statutory working-day limit.':result.limitComparison==='requires_authoritative_review'?saveMessage+' Compound duration was recorded, but statutory comparison and deadline calculation need an officially confirmed counting rule.':result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage;
    closeModal();await renderArtaServices();toast(finalMessage,'ok');
   }}
  ]);

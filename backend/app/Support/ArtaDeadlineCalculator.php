@@ -17,23 +17,21 @@ final class ArtaDeadlineCalculator
         if(($service['processingUnit']??null)!=='Working Days')return ['status'=>'unavailable','reason'=>'Extension counting for this unit requires a verified rule.'];
         try {
             $base=self::instant($baseDeadline);
-            $input=$originalInput;
-            $input['service']['paymentRequirement']='not_required';
-            $input['countReceiptDateForPeriod']=true;
-            $input['legacyDeadlineEstablished']=true;
-            $allowLocalMock=($input['service']['institutionalDataSource']??null)==='local_mock'&&ArtaReadiness::isLocalMockMode();
-            $capturedPolicy=is_array($input['policy']??null)?$input['policy']:[];
-            $profile=ArtaCountingPolicy::calculationProfile($capturedPolicy,$allowLocalMock,(int)($input['deadlineCalculationVersion']??1));
-            if(!$profile)return ['status'=>'unavailable','reason'=>'The captured counting policy is not active for this environment.'];
-            $extensionStart=self::nextWorkingStart($base,$input['calendarVersions']??[],($profile['breakTreatment']??null)==='exclude_configured_breaks',$allowLocalMock);
-            $input['requirementsReceivedAt']=$extensionStart->toIso8601String();
-            $input['paymentReceivedAt']=null;
-            $input['completedAt']=null;
-            $input['asOf']=$extensionStart->toIso8601String();
-            $result=self::calculate($input);
-            if(($result['status']??null)!=='calculated')return $result;
-            if(self::instant($result['deadline'])<=$base)return ['status'=>'unavailable','reason'=>'The extension deadline is invalid.'];
-            return ['status'=>'calculated','deadline'=>$result['deadline'],'processingStart'=>$result['processingStart']];
+            $allowLocalMock=($service['institutionalDataSource']??null)==='local_mock'&&ArtaReadiness::isLocalMockMode();
+            $versions=$originalInput['calendarVersions']??[];
+            $duration=ArtaDuration::normalize($service['processingDuration']??null,$service['processingTime']??null,$service['processingUnit']??null);
+            if(!$duration||($duration['workingDays']??0)<1||($duration['hours']??0)!==0||($duration['minutes']??0)!==0)return ['status'=>'unavailable','reason'=>'Extension calculation is supported only for a positive working-day service period.'];
+            $extensionStart=self::nextWorkingStart($base,$versions,true,$allowLocalMock);
+            $calendar=ArtaReadiness::calendarStatus($versions,$extensionStart->toDateString(),$allowLocalMock);
+            if(!$calendar['ready']&&!$calendar['localTestReady'])return ['status'=>'unavailable','reason'=>$calendar['reason']??'The captured working calendar is not verified.'];
+            $date=$extensionStart->startOfDay();$days=0;$deadline=null;
+            for($i=0;$i<3660&&!$deadline;$i++,$date=$date->addDay()){
+                $countable=self::intervalsAfterReceipt($date,$extensionStart,self::intervals($date,$versions,true,[],$allowLocalMock));
+                if(!$countable)continue;
+                if(++$days===$duration['workingDays'])$deadline=end($countable)[1];
+            }
+            if(!$deadline||$deadline<=$base)return ['status'=>'unavailable','reason'=>'The extension deadline is invalid for the captured working calendar.'];
+            return ['status'=>'calculated','deadline'=>$deadline->toIso8601String(),'processingStart'=>$extensionStart->toIso8601String(),'countingPolicyScope'=>'working_day_extension'];
         } catch(InvalidArgumentException $e){return ['status'=>'unavailable','reason'=>$e->getMessage()];}
     }
 
@@ -65,17 +63,20 @@ final class ArtaDeadlineCalculator
         if(!is_array($snapshot)||!isset(ArtaReadiness::STATUTORY_LIMITS[$snapshot['classification']??'']))return $unavailable('Service classification or prescribed period is unverified.');
         $duration=ArtaDuration::normalize($snapshot['processingDuration']??null,$snapshot['processingTime']??null,$snapshot['processingUnit']??null);
         if($duration===null||!ArtaDuration::isPositive($duration))return $unavailable('Service classification or prescribed period is unverified.');
-        if(!ArtaDuration::isSingleUnit($duration))return $unavailable('The Charter duration is recorded in compound units. Deadline calculation is unavailable until an officially confirmed counting rule defines how those units combine.');
         [$snapshot['processingTime'],$snapshot['processingUnit']]=ArtaDuration::legacyPair($duration);
         $input['service']=$snapshot;
-        if(!in_array($snapshot['processingUnit']??null,['Minutes','Hours','Working Days'],true)||!is_int($snapshot['processingTime']??null)||$snapshot['processingTime']<1)return $unavailable('Service classification or prescribed period is unverified.');
-        $readinessBlockers=ArtaReadiness::deadlineBlockers($input);
-        if($readinessBlockers)return $unavailable($readinessBlockers[0]);
+        $units=array_keys(array_filter($duration,static fn($value)=>$value>0));
+        $isCompound=count($units)>1;
         $policy=$input['policy']??null;
         $allowLocalMock=($snapshot['institutionalDataSource']??null)==='local_mock'&&ArtaReadiness::isLocalMockMode();
         $calculationVersion=(int)($input['deadlineCalculationVersion']??$snapshot['deadlineCalculationVersion']??1);
         $profile=is_array($policy)?ArtaCountingPolicy::calculationProfile($policy,$allowLocalMock,$calculationVersion):null;
         if(!$profile)return $unavailable('The captured counting policy is not active for this environment.');
+        if((!$isCompound&&(!in_array($snapshot['processingUnit']??null,['Minutes','Hours','Working Days'],true)||!is_int($snapshot['processingTime']??null)||$snapshot['processingTime']<1))
+            ||($isCompound&&(($profile['assessmentScope']??null)!=='operational'||($profile['durationOrder']??null)!=='working_days_then_hours_then_minutes')))
+            return $unavailable('The captured policy does not support this prescribed duration format.');
+        $readinessBlockers=ArtaReadiness::deadlineBlockers($input);
+        if($readinessBlockers)return $unavailable($readinessBlockers[0]);
             if(!in_array($profile['afterHoursRule']??null,['next_working_interval','legacy'],true))return $unavailable('The captured after-hours counting rule is unsupported.');
         $suspensions=$input['suspensionIntervals']??[];
         if(!is_array($suspensions))return $unavailable('Recorded suspension intervals require review.');
@@ -97,35 +98,26 @@ final class ArtaDeadlineCalculator
             usort($versions,fn($a,$b)=>strcmp($a['effectiveDate']??'',$b['effectiveDate']??''));
             $excludeBreaks=($profile['breakTreatment']??null)==='exclude_configured_breaks';
             $dates=[];foreach($versions as $version){$effective=$version['effectiveDate']??'';if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$effective)||!checkdate((int)substr($effective,5,2),(int)substr($effective,8,2),(int)substr($effective,0,4))||isset($dates[$effective]))return $unavailable('Working calendar effective dates require review.');$dates[$effective]=true;}
-            $workingDays=$snapshot['processingUnit']==='Working Days';
-            $start=$workingDays
-                ? (($profile['afterHoursRule']??null)==='next_working_interval'
-                    ? self::firstWorkingInstantOnOrAfter($receipt,$versions,$excludeBreaks,$normalized,$allowLocalMock)
-                    : $receipt)
-                : null;
-            $deadline=null;$remaining=$snapshot['processingTime']*($snapshot['processingUnit']==='Hours'?3600:60);$days=0;
-            $date=$receipt->startOfDay();
-            if($snapshot['processingUnit']==='Working Days'
-                && ($profile['receiptDayRule']??null)==='exclude_receipt_date'
-                && empty($input['countReceiptDateForPeriod'])) $date=$date->addDay();
-            for($i=0;$i<3660&&!$deadline;$i++,$date=$date->addDay()){
-                $intervals=self::intervals($date,$versions,$excludeBreaks,$normalized,$allowLocalMock);
-                if($workingDays){
-                    // A receipt-day rule controls whether the calendar date is
-                    // counted; it never makes elapsed intervals before receipt
-                    // available for counting. This also makes an after-hours
-                    // receipt roll forward to the next actual working interval.
-                    $countable=self::intervalsAfterReceipt($date,$receipt,$intervals);
-                    if($countable){$days++;if($days===$snapshot['processingTime'])$deadline=end($countable)[1];}
-                    continue;
+            $legacyWorkingDay=($profile['afterHoursRule']??null)==='legacy'&&($duration['workingDays']??0)>0&&($duration['hours']??0)===0&&($duration['minutes']??0)===0;
+            $start=$legacyWorkingDay?$receipt:self::firstWorkingInstantOnOrAfter($receipt,$versions,$excludeBreaks,$normalized,$allowLocalMock);
+            $deadline=null;
+            $cursor=$start;
+            if(($duration['workingDays']??0)>0){
+                $excludeReceiptDate=($profile['assessmentScope']??null)==='operational'
+                    ||(($profile['receiptDayRule']??null)==='exclude_receipt_date'&&empty($input['countReceiptDateForPeriod']));
+                $date=$receipt->startOfDay();if($excludeReceiptDate)$date=$date->addDay();$days=0;
+                for($i=0;$i<3660&&!$deadline;$i++,$date=$date->addDay()){
+                    $intervals=self::intervals($date,$versions,$excludeBreaks,$normalized,$allowLocalMock);
+                    $intervals=self::intervalsAfterReceipt($date,$receipt,$intervals);
+                    if(!$intervals)continue;
+                    if(++$days===$duration['workingDays'])$deadline=end($intervals)[1];
                 }
-                foreach($intervals as [$from,$to]){
-                    if(!$start){if($receipt>=$to)continue;$start=$receipt>$from?$receipt:$from;}
-                    $begin=$start>$from?$start:$from;if($begin>=$to)continue;
-                    $seconds=$to->getTimestamp()-$begin->getTimestamp();
-                    if($remaining<=$seconds){$deadline=$begin->addSeconds($remaining);break;}$remaining-=$seconds;
-                }
+                if(!$deadline)return $unavailable('No deadline can be established from the configured working calendar.');
+                $cursor=$deadline;
             }
+            $remaining=(($duration['hours']??0)*3600)+(($duration['minutes']??0)*60);
+            if($remaining>0)$deadline=self::advanceWorkingSeconds($cursor,$remaining,$versions,$excludeBreaks,$normalized,$allowLocalMock);
+            elseif(!$deadline)$deadline=$cursor;
             if(!$start||!$deadline)return $unavailable('No deadline can be established from the configured calendar.');
             if($deadline<$receipt)return $unavailable('The configured counting policy would place the deadline before complete-request receipt.');
             $statutoryAssessment=self::statutoryLimitAssessment($snapshot,$receipt,$deadline,$versions,$profile,$allowLocalMock,$normalized,$input);
@@ -134,7 +126,7 @@ final class ArtaDeadlineCalculator
             $elapsed=$durationMetricsSupported?self::workingSeconds($start,$end,$versions,$excludeBreaks,$normalized,$allowLocalMock):null;
             $remainingSeconds=$durationMetricsSupported?($end<$deadline?self::workingSeconds($end>$start?$end:$start,$deadline,$versions,$excludeBreaks,$normalized,$allowLocalMock):0):null;
             $overdueSeconds=$durationMetricsSupported?($end>$deadline?self::workingSeconds($deadline,$end,$versions,$excludeBreaks,$normalized,$allowLocalMock):0):null;
-            return ['status'=>'calculated','prescribedDeadlineStatus'=>'calculated','processingStart'=>$start->toIso8601String(),'receiptAt'=>$receipt->toIso8601String(),'deadline'=>$deadline->toIso8601String(),'statutoryLimitAssessment'=>$statutoryAssessment,'completedAt'=>$completion?->toIso8601String(),'elapsedWorkingSeconds'=>$durationMetricsSupported?$elapsed:null,'remainingWorkingSeconds'=>$durationMetricsSupported?$remainingSeconds:null,'overdueWorkingSeconds'=>$durationMetricsSupported?$overdueSeconds:null,'durationMetricsStatus'=>$durationMetricsSupported?'available':'unavailable_break_interpretation','overdue'=>$end>$deadline,'service'=>$snapshot,'policy'=>$policy,'calendarVersions'=>$versions];
+            return ['status'=>'calculated','prescribedDeadlineStatus'=>'calculated','countingPolicyScope'=>$profile['assessmentScope']??'unavailable','processingStart'=>$start->toIso8601String(),'receiptAt'=>$receipt->toIso8601String(),'deadline'=>$deadline->toIso8601String(),'statutoryLimitAssessment'=>$statutoryAssessment,'completedAt'=>$completion?->toIso8601String(),'elapsedWorkingSeconds'=>$durationMetricsSupported?$elapsed:null,'remainingWorkingSeconds'=>$durationMetricsSupported?$remainingSeconds:null,'overdueWorkingSeconds'=>$durationMetricsSupported?$overdueSeconds:null,'durationMetricsStatus'=>$durationMetricsSupported?'available':'unavailable_break_interpretation','overdue'=>$end>$deadline,'service'=>$snapshot,'policy'=>$policy,'calendarVersions'=>$versions];
         } catch(InvalidArgumentException $e){return $unavailable($e->getMessage());}
     }
 
@@ -189,6 +181,21 @@ final class ArtaDeadlineCalculator
         return $total;
     }
 
+    /** Advance a duration only through the captured open intervals, excluding configured breaks. */
+    private static function advanceWorkingSeconds(CarbonImmutable $from,int $seconds,array $versions,bool $excludeBreaks,array $suspensions,bool $allowLocalMock): CarbonImmutable
+    {
+        if($seconds<1)return $from;
+        $date=$from->startOfDay();
+        for($i=0;$i<3660;$i++,$date=$date->addDay())foreach(self::intervals($date,$versions,$excludeBreaks,$suspensions,$allowLocalMock) as [$open,$close]){
+            $begin=$open>$from?$open:$from;
+            if($begin>=$close)continue;
+            $available=$close->getTimestamp()-$begin->getTimestamp();
+            if($seconds<=$available)return $begin->addSeconds($seconds);
+            $seconds-=$available;
+        }
+        throw new InvalidArgumentException('No deadline can be established from the configured working calendar.');
+    }
+
     private static function durationMetricsSupported(array $versions,bool $excludeBreaks): bool
     {
         if($excludeBreaks)return true; // Historical version 1 excludes configured breaks.
@@ -203,6 +210,7 @@ final class ArtaDeadlineCalculator
             $scope=$profile['assessmentScope']??'unresolved';
             if($scope==='local_test_only')return ['status'=>($service['processingTime']??PHP_INT_MAX)<=$maximum?'within_cap':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>'local_test_only','reason'=>'Local testing comparison only; this is not an official statutory assessment.'];
             $within=($service['processingTime']??PHP_INT_MAX)<=$maximum;
+            if($within&&($service['classification']??null)==='Highly Technical')return ['status'=>'not_assessed','basis'=>'agency_limit_unverified','maximumWorkingDays'=>$maximum,'scope'=>'unresolved','reason'=>'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.'];
             return ['status'=>$within?'within_limit':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>$scope==='officially_confirmed'?'officially_confirmed':'statutory_rule','reason'=>$within?null:'The prescribed Charter period exceeds the statutory working-day limit.'];
         }
         $comparison=$profile['hourMinuteStatutoryComparison']??null;
