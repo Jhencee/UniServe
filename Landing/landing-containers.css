@@ -512,3 +512,44 @@ body #landing .status-duty-toggle:focus-visible { outline:2px solid var(--accent
  body #landing .status-duty-person-name { flex:1 1 auto; }
 }
 @media(prefers-reduced-motion:reduce) { body #landing .status-duty-list { transition:none; } }
+
+/* Keep the landing service cards compact while preserving their full source text. */
+body #landing #services .svc-preview-grid > .svc-preview-card {
+ box-sizing:border-box;
+ height:120px;
+ min-height:120px;
+ max-height:120px;
+ padding:14px 16px;
+ overflow:hidden;
+}
+body #landing #services .svc-preview-grid .svc-preview-head {
+ align-items:flex-start;
+ flex:1 1 auto;
+ min-height:0;
+}
+body #landing #services .svc-preview-grid .svc-preview-head > .svc-preview-copy {
+ display:block;
+ align-self:flex-start;
+ min-width:0;
+ overflow:hidden;
+}
+body #landing #services .svc-preview-grid .svc-preview-copy h3 {
+ display:-webkit-box;
+ margin:0 0 4px;
+ overflow:hidden;
+ -webkit-box-orient:vertical;
+ -webkit-line-clamp:2;
+ line-clamp:2;
+ line-height:1.15;
+}
+body #landing #services .svc-preview-grid .svc-preview-description {
+ display:-webkit-box;
+ min-height:0;
+ margin:0;
+ overflow:hidden;
+ -webkit-box-orient:vertical;
+ -webkit-line-clamp:3;
+ line-clamp:3;
+ line-height:1.2;
+}
+body #landing #services .svc-preview-grid .svc-preview-arrow { align-self:center; }
