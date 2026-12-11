@@ -47,7 +47,7 @@ it('creates edits disables resets and removes a database admin', function () {
     expect(DB::table('staff_users')->where('id', $id)->exists())->toBeFalse();
 });
 
-it('keeps an unchanged legacy username and email when only the full name is edited', function () {
+it('keeps the internal username, requires a unique email and signs in by email', function () {
     $headers = superAdminHeaders();
     $id = $this->postJson('/api/admins', ['fullName' => 'Legacy Admin', 'username' => 'legacy.admin', 'email' => 'legacy.admin@example.com', 'password' => 'OriginalPassword123!'], $headers)->assertCreated()->json('user.id');
     DB::table('staff_users')->where('id', $id)->update(['username' => 'legacy admin@oss']);
@@ -55,9 +55,13 @@ it('keeps an unchanged legacy username and email when only the full name is edit
         ->assertOk()->assertJsonPath('user.fullName', 'Renamed Admin');
     expect(DB::table('staff_users')->where('id', $id)->value('username'))->toBe('legacy admin@oss');
     expect(DB::table('staff_users')->where('id', $id)->value('email'))->toBe('legacy.admin@example.com');
-    $this->patchJson('/api/admins/'.$id, ['username' => 'still invalid@oss'], $headers)->assertUnprocessable()->assertJsonValidationErrors('username');
-    $this->patchJson('/api/admins/'.$id, ['username' => 'lowercase.name'], $headers)->assertOk();
-    expect(DB::table('staff_users')->where('id', $id)->value('username'))->toBe('lowercase.name');
+    $this->patchJson('/api/admins/'.$id, ['username' => 'ignored.name'], $headers)->assertOk();
+    expect(DB::table('staff_users')->where('id', $id)->value('username'))->toBe('legacy admin@oss');
+    $this->patchJson('/api/admins/'.$id, ['email' => ''], $headers)->assertUnprocessable()->assertJsonValidationErrors('email');
+    $this->postJson('/api/admins', ['fullName' => 'Duplicate', 'email' => 'LEGACY.ADMIN@example.com', 'password' => 'OriginalPassword123!'], $headers)->assertUnprocessable()->assertJsonValidationErrors('email');
+    $second = $this->postJson('/api/admins', ['fullName' => 'Second Admin', 'email' => 'legacy.admin@other.example', 'password' => 'OriginalPassword123!'], $headers)->assertCreated()->json('user');
+    expect($second['username'])->toBe('Legacy.admin');
+    $this->postJson('/api/login', ['email' => 'legacy.admin@other.example', 'password' => 'OriginalPassword123!'])->assertOk();
 });
 
 it('validates duplicate accounts and protects reserved super admin identifiers', function () {

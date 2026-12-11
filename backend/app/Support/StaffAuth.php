@@ -49,6 +49,41 @@ class StaffAuth
         return $user;
     }
 
+    /**
+     * Staff sign in with their email address. The username column is kept for existing accounts, history and
+     * relationships; new accounts get a unique internal value derived from the email address, never entered by staff.
+     */
+    public static function internalUsername(string $email, ?string $ignoreId = null): string
+    {
+        $base = preg_replace('/[^A-Za-z0-9_.-]+/', '', strstr($email, '@', true) ?: $email) ?: 'staff';
+        $base = substr(ucfirst($base), 0, 40);
+        $candidate = $base;
+        for ($suffix = 2; DB::table('staff_users')->where('username', $candidate)->when($ignoreId, fn ($q) => $q->where('id', '<>', $ignoreId))->exists(); $suffix++) {
+            $candidate = $base.'-'.$suffix;
+        }
+        return $candidate;
+    }
+
+    /** Case-insensitive email uniqueness, excluding the account being edited. */
+    public static function emailInUse(string $email, ?string $ignoreId = null): bool
+    {
+        return DB::table('staff_users')->whereRaw('LOWER(email) = ?', [mb_strtolower(trim($email))])
+            ->when($ignoreId, fn ($q) => $q->where('id', '<>', $ignoreId))->exists();
+    }
+
+    /**
+     * Finds the staff account for a sign-in identifier. The registered email address is matched first
+     * (case-insensitive); the legacy username is only a fallback so accounts without an email address are not locked out.
+     */
+    public static function findForSignIn(string $identifier): ?object
+    {
+        $identifier = trim($identifier);
+        if ($identifier === '') return null;
+        $staff = fn () => DB::table('staff_users')->whereIn('role', ['ADMIN', 'SUPER_ADMIN']);
+        return $staff()->whereRaw('LOWER(email) = ?', [mb_strtolower($identifier)])->first()
+            ?? $staff()->where('username', $identifier)->first();
+    }
+
     public static function present(object $user): array
     {
         return ['id' => $user->id, 'username' => $user->username, 'email' => $user->email,

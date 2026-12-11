@@ -24,12 +24,12 @@ async function renderUsers() {
     <div class="card-head"><div><h3>Admin Accounts</h3><div class="desc">Create and manage OSS Admin accounts</div><div class="desc" id="confSummary"></div></div>
     <div class="admin-management-header-actions"><button class="btn btn-primary btn-sm" onclick="openUserForm()">${icon('plus', 14)} Add Admin</button></div></div>
     <div id="adminLoadError" class="err-box" hidden></div>
-    <div class="table-wrap"><table aria-busy="true"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Confidential Access</th><th>Status</th><th>Action</th></tr></thead><tbody id="userBody">${UniServeUX.tableSkeleton(7,5)}</tbody></table></div></div>`;
+    <div class="table-wrap"><table aria-busy="true"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Confidential Access</th><th>Status</th><th>Action</th></tr></thead><tbody id="userBody">${UniServeUX.tableSkeleton(6,5)}</tbody></table></div></div>`;
   try { await refreshAdmins(); }
   catch (_) {
     if (state_view !== 'users') return;
     document.querySelector('#userBody')?.closest('table')?.removeAttribute('aria-busy');
-    document.getElementById('userBody').innerHTML = '<tr><td colspan="7">Unable to load accounts.</td></tr>';
+    document.getElementById('userBody').innerHTML = '<tr><td colspan="6">Unable to load accounts.</td></tr>';
     const error = document.getElementById('adminLoadError');
     error.hidden = false;
     error.innerHTML = 'Cannot load accounts. Check your connection, staff session and API availability. <button class="btn btn-sm" onclick="renderUsers()">Retry</button>';
@@ -39,7 +39,7 @@ function renderUserTable() {
   const users = loadDB().users;
   document.querySelector('#userBody')?.closest('table')?.removeAttribute('aria-busy');
   document.getElementById('userBody').innerHTML = users.map(user => `<tr>
-    <td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.username)}</td><td>${escapeHtml(user.email || '—')}</td>
+    <td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.email || '—')}</td>
     <td>${user.role === 'ADMIN' ? 'Admin' : (ROLES[user.role]?.label || 'Admin')}</td><td>${user.role === 'ADMIN' ? (user.confidentialAccess ? 'Authorized' : 'No access') : 'Not applicable'}</td>
     <td>${user.active ? 'Active' : 'Disabled'}</td><td class="act-cell super-account-actions">${user.role === 'ADMIN' ? `<button class="icon-btn kebab-btn" title="Account actions" aria-haspopup="true" onclick="toggleKebab(event,'${user.id}')">${icon('dots', 16)}</button>
     <div class="kebab-menu" id="kebab_${user.id}" hidden>
@@ -65,7 +65,7 @@ async function saveAdminAction(id, data, action, remove = false) {
   try {
     const result = await adminRequest(id ? '/' + encodeURIComponent(id) : '', remove ? 'DELETE' : id ? 'PATCH' : 'POST', remove ? undefined : data);
     const db = loadDB();
-    logActivity(db, currentUser, action, { category: 'Accounts', target: data?.username || id });
+    logActivity(db, currentUser, action, { category: 'Accounts', target: data?.email || accountById(id)?.email || id });
     saveDB(db);
     closeModal();
     try { await refreshAdmins(); }
@@ -182,26 +182,28 @@ function openEditUserModal(id) {
   }).catch(()=>{if(target.isConnected)target.textContent='Sign-in history unavailable';});
 }
 function accountCapital(value) { return value.replace(/(^|[\s-])([\p{L}])/gu, (_,gap,letter)=>gap+letter.toLocaleUpperCase()); }
-// Same rule as the server (regex:/^[a-zA-Z0-9_.-]+$/, max 50); the entered value is checked as typed, never trimmed.
-function accountUsernameValid(value) { return /^[A-Za-z0-9_.-]{1,50}$/.test(value); }
-// Inline username check for the Add/Edit Admin modals. An unchanged existing username is always accepted (legacy values).
-// Returns false while a non-empty username breaks the format rule.
-function updateAdminUsernameError(user,message) {
-  const input=document.getElementById('mUsUser'),error=document.getElementById('mUsUserError');
-  if(!input)return true;
-  const value=input.value,unchanged=Boolean(user)&&value===(user.username||'');
-  const invalid=Boolean(message)||(value!==''&&!unchanged&&!accountUsernameValid(value));
-  if(invalid)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
-  if(error){error.textContent=invalid?(message||'Use letters, numbers, periods, hyphens, or underscores only.'):'';error.hidden=!invalid;}
-  return !invalid;
+// Inline field messages for the Add/Edit Admin modals. Staff sign in with their email address, so it is required and unique.
+const ADMIN_FORM_FIELDS={firstName:'mUsFirst',lastName:'mUsLast',fullName:'mUsFirst',email:'mUsEmail',password:'mUsPass'};
+function setAdminFieldError(id,message) {
+  const input=document.getElementById(id),error=document.getElementById(id+'Error');
+  if(!input)return;
+  if(message)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
+  if(error){error.textContent=message||'';error.hidden=!message;}
 }
-// New usernames get only their first letter capitalized, matching the server; nothing else is changed.
-function capitalizeAccountUsernameStart(input) { if(/^[a-z]/.test(input.value)){const start=input.selectionStart,end=input.selectionEnd;input.value=input.value[0].toUpperCase()+input.value.slice(1);if(start!==null)input.setSelectionRange(start,end);} }
+// Returns the email problem, or '' when valid. An unchanged existing value (including a legacy blank) is accepted.
+function adminEmailProblem(user) {
+  const input=document.getElementById('mUsEmail');if(!input)return '';
+  const value=input.value.trim(),original=(user?.email||'').trim();
+  if(user&&value.toLowerCase()===original.toLowerCase())return '';
+  if(!value)return 'Enter an email address.';
+  if(!input.checkValidity())return 'Enter a valid email address.';
+  if((loadDB().users||[]).some(x=>x.id!==user?.id&&String(x.email||'').trim().toLowerCase()===value.toLowerCase()))return 'That email address is already in use.';
+  return '';
+}
 // Marks the failing field in the open account modal; the modal and entered values stay in place.
 function markAdminFormError(field,message) {
-  const ids={username:'mUsUser',email:'mUsEmail',firstName:'mUsFirst',lastName:'mUsLast',fullName:'mUsFirst',password:'mUsPass'};
-  if(field==='username'&&document.getElementById('mUsUserError')){updateAdminUsernameError(null,message);document.getElementById('mUsUser')?.focus();return true;}
-  const input=document.getElementById(ids[field]||'');
+  const id=ADMIN_FORM_FIELDS[field],input=document.getElementById(id||'');
+  if(input&&document.getElementById(id+'Error')){setAdminFieldError(id,message);input.focus();return true;}
   if(input){input.setAttribute('aria-invalid','true');input.addEventListener('input',()=>input.removeAttribute('aria-invalid'),{once:true});input.focus();}
   toast(escapeHtml(message),'err');
   return Boolean(input);
@@ -222,48 +224,44 @@ function openAdminForm(user) {
   openModal(user ? 'Edit Admin Account' : 'Add Admin Account', `
     ${user ? '<div class="admin-last-signin-row"><span>Last recorded sign-in</span><span id="accountLastSignIn">'+UniServeUX.loadingStatus('Loading sign-in history')+'</span></div><section class="admin-edit-section"><h4>Account information</h4>' : ''}
     <div class="admin-create-account ${user?'admin-edit-account':''}">
-    <div class="form-row"><div class="field"><label for="mUsFirst">First name</label><input id="mUsFirst" autocomplete="given-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter first name" value="${escapeHtml(first)}"></div><div class="field"><label for="mUsLast">Last name</label><input id="mUsLast" autocomplete="family-name" maxlength="60" oninput="capitalizeAccountInput(this)" placeholder="Enter last name" value="${escapeHtml(last)}"></div></div>
-    <div class="form-row">
-      <div class="field"><label for="mUsUser">Username</label><input id="mUsUser" ${user?'':'oninput="capitalizeAccountUsernameStart(this)" '}autocomplete="off" maxlength="50" placeholder="Enter username" aria-describedby="mUsUserError" value="${escapeHtml(user?.username || '')}"><p class="field-error account-field-error" id="mUsUserError" aria-live="polite" hidden></p></div>
-      <div class="field"><label for="mUsEmail">Email address</label><input id="mUsEmail" type="email" autocomplete="email" maxlength="120" placeholder="Enter email address" ${user?'':'required'} value="${escapeHtml(user?.email || '')}"></div>
-    </div>
+    <div class="form-row"><div class="field"><label for="mUsFirst">First name <span class="req" aria-hidden="true">*</span></label><input id="mUsFirst" autocomplete="off" maxlength="60" required aria-describedby="mUsFirstError" oninput="capitalizeAccountInput(this)" placeholder="Enter first name" value="${escapeHtml(first)}"><p class="field-error account-field-error" id="mUsFirstError" aria-live="polite" hidden></p></div><div class="field"><label for="mUsLast">Last name <span class="req" aria-hidden="true">*</span></label><input id="mUsLast" autocomplete="off" maxlength="60" required aria-describedby="mUsLastError" oninput="capitalizeAccountInput(this)" placeholder="Enter last name" value="${escapeHtml(last)}"><p class="field-error account-field-error" id="mUsLastError" aria-live="polite" hidden></p></div></div>
+    <div class="field"><label for="mUsEmail">Email address <span class="req" aria-hidden="true">*</span></label><input id="mUsEmail" name="admin-account-email" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="120" placeholder="Enter email address" required aria-describedby="mUsEmailError" value="${escapeHtml(user?.email || '')}"><p class="field-error account-field-error" id="mUsEmailError" aria-live="polite" hidden></p></div>
     ${user ? `</div></section><div class="admin-edit-divider" role="separator"></div><section class="admin-authority-section"><div class="admin-authority-heading"><h4>Authority Designation</h4></div><div class="admin-authority-options"><label class="check-row"><input id="mArtaSupervisor" type="checkbox" ${user.artaImmediateSupervisor?'checked':''}><span>Immediate supervisor</span></label><label class="check-row"><input id="mArtaHead" type="checkbox" ${user.artaAgencyHead?'checked':''}><span>Agency head</span></label></div><div class="admin-authority-fields" id="mArtaFields" ${user.artaImmediateSupervisor||user.artaAgencyHead?'':'hidden'}><div class="field"><label for="mArtaDesignation">Official designation</label><input id="mArtaDesignation" maxlength="160" value="${escapeHtml(user.artaAuthorityDesignation||'')}" placeholder="As stated in the official appointment or delegation"></div><div class="field"><label for="mArtaReference">Appointment or delegation reference</label><input id="mArtaReference" maxlength="500" value="${escapeHtml(user.artaAuthorityReference||'')}" placeholder="Appointment or delegation reference"></div><p class="field-hint">Use only institutionally verified designations and references.</p></div></section>` : ''}
-    ${user ? '' : `<div class="admin-create-divider" role="separator"></div><div class="field admin-temp-password-field"><div class="admin-temp-password-label"><label for="mUsPass">Temporary password</label><button type="button" class="admin-generate-password" onclick="generateAdminTemporaryPassword()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7.5 7.5 0 0 1 12.8-2L20 12M4 17v-5h5m10.1 3a7.5 7.5 0 0 1-12.8 2L4 12"/></svg>Generate password</button></div><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" required aria-describedby="mUsPassHint" placeholder="Enter temporary password"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div><p class="field-hint admin-credentials-note">Login credentials will be sent to the registered email address.</p></div>`}
+    ${user ? '' : `<div class="admin-create-divider" role="separator"></div><div class="field admin-temp-password-field"><div class="admin-temp-password-label"><label for="mUsPass">Temporary password <span class="req" aria-hidden="true">*</span></label><button type="button" class="admin-generate-password" onclick="generateAdminTemporaryPassword()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7.5 7.5 0 0 1 12.8-2L20 12M4 17v-5h5m10.1 3a7.5 7.5 0 0 1-12.8 2L4 12"/></svg>Generate password</button></div><div class="account-password-input"><input id="mUsPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" required aria-describedby="mUsPassHint" placeholder="Enter temporary password"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mUsPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mUsPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div><p class="field-hint admin-credentials-note">Login credentials will be sent to the registered email address.</p></div>`}
     ${user ? '' : '</div>'}`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
     { label: user ? 'Save Changes' : 'Create Account', cls: 'btn-primary', action: () => {
       const firstName=accountCapital(document.getElementById('mUsFirst').value.trim()),lastName=accountCapital(document.getElementById('mUsLast').value.trim());
-      if(!firstName||!lastName){toast('First name and last name are required.','err');return;}
-      // Existing usernames (including legacy ones) are kept exactly as stored: an unchanged username or email address is not sent.
-      const usernameInput=document.getElementById('mUsUser').value,emailInput=document.getElementById('mUsEmail').value.trim();
-      const usernameChanged=!user||usernameInput!==(user.username||''),emailChanged=!user||emailInput.toLowerCase()!==(user.email||'').trim().toLowerCase();
+      setAdminFieldError('mUsFirst',firstName?'':'Enter a first name.');setAdminFieldError('mUsLast',lastName?'':'Enter a last name.');
+      const emailProblem=adminEmailProblem(user);setAdminFieldError('mUsEmail',emailProblem);
+      if(!firstName||!lastName||emailProblem){document.getElementById(!firstName?'mUsFirst':!lastName?'mUsLast':'mUsEmail').focus();return;}
+      // The internal username is never sent; an unchanged email address is not sent either.
+      const emailInput=document.getElementById('mUsEmail').value.trim(),emailChanged=!user||emailInput.toLowerCase()!==(user.email||'').trim().toLowerCase();
       const data = { firstName,lastName,fullName: firstName+' '+lastName };
-      if(usernameChanged)data.username=usernameInput;
-      if(emailChanged)data.email=emailInput||null;
+      if(emailChanged)data.email=emailInput;
       if(user){data.artaImmediateSupervisor=document.getElementById('mArtaSupervisor').checked;data.artaAgencyHead=document.getElementById('mArtaHead').checked;data.artaAuthorityDesignation=document.getElementById('mArtaDesignation').value.trim();data.artaAuthorityReference=document.getElementById('mArtaReference').value.trim();if((data.artaImmediateSupervisor||data.artaAgencyHead)&&(data.artaAuthorityDesignation.length<3||data.artaAuthorityReference.length<8)){toast('Enter the official authority designation and reference.','err');return;}}
-      if (!data.fullName || !usernameInput) { toast('Name and username are required.', 'err'); return; }
-      if (!updateAdminUsernameError(user)) { document.getElementById('mUsUser').focus(); return; }
-      if (emailChanged && !document.getElementById('mUsEmail').checkValidity()) { markAdminFormError('email','Enter a valid email address.'); return; }
       if (!user) { data.password = document.getElementById('mUsPass').value; data.confidentialAccess = false; }
-      return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.username || user?.username || ''}`);
+      return saveAdminAction(user?.id, data, `${user ? 'Updated' : 'Created'} Admin account ${data.email || user?.email || data.fullName}`);
     } }
   ]);
-  const usernameField=document.getElementById('mUsUser');
-  usernameField?.addEventListener('input',()=>updateAdminUsernameError(user));
+  // Inline messages clear as soon as the field becomes valid; the email message also appears while typing an invalid address.
+  const emailField=document.getElementById('mUsEmail');
+  ['mUsFirst','mUsLast'].forEach(id=>document.getElementById(id)?.addEventListener('input',event=>{if(event.target.value.trim())setAdminFieldError(id,'');}));
+  emailField?.addEventListener('input',()=>{const problem=adminEmailProblem(user);setAdminFieldError('mUsEmail',emailField.value.trim()?problem:(document.getElementById('mUsEmailError')?.hidden?'':problem));});
   if(!user){
     const createButton=document.getElementById('activeModal')?.querySelector('[data-modal-action="1"]');
-    if(createButton&&usernameField)usernameField.addEventListener('input',()=>{createButton.disabled=!accountUsernameValid(usernameField.value)&&usernameField.value!=='';});
+    if(createButton&&emailField)emailField.addEventListener('input',()=>{createButton.disabled=Boolean(emailField.value.trim()&&adminEmailProblem(null));});
   }
   if(user){
     const modal=document.getElementById('activeModal'),content=modal?.querySelector('.modal-body'),saveButton=modal?.querySelector('[data-modal-action="1"]');
     const supervisor=document.getElementById('mArtaSupervisor'),agencyHead=document.getElementById('mArtaHead'),authorityFields=document.getElementById('mArtaFields');
     if(!content||!saveButton||!supervisor||!agencyHead||!authorityFields)return;
-    const initial={first:accountCapital(first),last:accountCapital(last),username:user.username||'',email:(user.email||'').trim().toLowerCase(),supervisor:!!user.artaImmediateSupervisor,agencyHead:!!user.artaAgencyHead,designation:(user.artaAuthorityDesignation||'').trim(),reference:(user.artaAuthorityReference||'').trim()};
-    const current=()=>({first:accountCapital(document.getElementById('mUsFirst').value.trim()),last:accountCapital(document.getElementById('mUsLast').value.trim()),username:document.getElementById('mUsUser').value,email:document.getElementById('mUsEmail').value.trim().toLowerCase(),supervisor:supervisor.checked,agencyHead:agencyHead.checked,designation:document.getElementById('mArtaDesignation').value.trim(),reference:document.getElementById('mArtaReference').value.trim()});
+    const initial={first:accountCapital(first),last:accountCapital(last),email:(user.email||'').trim().toLowerCase(),supervisor:!!user.artaImmediateSupervisor,agencyHead:!!user.artaAgencyHead,designation:(user.artaAuthorityDesignation||'').trim(),reference:(user.artaAuthorityReference||'').trim()};
+    const current=()=>({first:accountCapital(document.getElementById('mUsFirst').value.trim()),last:accountCapital(document.getElementById('mUsLast').value.trim()),email:document.getElementById('mUsEmail').value.trim().toLowerCase(),supervisor:supervisor.checked,agencyHead:agencyHead.checked,designation:document.getElementById('mArtaDesignation').value.trim(),reference:document.getElementById('mArtaReference').value.trim()});
     const updateAuthorityFields=()=>{authorityFields.hidden=!(supervisor.checked||agencyHead.checked);};
     const updateSaveState=()=>{
       updateAuthorityFields();const value=current(),changed=Object.keys(initial).some(key=>value[key]!==initial[key]);
-      const accountValid=Boolean(value.first&&value.last&&value.username)&&(value.username===initial.username||accountUsernameValid(value.username))&&(value.email===initial.email||document.getElementById('mUsEmail').checkValidity());
+      const accountValid=Boolean(value.first&&value.last)&&!adminEmailProblem(user);
       const authorityValid=!(value.supervisor||value.agencyHead)||(value.designation.length>=3&&value.reference.length>=8);
       saveButton.disabled=!(changed&&accountValid&&authorityValid);
     };
@@ -297,20 +295,20 @@ function toggleUser(id) {
   const user = accountById(id); if (!user) return;
   openModal(user.active ? 'Deactivate Admin Account' : 'Activate Admin Account', `${adminAccountSummary(user,user.active?'Active':'Disabled',user.active?'is-positive':'')}<p class="admin-action-copy">${user.active ? 'This account will no longer be able to sign in or use existing sessions.' : 'This account will be allowed to sign in again.'}</p>`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-    { label: user.active ? 'Deactivate' : 'Activate', cls: user.active ? 'btn-danger-o' : 'btn-primary', action: () => saveAdminAction(id, { active: !user.active }, `${user.active ? 'Deactivated' : 'Activated'} account ${user.username}`) }
+    { label: user.active ? 'Deactivate' : 'Activate', cls: user.active ? 'btn-danger-o' : 'btn-primary', action: () => saveAdminAction(id, { active: !user.active }, `${user.active ? 'Deactivated' : 'Activated'} account ${user.email || user.fullName}`) }
   ]);
 }
 function deleteUser(id) {
   const user = accountById(id); if (!user) return;
   openModal('Remove Admin Account', `${adminAccountSummary(user,user.active?'Active':'Disabled',user.active?'is-positive':'')}<p class="admin-action-copy">This account will no longer be able to sign in.</p>`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-    { label: 'Remove Account', cls: 'btn-danger-o', action: () => saveAdminAction(id, undefined, `Removed Admin account ${user.username}`, true) }
+    { label: 'Remove Account', cls: 'btn-danger-o', action: () => saveAdminAction(id, undefined, `Removed Admin account ${user.email || user.fullName}`, true) }
   ]);
 }
 function openResetAdminPassword(id) {
   const user = accountById(id); if (!user) return;
   openModal('Reset Admin Password', `${adminAccountSummary(user,user.active?'Active':'Disabled',user.active?'is-positive':'')}<div class="field"><label>New Temporary Password</label><div class="account-password-input"><input id="mResetPass" type="password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="mResetPassHint"><button type="button" class="account-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleAccountPassword('mResetPass',this)">${profilePasswordEye(true)}</button></div><div class="field-hint" id="mResetPassHint">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</div></div>`, [
     { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
-    { label: 'Reset Password', cls: 'btn-primary', action: () => saveAdminAction(id, { password: document.getElementById('mResetPass').value }, `Reset password for ${user.username}`) }
+    { label: 'Reset Password', cls: 'btn-primary', action: () => saveAdminAction(id, { password: document.getElementById('mResetPass').value }, `Reset password for ${user.email || user.fullName}`) }
   ]);
 }

@@ -33,29 +33,26 @@ class StaffLoginController extends Controller
     public function profile(Request $request): JsonResponse
     {
         $user = StaffAuth::user($request, 'SUPER_ADMIN');
-        // Format rules apply only to a changed username or email address; existing legacy values are kept unchanged.
-        $usernameChanged = trim((string) $request->input('username')) !== (string) $user->username;
+        // The username is internal and no longer edited here; it is kept unchanged. Email rules apply only when it changes.
         $emailChanged = mb_strtolower(trim((string) $request->input('email'))) !== mb_strtolower(trim((string) ($user->email ?? '')));
         $data = $request->validate([
             'fullName' => ['required', 'string', 'max:120'],
-            'username' => $usernameChanged ? ['required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($user->id, 'id')] : ['required', 'string'],
-            'email' => $emailChanged ? ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id')] : ['required', 'string'],
+            'email' => $emailChanged ? ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id'), function ($attribute, $value, $fail) use ($user) { if (is_string($value) && StaffAuth::emailInUse($value, $user->id)) $fail('That email address is already in use.'); }] : ['required', 'string'],
             'current_password' => ['nullable', 'string', 'max:255'],
             'new_password' => ['nullable', ...\App\Support\AccountPassword::rules(), 'confirmed'],
-        ], ['new_password.regex' => \App\Support\AccountPassword::HINT, 'username.regex' => 'Use letters, numbers, periods, hyphens, or underscores only.', 'username.unique' => 'That username is already taken.', 'email.email' => 'Enter a valid email address.', 'email.unique' => 'That email address is already in use.']);
-        // A full-name change needs no password. Sign-in identifiers (username, email address) and the password are
-        // sensitive and always require the current password; a supplied password is always verified.
-        if (! $usernameChanged) $data['username'] = $user->username;
+        ], ['new_password.regex' => \App\Support\AccountPassword::HINT, 'email.required' => 'Enter an email address.', 'email.email' => 'Enter a valid email address.', 'email.unique' => 'That email address is already in use.']);
+        // A full-name change needs no password. The sign-in email address and the password are sensitive and
+        // always require the current password; a supplied password is always verified.
         if (! $emailChanged) $data['email'] = (string) ($user->email ?? '');
-        $sensitive = $usernameChanged || $emailChanged || ! empty($data['new_password']);
+        $sensitive = $emailChanged || ! empty($data['new_password']);
         if ($sensitive && empty($data['current_password'])) {
-            return response()->json(['message' => 'Enter your current password to change your username, email address, or password.', 'errors' => ['current_password' => ['Enter your current password to change your username, email address, or password.']]], 422);
+            return response()->json(['message' => 'Enter your current password to change your email address or password.', 'errors' => ['current_password' => ['Enter your current password to change your email address or password.']]], 422);
         }
         if (! empty($data['current_password']) && ! Hash::check($data['current_password'], $user->password_hash)) {
             return response()->json(['message' => 'Incorrect current password.'], 422);
         }
         abort_if(StaffAuth::needsPasswordChange($user) && empty($data['new_password']),422,'Set a new password to replace the default password.');
-        $values = ['full_name' => $data['fullName'], 'username' => $data['username'], 'email' => $data['email'], 'updated_at' => now()];
+        $values = ['full_name' => $data['fullName'], 'email' => $data['email'], 'updated_at' => now()];
         if (! empty($data['new_password'])) {
             $values['password_hash'] = Hash::make($data['new_password']);
             $values['is_temporary_password'] = false;
@@ -112,22 +109,22 @@ class StaffLoginController extends Controller
         }
         $input = $request->validate([
             'mfaCode' => ['nullable','string','max:80'],
-            'username' => ['required', 'string', 'max:120'],
+            // Staff sign in with their email address. "username" is still accepted for older clients.
+            'email' => ['required_without:username', 'nullable', 'string', 'max:120'],
+            'username' => ['required_without:email', 'nullable', 'string', 'max:120'],
             'password' => ['required', 'string', 'max:255'],
-        ]);
-        $identifier = trim($input['username']);
+        ], ['email.required_without' => 'Enter your email address.', 'username.required_without' => 'Enter your email address.']);
+        $identifier = trim((string) ($input['email'] ?? $input['username'] ?? ''));
         $attemptKey='staff-login-failed:'.hash('sha256',strtolower($identifier).'|'.$request->ip());
         if(\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($attemptKey,5)){
             $wait=\Illuminate\Support\Facades\RateLimiter::availableIn($attemptKey);
             return response()->json(['message'=>'Too many incorrect attempts. Try again in '.$wait.' seconds.'],429)->header('Retry-After',$wait);
         }
-        $user = DB::table('staff_users')->whereIn('role', ['ADMIN', 'SUPER_ADMIN'])
-            ->where(fn ($query) => $query->where('username', $identifier)->orWhere('email', $identifier))
-            ->first();
+        $user = StaffAuth::findForSignIn($identifier);
 
         if (! $user || ! Hash::check($input['password'], $user->password_hash)) {
             \Illuminate\Support\Facades\RateLimiter::hit($attemptKey,60);
-            return response()->json(['message' => 'Invalid username/email or password.'], 401);
+            return response()->json(['message' => 'Invalid email address or password.'], 401);
         }
         if (! $user->is_active) {
             return response()->json(['message' => 'This account has been deactivated.'], 403);

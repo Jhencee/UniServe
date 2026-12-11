@@ -53,22 +53,19 @@ class AdminManagementController extends Controller
             $names=$request->validate(['firstName'=>'required|string|max:60','lastName'=>'required|string|max:60']);
             $request->merge(['fullName'=>mb_convert_case(trim($names['firstName']),MB_CASE_TITLE,'UTF-8').' '.mb_convert_case(trim($names['lastName']),MB_CASE_TITLE,'UTF-8')]);
         }
-        // An unchanged username or email address is not re-validated or rewritten, so legacy values that predate the
-        // current format rules stay as they are. Format rules apply only when creating an account or actually changing them.
+        // Staff sign in with their email address; the username is internal only. It is never accepted from the request:
+        // existing usernames are kept unchanged and new accounts get a generated value.
+        $request->request->remove('username');
+        // An unchanged email address is not re-validated, so legacy values stay as they are.
         $existing = $id !== null ? DB::table('staff_users')->where('id', $id)->first(['username','email']) : null;
-        if($request->has('username')){
-            $username=trim((string)$request->input('username'));
-            if($existing && $username===(string)$existing->username) $request->request->remove('username');
-            else $request->merge(['username'=>$creating?ucfirst($username):$username]);
-        }
+        if($request->has('email')) $request->merge(['email'=>trim((string)$request->input('email'))]);
         if($existing && $request->has('email')){
             $email=trim((string)$request->input('email'));
             if(mb_strtolower($email)===mb_strtolower(trim((string)($existing->email??'')))) $request->request->remove('email');
         }
         $data = $request->validate([
             'fullName' => [$creating ? 'required' : 'sometimes', 'required', 'string', 'max:120'],
-            'username' => [$creating ? 'required' : 'sometimes', 'required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($id, 'id')],
-            'email' => [$creating ? 'required' : 'sometimes', 'nullable', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($id, 'id')],
+            'email' => [$creating ? 'required' : 'sometimes', 'required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($id, 'id'), function ($attribute, $value, $fail) use ($id) { if (is_string($value) && \App\Support\StaffAuth::emailInUse($value, $id)) $fail('That email address is already in use.'); }],
             'password' => [$creating ? 'required' : 'sometimes', 'required', ...\App\Support\AccountPassword::rules()],
             'active' => ['sometimes', 'boolean'],
             'confidentialAccess' => ['sometimes', 'boolean'],
@@ -78,8 +75,7 @@ class AdminManagementController extends Controller
             'artaAuthorityDesignation' => ['sometimes','nullable','string','min:3','max:160'],
             'artaAuthorityReference' => ['sometimes','nullable','string','min:8','max:500'],
         ], [
-            'username.regex' => 'Use letters, numbers, periods, hyphens, or underscores only.',
-            'username.unique' => 'That username is already taken.',
+            'email.required' => 'Enter an email address.',
             'email.email' => 'Enter a valid email address.',
             'email.unique' => 'That email address is already in use.',
         ]);
@@ -88,7 +84,7 @@ class AdminManagementController extends Controller
             if(!empty($data['artaImmediateSupervisor'])||!empty($data['artaAgencyHead']))abort_if(mb_strlen(trim($data['artaAuthorityDesignation']??''))<3||mb_strlen(trim($data['artaAuthorityReference']??''))<8,422,'Enter the official authority designation and reference.');
         }
         $values = [];
-        foreach (['fullName' => 'full_name', 'username' => 'username', 'email' => 'email', 'active' => 'is_active', 'confidentialAccess' => 'confidential_access','artaImmediateSupervisor'=>'arta_immediate_supervisor','artaAgencyHead'=>'arta_agency_head','artaAuthorityDesignation'=>'arta_authority_designation','artaAuthorityReference'=>'arta_authority_reference'] as $key => $column) {
+        foreach (['fullName' => 'full_name', 'email' => 'email', 'active' => 'is_active', 'confidentialAccess' => 'confidential_access','artaImmediateSupervisor'=>'arta_immediate_supervisor','artaAgencyHead'=>'arta_agency_head','artaAuthorityDesignation'=>'arta_authority_designation','artaAuthorityReference'=>'arta_authority_reference'] as $key => $column) {
             if (array_key_exists($key, $data)) {
                 if(in_array($key,['artaAuthorityDesignation','artaAuthorityReference'],true)&&$data[$key]===null)continue;
                 $values[$column] = $data[$key];
@@ -103,11 +99,12 @@ class AdminManagementController extends Controller
         if($id && (array_key_exists('artaImmediateSupervisor',$data)||array_key_exists('artaAgencyHead',$data))) {$values['arta_authority_recorded_by']=$actor->id;$values['arta_authority_recorded_at']=now();\App\Support\SystemAudit::record($actor,'Accounts','Updated ARTA authority designation',$id,[['field'=>'Immediate supervisor','from'=>'','to'=>!empty($data['artaImmediateSupervisor'])?'authorized':'not authorized'],['field'=>'Agency head','from'=>'','to'=>!empty($data['artaAgencyHead'])?'authorized':'not authorized']]);}
         if ($creating) {
             $id = 'u'.bin2hex(random_bytes(8));
+            $values['username'] = \App\Support\StaffAuth::internalUsername($data['email']);
             $expires=now()->addHours(24);
             $values['temporary_password_expires_at']=$expires;
             DB::transaction(function () use ($id,$values,$expires,$data,$actor) {
                 DB::table('staff_users')->insert($values + ['id' => $id, 'role' => 'ADMIN', 'is_active' => true, 'is_temporary_password'=>true, 'temporary_password_expires_at'=>$expires]);
-                $body="Hello {$data['fullName']},\n\nYour UniServe Admin account has been successfully created.\n\nUsername: {$data['username']}\nTemporary password: {$data['password']}\n\nThis temporary password expires in 24 hours. Please sign in and change it upon your first login.\n\nFor your security, do not share your login credentials with anyone.\n\nOffice of Student Services\nUniServe";
+                $body="Hello {$data['fullName']},\n\nYour UniServe Admin account has been successfully created.\n\nSign in with your email address and the temporary password below.\n\nEmail address: {$data['email']}\nTemporary password: {$data['password']}\n\nThis temporary password expires in 24 hours. Please sign in and change it upon your first login.\n\nFor your security, do not share your login credentials with anyone.\n\nOffice of Student Services\nUniServe";
                 DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],'Your UniServe Admin Account',$body)+[
                     'visit_id'=>$id,'scheduled_at'=>now(),'send_at'=>now(),'kind'=>'admin-credentials',
                     'dedup_key'=>hash('sha256','admin-credentials|'.$id),'actor_id'=>$actor->id,

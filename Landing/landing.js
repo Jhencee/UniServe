@@ -340,7 +340,7 @@ async function doLogin(mfaCode='') {
   errBox.hidden = true;
   clearLoginFieldErrors();
   if (!u || !p) {
-    [['loginUser',u,'Enter your username or email.'],['loginPass',p,'Enter your password.']].forEach(([id,value,message])=>{
+    [['loginUser',u,'Enter your email address.'],['loginPass',p,'Enter your password.']].forEach(([id,value,message])=>{
       if(value)return;
       document.getElementById(id).setAttribute('aria-invalid','true');
       const error=document.getElementById(id+'Error');error.textContent=message;error.hidden=false;
@@ -357,7 +357,7 @@ async function doLogin(mfaCode='') {
     loginRequestStarted=true;
     const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ username: u, password: p,turnstileToken,mfaCode })
+      body: JSON.stringify({ email: u, password: p,turnstileToken,mfaCode })
     });
     const result = await response.json();
     if(result.mfaRequired){
@@ -365,7 +365,7 @@ async function doLogin(mfaCode='') {
       throw new Error(result.message||'Enter the current code from your authenticator app.');
     }
     if(response.status===429)throw new Error('Too many sign-in attempts. Please wait '+(response.headers.get('Retry-After')||60)+' seconds, then try again.');
-    if (!response.ok) throw new Error(response.status >= 500 ? 'Sign in is temporarily unavailable. Please try again later.' : result.message || 'Unable to sign in. Check your username and password, then try again.');
+    if (!response.ok) throw new Error(response.status >= 500 ? 'Sign in is temporarily unavailable. Please try again later.' : result.message || 'Unable to sign in. Check your email address and password, then try again.');
     user = result.user;
     token = result.token;
     if (!user || !['ADMIN', 'SUPER_ADMIN'].includes(user.role) || !token) throw new Error('Invalid login response.');

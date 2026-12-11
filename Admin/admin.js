@@ -2946,7 +2946,6 @@ function renderProfile() {
       <div class="profile-account-section"><h4 class="profile-section-title">Account details</h4>
         <div class="profile-info-list">
           <div class="profile-info-row"><span>Full name</span><span>${escapeHtml(u.fullName)}</span></div>
-          <div class="profile-info-row"><span>Username</span><span>${escapeHtml(u.username)}</span></div>
           <div class="profile-info-row"><span>Email address</span><span>${escapeHtml(u.email || 'Not set')}</span></div>
         </div>
         <p class="profile-managed-note">Account information is managed by your Super Admin.</p>

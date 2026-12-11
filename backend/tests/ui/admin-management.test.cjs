@@ -19,7 +19,7 @@ function setup() {
     ROLES: { ADMIN: { label: 'Admin' }, SUPER_ADMIN: { label: 'Super Admin' } },
     document: { getElementById(id) {
       if (id === 'activeModal') return null;
-      if (!elements.has(id)) elements.set(id, { value: '', checked: false, innerHTML: '', textContent: '', hidden: true, checkValidity: () => true });
+      if (!elements.has(id)) elements.set(id, { value: '', checked: false, innerHTML: '', textContent: '', hidden: true, checkValidity: () => true, setAttribute() {}, removeAttribute() {}, addEventListener() {}, focus() {} });
       return elements.get(id);
     } },
     loadDB: () => database, saveDB: value => { database = value; }, loadSession: () => ({ token: 'test-token' }),
@@ -93,11 +93,12 @@ test('canceling case assignment returns to that Admin’s confidential options',
 test('create button sends account fields to MySQL API', async () => {
   const app = setup();
   app.context.openUserForm();
-  for (const [id, value] of Object.entries({ mUsFirst: 'New', mUsLast: 'Staff', mUsUser: 'New.staff', mUsEmail: 'staff@example.com', mUsPass: 'TestPassword123!' })) app.context.document.getElementById(id).value = value;
+  for (const [id, value] of Object.entries({ mUsFirst: 'New', mUsLast: 'Staff', mUsEmail: 'staff@example.com', mUsPass: 'TestPassword123!' })) app.context.document.getElementById(id).value = value;
   await app.modal().buttons[1].action();
   assert.equal(app.calls[0].method, 'POST');
   const data = JSON.parse(app.calls[0].body);
-  assert.equal(data.username, 'New.staff');
+  assert.equal(data.username, undefined);
+  assert.equal(data.email, 'staff@example.com');
   assert.equal(data.confidentialAccess, false);
   assert.equal(app.closed(), 1);
 });
@@ -113,11 +114,13 @@ test('remove requires its confirmation button and sends DELETE', async () => {
 
 test('failed save keeps the modal open and reports an error', async () => {
   const app = setup();
-  app.context.fetch = async () => ({ ok: false, json: async () => ({ errors: { username: ['Username already exists.'] } }) });
-  await app.context.saveAdminAction(null, { username: 'duplicate' }, 'Created');
+  app.context.fetch = async () => ({ ok: false, json: async () => ({ errors: { email: ['That email address already exists.'] } }) });
+  await app.context.saveAdminAction(null, { email: 'duplicate@example.com' }, 'Created');
   assert.equal(app.closed(), 0);
-  assert.equal(app.notices[0].type, 'err');
-  assert.match(app.notices[0].text, /already exists/);
+  const inline = app.context.document.getElementById('mUsEmailError');
+  assert.equal(inline.hidden, false);
+  assert.match(inline.textContent, /already exists/);
+  assert.equal(app.notices.length, 0);
 });
 test('account deactivation requires confirmation before PATCH', async () => {
   const app=setup();app.context.toggleUser('u2');assert.equal(app.calls.length,0);

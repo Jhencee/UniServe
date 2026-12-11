@@ -15,7 +15,6 @@ it('installs from an empty database and creates an administrator without default
         }
         expect(DB::table('staff_users')->count())->toBe(0);
         $this->artisan('portal:create-super-admin')
-            ->expectsQuestion('Username', 'deployment.admin')
             ->expectsQuestion('Full name', 'Deployment Administrator')
             ->expectsQuestion('Email address', 'admin@example.com')
             ->expectsQuestion('Password: '.\App\Support\AccountPassword::HINT, 'admin123')
@@ -23,7 +22,6 @@ it('installs from an empty database and creates an administrator without default
             ->assertExitCode(1);
         expect(DB::table('staff_users')->count())->toBe(0);
         $this->artisan('portal:create-super-admin')
-            ->expectsQuestion('Username', 'deployment.admin')
             ->expectsQuestion('Full name', 'Deployment Administrator')
             ->expectsQuestion('Email address', 'admin@example.com')
             ->expectsQuestion('Password: '.\App\Support\AccountPassword::HINT, 'SecureDeployment123!')

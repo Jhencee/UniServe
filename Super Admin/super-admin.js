@@ -1173,8 +1173,7 @@ function renderProfile() {
         <h4 class="profile-section-title">Account details</h4>
         <div class="profile-edit-grid">
           <div class="field profile-edit-field profile-edit-field-full"><label for="pfName">Full name</label><input id="pfName" name="fullName" autocomplete="name" maxlength="120" value="${escapeHtml(u.fullName)}" required></div>
-          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="off" maxlength="50" value="${escapeHtml(u.username)}" required></div>
-          <div class="field profile-edit-field"><label for="pfEmail">Email address</label><input id="pfEmail" name="email" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(u.email || '')}" required></div>
+          <div class="field profile-edit-field profile-edit-field-full"><label for="pfEmail">Email address</label><input id="pfEmail" name="email" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(u.email || '')}" required></div>
         </div>
         <div class="profile-account-footer"><span id="profileEditStatus" class="field-hint" role="status" aria-live="polite">No unsaved changes</span><div class="profile-account-actions"><button type="button" class="btn btn-ghost" onclick="resetProfileEdits()">Cancel</button><button id="saveProfileChanges" type="submit" class="btn btn-primary" disabled>Save Changes</button></div></div>
       </form>
@@ -1190,19 +1189,18 @@ function renderProfile() {
     </section>
       <section class="card profile-security-card" aria-label="Account security"><div class="profile-panel-heading"><h4 class="profile-section-title">Account security</h4></div><div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" class="btn btn-ghost btn-sm profile-security-view" onclick="openSecuritySessions()">View sessions</button></div><div class="profile-security-row profile-security-mfa"><div><span>Two-step sign-in</span></div><button type="button" class="profile-security-manage" onclick="openSecurityMfa()">Manage</button></div></section>
     </div>`;
-  ['pfName','pfUser','pfEmail'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateProfileEditState));
+  ['pfName','pfEmail'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateProfileEditState));
   ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>document.getElementById(id)?.addEventListener('input',updateProfilePasswordButtonState));
   updateProfileEditState();
   updateProfilePasswordButtonState();
 }
 // Account details and password are independent: separate forms, state, validation and requests.
 let profileSaving = false, profilePasswordSaving = false;
-function profileFormValues(){return {fullName:document.getElementById('pfName')?.value.trim()||'',username:document.getElementById('pfUser')?.value.trim()||'',email:document.getElementById('pfEmail')?.value.trim()||''};}
-function profileAccountChanged(values=profileFormValues()){return values.fullName!==currentUser.fullName||values.username!==currentUser.username||values.email!==(currentUser.email||'');}
-// Format rules apply only to a changed username or email address, so legacy values stay usable unchanged.
+function profileFormValues(){return {fullName:document.getElementById('pfName')?.value.trim()||'',email:document.getElementById('pfEmail')?.value.trim()||''};}
+function profileAccountChanged(values=profileFormValues()){return values.fullName!==currentUser.fullName||values.email!==(currentUser.email||'');}
+// Staff sign in with their email address; the internal username is not editable. Email rules apply only when it changes.
 function profileAccountInvalidField(values=profileFormValues()){
   if(!values.fullName)return 'pfName';
-  if(!values.username||(values.username!==currentUser.username&&!/^[A-Za-z0-9_.-]{1,50}$/.test(values.username)))return 'pfUser';
   const email=document.getElementById('pfEmail');
   if(!values.email||(values.email.toLowerCase()!==(currentUser.email||'').trim().toLowerCase()&&email&&!email.checkValidity()))return 'pfEmail';
   return '';
@@ -1215,22 +1213,21 @@ function updateProfileEditState(){
   if(status)status.textContent=changed?'Unsaved changes':'No unsaved changes';
 }
 function resetProfileEdits(){
-  const name=document.getElementById('pfName'),username=document.getElementById('pfUser'),email=document.getElementById('pfEmail');
-  if(name)name.value=currentUser.fullName;if(username)username.value=currentUser.username;if(email)email.value=currentUser.email||'';
+  const name=document.getElementById('pfName'),email=document.getElementById('pfEmail');
+  if(name)name.value=currentUser.fullName;if(email)email.value=currentUser.email||'';
   updateProfileEditState();
 }
 function submitProfileAccount(){
   if(profileSaving)return;
   const form=document.getElementById('superProfileForm'),values=profileFormValues();
   if(!form||!profileAccountChanged(values))return;
-  if(!values.fullName||!values.username||!values.email){toast('Full name, username, and email address are required.','err');return;}
+  if(!values.fullName||!values.email){toast('Full name and email address are required.','err');return;}
   const invalidField=profileAccountInvalidField(values);
-  if(invalidField){const invalid=document.getElementById(invalidField);toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Use letters, numbers, periods, hyphens, or underscores only.':'Complete the account details.','err');invalid?.focus();return;}
+  if(invalidField){const invalid=document.getElementById(invalidField);toast(invalid?.id==='pfEmail'?'Enter a valid email address.':'Complete the account details.','err');invalid?.focus();return;}
   const db=loadDB();
-  if(db.users.some(x=>x.id!==currentUser.id&&x.username.toLowerCase()===values.username.toLowerCase())){toast('That username is already taken.','err');return;}
   if(db.users.some(x=>x.id!==currentUser.id&&String(x.email||'').toLowerCase()===values.email.toLowerCase())){toast('That email address is already in use.','err');return;}
-  // Sign-in identifiers are sensitive: confirm with the current password in a separate dialog.
-  if(values.username===currentUser.username&&values.email.toLowerCase()===(currentUser.email||'').trim().toLowerCase()){saveProfileAccount(values,null);return;}
+  // The sign-in email address is sensitive: confirm with the current password in a separate dialog.
+  if(values.email.toLowerCase()===(currentUser.email||'').trim().toLowerCase()){saveProfileAccount(values,null);return;}
   openModal('Confirm account change',`<form id="profileConfirmForm" novalidate onsubmit="event.preventDefault();confirmProfileAccountChange()"><div class="field"><label for="pfConfirmPass">Current Password</label><div class="profile-password-input"><input id="pfConfirmPass" type="password" autocomplete="current-password" value="" required><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfConfirmPass',this)">${profilePasswordEye(true)}</button></div></div></form>`,[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Confirm',cls:'btn-primary',action:confirmProfileAccountChange}
@@ -1244,20 +1241,20 @@ function confirmProfileAccountChange(){
 }
 async function saveProfileAccount(values,currentPassword){
   if(profileSaving)return;
-  const db=loadDB(),before={fullName:currentUser.fullName,username:currentUser.username,email:currentUser.email||''};
+  const db=loadDB(),before={fullName:currentUser.fullName,email:currentUser.email||''};
   profileSaving=true;updateProfileEditState();
   const button=currentPassword?[...document.querySelectorAll('#activeModal .modal-foot .btn-primary')].pop():document.getElementById('saveProfileChanges');
   const restore=button?UniServeUX.setButtonLoading(button,'Saving…'):()=>{};
   try{
     const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/profile',{
       method:'PATCH',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},
-      body:JSON.stringify({fullName:values.fullName,username:values.username,email:values.email,...(currentPassword?{current_password:currentPassword}:{})})
+      body:JSON.stringify({fullName:values.fullName,email:values.email,...(currentPassword?{current_password:currentPassword}:{})})
     });
     const result=await response.json().catch(()=>({}));
     if(!response.ok){toast(escapeHtml(Object.values(result.errors||{}).flat()[0]||result.message||'Account details could not be saved.'),'err');document.getElementById('pfConfirmPass')?.select();return;}
     const u2=result.user;
     db.users=db.users.filter(user=>user.id!==u2.id).concat(u2);
-    logActivity(db,currentUser,'Updated own profile',{category:'Accounts',target:u2.username,changes:diffFields(before,{fullName:u2.fullName,username:u2.username,email:u2.email||''},{fullName:'Full name',username:'Username',email:'Email address'})});
+    logActivity(db,currentUser,'Updated own profile',{category:'Accounts',target:u2.email||u2.fullName,changes:diffFields(before,{fullName:u2.fullName,email:u2.email||''},{fullName:'Full name',email:'Email address'})});
     saveDB(db);currentUser=u2;saveSession({currentUser:u2,token:result.token});
     const initials=u2.fullName.split(' ').map(s=>s[0]).slice(0,2).join('');
     document.getElementById('userNameLbl').textContent=u2.fullName;document.getElementById('avatarInit').textContent=initials;
@@ -1287,7 +1284,7 @@ async function saveProfilePassword(){
     if(!response.ok){toast(escapeHtml(Object.values(result.errors||{}).flat().join(' ')||result.message||'Password update failed.'),'err');return;}
     const db=loadDB(),u2=result.user;
     db.users=db.users.filter(user=>user.id!==u2.id).concat(u2);
-    logActivity(db,currentUser,'Changed own password',{category:'Accounts',target:u2.username,changes:[{field:'Password',from:'',to:'(changed)'}]});
+    logActivity(db,currentUser,'Changed own password',{category:'Accounts',target:u2.email||u2.fullName,changes:[{field:'Password',from:'',to:'(changed)'}]});
     saveDB(db);currentUser=u2;saveSession({currentUser:u2,token:result.token});
     ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>{const input=document.getElementById(id);if(input)input.value='';});
     toast('Password updated.','ok');
