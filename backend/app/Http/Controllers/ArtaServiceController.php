@@ -113,7 +113,7 @@ class ArtaServiceController extends Controller {
    SystemAudit::record($user,'Settings',$hasStandards?'Updated Citizen’s Charter service standards':'Updated ARTA service configuration',$key,$changes);
   });
   $comparison=$hasStandards&&$verificationRequested?\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingTime'],$data['processingUnit']):null;
-  return response()->json(['saved'=>true,'limitComparison'=>$comparison['comparison']??($comparison&&!$comparison['ready']?'requires_authoritative_review':null),'localMock'=>\App\Support\ArtaReadiness::isLocalMockMode()]);
+  return response()->json(['saved'=>true,'verified'=>($data['standardsVerified']??false)===true&&($data['standardsVerificationSource']??'')==='official','limitComparison'=>$comparison['comparison']??($comparison&&!$comparison['ready']?'requires_authoritative_review':null),'localMock'=>\App\Support\ArtaReadiness::isLocalMockMode()]);
  }
 
  private function materialConfigurationChanged(array $data,array $old): bool {
@@ -149,15 +149,18 @@ class ArtaServiceController extends Controller {
   $total=0;$expectedUnit=$data['processingUnit']??$old['processingUnit']??null;
   if($requireComplete&&!in_array($expectedUnit,['Minutes','Hours','Working Days'],true))throw ValidationException::withMessages(['procedures'=>'A valid prescribed processing unit is required for structured steps.']);
   $allowed=['clientAction','procedure','personnel','duration','unit'];
-  foreach($steps as $step){
-   if(!is_array($step)||array_diff(array_keys($step),$allowed)||($requireComplete&&array_diff(['procedure','personnel','duration','unit'],array_keys($step))))throw ValidationException::withMessages(['procedures'=>'Structured procedure steps are malformed or incomplete.']);
-   if(isset($step['clientAction'])&&(!is_string($step['clientAction'])||mb_strlen($step['clientAction'])>1000))throw ValidationException::withMessages(['procedures'=>'Client action text must be no more than 1,000 characters.']);
+  foreach($steps as $index=>$step){
+   $stepNumber=$index+1;
+   if(!is_array($step)||array_diff(array_keys($step),$allowed)||($requireComplete&&array_diff(['procedure','personnel','duration','unit'],array_keys($step))))throw ValidationException::withMessages(['procedures'=>"Procedure step {$stepNumber} is malformed or incomplete."]);
+   if(isset($step['clientAction'])&&(!is_string($step['clientAction'])||mb_strlen($step['clientAction'])>1000))throw ValidationException::withMessages(['procedures'=>"Client action in step {$stepNumber} must be no more than 1,000 characters."]);
    $procedure=$step['procedure']??null;$personnel=$step['personnel']??null;$duration=$step['duration']??null;$unit=$step['unit']??null;
-   if(($procedure!==null&&(!is_string($procedure)||mb_strlen($procedure)>1000))||($personnel!==null&&(!is_string($personnel)||mb_strlen($personnel)>300)))throw ValidationException::withMessages(['procedures'=>'Procedure descriptions and personnel entries exceed their allowed length.']);
-   if($requireComplete&&(!is_string($procedure)||trim($procedure)===''||!is_string($personnel)||trim($personnel)===''))throw ValidationException::withMessages(['procedures'=>'Each step needs an agency action and responsible personnel.']);
-   if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>'Procedure durations must be positive safe whole numbers.']);
-   if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a processing time.']);
-   if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>'Each procedure step needs a valid time unit.']);
+   if($procedure!==null&&(!is_string($procedure)||mb_strlen($procedure)>1000))throw ValidationException::withMessages(['procedures'=>"Agency action in step {$stepNumber} must be no more than 1,000 characters."]);
+   if($personnel!==null&&(!is_string($personnel)||mb_strlen($personnel)>300))throw ValidationException::withMessages(['procedures'=>"Responsible designation in step {$stepNumber} must be no more than 300 characters."]);
+   if($requireComplete&&(!is_string($procedure)||trim($procedure)===''))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs an agency action."]);
+   if($requireComplete&&(!is_string($personnel)||trim($personnel)===''))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a responsible designation."]);
+   if($duration!==null&&(!is_int($duration)||$duration<1||$duration>self::SAFE_INTEGER_MAX))throw ValidationException::withMessages(['procedures'=>"Duration in step {$stepNumber} must be a positive whole number."]);
+   if($requireComplete&&$duration===null)throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a processing time."]);
+   if(($unit!==null&&!in_array($unit,['Minutes','Hours','Working Days'],true))||($requireComplete&&!in_array($unit,['Minutes','Hours','Working Days'],true)))throw ValidationException::withMessages(['procedures'=>"Step {$stepNumber} needs a valid time unit."]);
    // Steps may use a different unit (minutes, hours or working days) than the prescribed
    // period, as Citizen's Charters commonly do. No unit conversion is performed here.
    if($duration!==null){if($duration>self::SAFE_INTEGER_MAX-$total)throw ValidationException::withMessages(['procedures'=>'The combined procedure duration exceeds the safe numeric range.']);$total+=$duration;}

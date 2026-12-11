@@ -4,19 +4,9 @@ let artaFilter = 'all';
 let artaCitizenCharter = null;
 let artaReadiness = null;
 let artaAuthorityUsers = null;
-let artaProcedureDesignations = [];
-let artaProcedureDesignationsLoaded = false;
-let artaProcedureDesignationsPromise = null;
 let artaReadinessPopoverEventsBound = false;
-const ARTA_CLIENT_ACTION_OPTIONS = ['Accomplish application form','Submit requirements','Present identification','Provide additional requirements','Confirm submitted information','Wait for processing','Receive notification','Receive document','No action required'];
-const ARTA_AGENCY_ACTION_OPTIONS = ['Receive request','Verify requirements','Review submitted information','Request additional requirements','Evaluate request','Process request','Prepare document','Review and approve','Notify client','Release document'];
 const ARTA_DOCUMENT_OUTPUTS = [['not_confirmed','Not Confirmed'],['none','None'],['physical','Physical Copy'],['digital','Digital Copy'],['both','Physical and Digital Copies']];
 const ARTA_TRANSACTION_TYPES = [['G2C','G2C — Government to Citizen'],['G2B','G2B — Government to Business'],['G2G','G2G — Government to Government']];
-const ARTA_PROCEDURE_PRESET_TIMES = [
- {duration:1,unit:'Minutes'}, {duration:5,unit:'Minutes'}, {duration:10,unit:'Minutes'}, {duration:15,unit:'Minutes'},
- {duration:20,unit:'Minutes'}, {duration:30,unit:'Minutes'}, {duration:45,unit:'Minutes'},
- {duration:1,unit:'Hours'}, {duration:2,unit:'Hours'}, {duration:3,unit:'Hours'}, {duration:4,unit:'Hours'}
-];
 const ARTA_SERVICE_ICON_NAMES = new Set(['cap','idcard','checkin','folder','alert','calendar','users','chart','home','chat','lock','log']);
 const ARTA_SERVICE_ICON_FALLBACKS = {
  good_moral:'cap',student_id:'idcard',incident_report:'alert',excuse_letter:'checkin',
@@ -102,7 +92,6 @@ async function renderArtaServices() {
   content.querySelector('.arta-toolbar select').value=artaFilter;
   bindArtaReadinessPopoverEvents();
   renderArtaList();
-  if(!artaProcedureDesignationsLoaded)artaProcedureDesignationsPromise=loadArtaProcedureDesignations(artaAuthorityUsers||[]);
  } catch(error){if(state_view==='services')content.innerHTML=`<div class="card"><div class="card-pad">${escapeHtml(error.message)}</div></div>`;}
 }
 
@@ -170,19 +159,6 @@ function bindArtaReadinessPopoverEvents(){
  window.addEventListener('resize',reposition,{passive:true});window.addEventListener('scroll',reposition,{passive:true,capture:true});
 }
 
-async function loadArtaProcedureDesignations(adminUsers=[]) {
- artaProcedureDesignationsLoaded=true;
- const values=new Set();
- artaServices.forEach(service=>{
-  const arta=service.arta||{};
-  const parsed=readArtaProcedureSteps(arta);
-  parsed.steps.forEach(step=>{if(step.personnel.trim())values.add(step.personnel.trim());});
-  if(!parsed.structured&&String(arta.personnel||'').trim())values.add(String(arta.personnel).trim());
- });
- (adminUsers||[]).filter(user=>user.active&&String(user.artaAuthorityDesignation||'').trim()).forEach(user=>values.add(String(user.artaAuthorityDesignation).trim()));
- artaProcedureDesignations=[...values].sort((a,b)=>a.localeCompare(b));
-}
-
 function toggleArtaDetails(index) {
  const details=document.getElementById(`arta-details-${index}`);
  const trigger=document.getElementById(`arta-service-name-${index}`);
@@ -206,7 +182,6 @@ function renderArtaList() {
 }
 
 async function openArtaService(index) {
- if(artaProcedureDesignationsPromise)await artaProcedureDesignationsPromise;
  const service=artaServices[index],a=service.arta||{},recorded=artaStandardsVerified(a);
  const procedureState=readArtaProcedureSteps(a);
  let procedureRows=procedureState.steps.map(step=>({...step,expanded:false}));
@@ -221,42 +196,27 @@ async function openArtaService(index) {
  const select=(id,values,current)=>'<select id="'+id+'"><option value="">Select</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'"'+(value===current?' selected':'')+'>'+escapeHtml(value==='Working Days'?'Working days':value)+'</option>').join('')+'</select>';
  const processingOptions=(classification,current)=>'<option value="">Select processing time</option>'+Array.from({length:classLimits[classification]||0},(_,index)=>index+1).map(value=>'<option value="'+value+'"'+(String(value)===String(current)?' selected':'')+'>'+value+' working day'+(value===1?'':'s')+'</option>').join('')+'<option value="custom"'+(current==='custom'?' selected':'')+'>Custom duration</option>';
  const processingLimitHint=classification=>classLimits[classification]?'Maximum: '+classLimits[classification]+' working days.':'Select a classification to see the maximum.';
- const procedureTimeOptions=()=>{
-  const storedDuration=Number(a.processingTime),storedUnit=String(a.processingUnit||''),hasStandard=Number.isSafeInteger(storedDuration)&&storedDuration>0&&['Minutes','Hours','Working Days'].includes(storedUnit);
-  const dayLimit=classLimits[a.classification]||1;
-  let options=[...ARTA_PROCEDURE_PRESET_TIMES,...Array.from({length:dayLimit},(_,index)=>({duration:index+1,unit:'Working Days'}))];
-  if(hasStandard)options=options.filter(option=>option.unit!==storedUnit||option.duration<=storedDuration);
-  return options;
- };
- const procedureTimeOptionValue=option=>'preset|'+option.unit+'|'+option.duration;
- const timeChoices=procedureTimeOptions();
- const actionField=(index,kind,label,value,options)=>{
-  const id='artaProcedure'+kind+index,customId=id+'Custom',customValue=options.includes(value)?'':value,selected=options.includes(value)?value:(value?'__custom_action__':'');
-  return '<div class="field arta-procedure-field"><label for="'+id+'">'+label+'</label><select id="'+id+'" class="arta-procedure-'+kind.toLowerCase()+'"><option value="">Select '+label.toLowerCase()+'</option>'+options.map(option=>'<option value="'+escapeHtml(option)+'"'+(selected===option?' selected':'')+'>'+escapeHtml(option)+'</option>').join('')+'<option value="__custom_action__"'+(selected==='__custom_action__'?' selected':'')+'>Custom action</option></select><input id="'+customId+'" class="arta-procedure-custom" type="text" maxlength="1000" aria-label="Custom '+label.toLowerCase()+'" placeholder="Enter '+label.toLowerCase()+'" value="'+escapeHtml(customValue)+'"'+(selected==='__custom_action__'?'':' hidden')+'></div>';
+ const actionField=(index,kind,label,value,maxLength,required=false)=>{
+  const id='artaProcedure'+kind+index;
+  return '<div class="field arta-procedure-field"><label for="'+id+'">'+label+(required?' <span class="arta-required" aria-hidden="true">*</span>':'')+'</label><input id="'+id+'" class="arta-procedure-text" type="text" maxlength="'+maxLength+'" placeholder="Enter '+label.toLowerCase()+'" value="'+escapeHtml(value)+'"'+(required?' required':'')+'></div>';
  };
  const procedureRow=(step,rowIndex)=>{
-  const designationSelected=artaProcedureDesignations.includes(step.personnel)?step.personnel:(step.personnel?'__other_designation__':''),
-   timeMatch=timeChoices.find(option=>option.duration===Number(step.duration)&&option.unit===step.unit),timeSelected=timeMatch?procedureTimeOptionValue(timeMatch):(step.duration||step.unit?'__custom_duration__':''),
-   customTimeUnitOptions=['Minutes','Hours','Working Days'].map(unit=>'<option value="'+unit+'"'+(unit===step.unit?' selected':'')+'>'+unit+'</option>').join('');
   return '<article class="arta-procedure-row" data-procedure-index="'+rowIndex+'"><details class="arta-procedure-disclosure"'+(step.expanded===false?'':' open')+'><summary><strong>Step '+(rowIndex+1)+'</strong><span class="arta-procedure-summary" data-procedure-summary>'+escapeHtml(step.procedure||'Agency action not set')+'</span><span class="arta-procedure-chevron" aria-hidden="true">'+icon('chevron-right',14)+'</span></summary><div class="arta-procedure-fields">'+
-   actionField(rowIndex,'ClientAction','Client action',step.clientAction,ARTA_CLIENT_ACTION_OPTIONS)+
-   actionField(rowIndex,'Description','Agency action',step.procedure,ARTA_AGENCY_ACTION_OPTIONS)+
-   '<div class="field arta-procedure-field"><label for="artaProcedurePersonnel'+rowIndex+'">Responsible personnel or designation</label><select id="artaProcedurePersonnel'+rowIndex+'" class="arta-procedure-personnel"><option value="">Select designation</option>'+artaProcedureDesignations.map(value=>'<option value="'+escapeHtml(value)+'"'+(designationSelected===value?' selected':'')+'>'+escapeHtml(value)+'</option>').join('')+'<option value="__other_designation__"'+(designationSelected==='__other_designation__'?' selected':'')+'>Other designation</option></select><input id="artaProcedurePersonnelCustom'+rowIndex+'" class="arta-procedure-custom" type="text" maxlength="300" aria-label="Other official designation" placeholder="Enter official designation" value="'+escapeHtml(designationSelected==='__other_designation__'?step.personnel:'')+'"'+(designationSelected==='__other_designation__'?'':' hidden')+'></div>'+ 
-   '<div class="field arta-procedure-field"><label for="artaProcedureTime'+rowIndex+'">Processing time</label><select id="artaProcedureTime'+rowIndex+'" class="arta-procedure-time"><option value="">Select processing time</option>'+timeChoices.map(option=>'<option value="'+escapeHtml(procedureTimeOptionValue(option))+'"'+(timeSelected===procedureTimeOptionValue(option)?' selected':'')+'>'+option.duration+' '+(option.unit==='Working Days'?'working day'+(option.duration===1?'':'s'):option.unit.toLowerCase())+'</option>').join('')+'<option value="__custom_duration__"'+(timeSelected==='__custom_duration__'?' selected':'')+'>Custom duration</option></select><div class="arta-procedure-custom-time"'+(timeSelected==='__custom_duration__'?'':' hidden')+'><input type="number" class="arta-procedure-duration" min="1" step="1" aria-label="Custom processing duration" placeholder="Duration" value="'+escapeHtml(step.duration)+'"><select class="arta-procedure-unit" aria-label="Custom processing time unit"><option value="">Select unit</option>'+customTimeUnitOptions+(step.unit&&!['Minutes','Hours','Working Days'].includes(step.unit)?'<option selected value="'+escapeHtml(step.unit)+'">'+escapeHtml(step.unit)+'</option>':'')+'</select></div></div>'+ 
+   actionField(rowIndex,'ClientAction','Client action',step.clientAction,1000)+
+   actionField(rowIndex,'Description','Agency action',step.procedure,1000,true)+
+   actionField(rowIndex,'Personnel','Responsible personnel or designation',step.personnel,300,true)+
+   '<div class="field arta-procedure-field arta-procedure-time-field"><div class="arta-procedure-time-fields"><div><label for="artaProcedureDuration'+rowIndex+'">Duration <span class="arta-required" aria-hidden="true">*</span></label><input id="artaProcedureDuration'+rowIndex+'" type="number" class="arta-procedure-duration" min="1" max="9007199254740991" step="1" placeholder="Duration" value="'+escapeHtml(step.duration)+'" required></div><div><label for="artaProcedureUnit'+rowIndex+'">Time unit <span class="arta-required" aria-hidden="true">*</span></label><select id="artaProcedureUnit'+rowIndex+'" class="arta-procedure-unit" required><option value="">Select unit</option>'+['Minutes','Hours','Working Days'].map(unit=>'<option value="'+unit+'"'+(unit===step.unit?' selected':'')+'>'+unit+'</option>').join('')+'</select></div></div></div>'+ 
    '</div></details><button type="button" class="icon-btn arta-procedure-remove" data-remove-procedure="'+rowIndex+'" aria-label="Remove step '+(rowIndex+1)+'" title="Remove step">'+icon('trash',14)+'</button></article>';
  };
  const renderProcedureRows=()=>procedureRows.length?procedureRows.map(procedureRow).join(''):'<p class="arta-procedure-empty">No steps recorded</p>';
  const readProcedureRow=row=>{
-  const clientSelect=row.querySelector('select[id^="artaProcedureClientAction"]'),agencySelect=row.querySelector('select[id^="artaProcedureDescription"]'),personnelSelect=row.querySelector('.arta-procedure-personnel'),timeSelect=row.querySelector('.arta-procedure-time');
-  const customValue=(control,selectValue,sentinel)=>selectValue===sentinel?(control?.value||''):selectValue;
-  let duration='',unit='';
-  if(timeSelect?.value.startsWith('preset|')){const [,presetUnit,presetDuration]=timeSelect.value.split('|');duration=presetDuration;unit=presetUnit;}
-  else if(timeSelect?.value==='__custom_duration__'){duration=row.querySelector('.arta-procedure-duration')?.value||'';unit=row.querySelector('.arta-procedure-unit')?.value||'';}
   return {
-   clientAction:customValue(row.querySelector('input[id^="artaProcedureClientAction"]'),clientSelect?.value,'__custom_action__'),
-   procedure:customValue(row.querySelector('input[id^="artaProcedureDescription"]'),agencySelect?.value,'__custom_action__'),
-   personnel:customValue(row.querySelector('input[id^="artaProcedurePersonnelCustom"]'),personnelSelect?.value,'__other_designation__'),
-   duration,unit,expanded:row.querySelector('.arta-procedure-disclosure')?.open!==false
+   clientAction:row.querySelector('input[id^="artaProcedureClientAction"]')?.value||'',
+   procedure:row.querySelector('input[id^="artaProcedureDescription"]')?.value||'',
+   personnel:row.querySelector('input[id^="artaProcedurePersonnel"]')?.value||'',
+   duration:row.querySelector('.arta-procedure-duration')?.value||'',
+   unit:row.querySelector('.arta-procedure-unit')?.value||'',
+   expanded:row.querySelector('.arta-procedure-disclosure')?.open!==false
   };
  };
  const charterConfigured=Boolean(artaCitizenCharter?.documentTitle&&artaCitizenCharter?.edition&&artaCitizenCharter?.effectiveDate);
@@ -323,21 +283,21 @@ async function openArtaService(index) {
     const complete=Boolean(step.procedure.trim()&&step.personnel.trim()&&step.duration&&step.unit);
     const row=form.querySelectorAll('.arta-procedure-row')[rowIndex];
     const requireStructuredStep=procedureState.structured||!unchanged;
-    if(standardsVerified&&requireStructuredStep&&!hasAny)focusServiceField(row?.querySelector('select[id^="artaProcedureDescription"]'),'Complete or remove each procedure step before verifying the service standards.');
+    if(standardsVerified&&requireStructuredStep&&!hasAny)focusServiceField(row?.querySelector('input[id^="artaProcedureDescription"]'),'Complete or remove each procedure step before verifying the service standards.');
     if(standardsVerified&&requireStructuredStep&&hasAny&&!complete){
-     const agency=row?.querySelector('select[id^="artaProcedureDescription"]'),personnelField=row?.querySelector('.arta-procedure-personnel'),time=row?.querySelector('.arta-procedure-time');
-     const target=!step.procedure.trim()?(agency?.value==='__custom_action__'?row?.querySelector('input[id^="artaProcedureDescription"]'):agency):!step.personnel.trim()?(personnelField?.value==='__other_designation__'?row?.querySelector('input[id^="artaProcedurePersonnelCustom"]'):personnelField):!step.duration?(time?.value==='__custom_duration__'?row?.querySelector('.arta-procedure-duration'):time):!step.unit?(time?.value==='__custom_duration__'?row?.querySelector('.arta-procedure-unit'):time):time;
+     const agency=row?.querySelector('input[id^="artaProcedureDescription"]'),personnelField=row?.querySelector('input[id^="artaProcedurePersonnel"]');
+     const target=!step.procedure.trim()?agency:!step.personnel.trim()?personnelField:!step.duration?row?.querySelector('.arta-procedure-duration'):!step.unit?row?.querySelector('.arta-procedure-unit'):agency;
      focusServiceField(target,'Each procedure step needs a procedure, responsible designation, duration, and time unit.');
     }
     if(complete){
      const duration=Number(step.duration);
-     if(!Number.isSafeInteger(duration)||duration<1)focusServiceField(row?.querySelector('.arta-procedure-time'),'Procedure durations must be whole numbers greater than zero.');
+     if(!Number.isSafeInteger(duration)||duration<1)focusServiceField(row?.querySelector('.arta-procedure-duration'),'Procedure durations must be whole numbers greater than zero.');
     }else if(!complete)allDurationsComplete=false;
    });
     if(standardsVerified&&procedureState.structured&&allDurationsComplete){
-    const invalidUnit=currentRows.findIndex(step=>!['Minutes','Hours','Working Days'].includes(step.unit));if(invalidUnit>=0)focusServiceField(form.querySelectorAll('.arta-procedure-row')[invalidUnit]?.querySelector('.arta-procedure-time'),'Select minutes, hours or working days for each procedure step.');
+    const invalidUnit=currentRows.findIndex(step=>!['Minutes','Hours','Working Days'].includes(step.unit));if(invalidUnit>=0)focusServiceField(form.querySelectorAll('.arta-procedure-row')[invalidUnit]?.querySelector('.arta-procedure-unit'),'Select minutes, hours or working days for each procedure step.');
     const total=currentRows.reduce((sum,step)=>sum+Number(step.duration),0);
-    if(!Number.isSafeInteger(total)||total<1)focusServiceField(form.querySelector('.arta-procedure-time'),'The combined procedure duration exceeds the safe numeric range.');
+    if(!Number.isSafeInteger(total)||total<1)focusServiceField(form.querySelector('.arta-procedure-duration'),'The combined procedure duration exceeds the safe numeric range.');
    }
    const unchangedLegacy=!procedureState.structured&&currentRows.length===1&&procedureState.steps.length===1&&['clientAction','procedure','personnel','duration','unit'].every(key=>String(currentRows[0][key]||'')===String(procedureState.steps[0][key]||''));
    const procedures=unchangedLegacy?String(a.procedures||''):currentRows.length?ARTA_PROCEDURE_STEPS_PREFIX+JSON.stringify(currentRows.map(step=>({clientAction:step.clientAction.trim(),procedure:step.procedure.trim(),personnel:step.personnel.trim(),duration:step.duration?Number(step.duration):null,unit:step.unit||null}))):'';
@@ -358,7 +318,11 @@ async function openArtaService(index) {
    try{result=await UniServeUX.request('/services/'+encodeURIComponent(service.key)+'/arta','PUT',data);}
    catch(error){
     const message=String(error?.message||'');
-    if(/procedure|step|personnel|duration/i.test(message))focusServiceField(form.querySelector('.arta-procedure-row select[id^="artaProcedureDescription"]')||form.querySelector('.arta-procedure-row .arta-procedure-time')||form.querySelector('[data-add-procedure]'),message);
+    if(/procedure|step|personnel|duration/i.test(message)){
+     const row=form.querySelector('.arta-procedure-row');
+     const target=/client action/i.test(message)?row?.querySelector('input[id^="artaProcedureClientAction"]'):/personnel|designation/i.test(message)?row?.querySelector('input[id^="artaProcedurePersonnel"]'):/time unit|valid time unit/i.test(message)?row?.querySelector('.arta-procedure-unit'):/duration|processing time/i.test(message)?row?.querySelector('.arta-procedure-duration'):row?.querySelector('input[id^="artaProcedureDescription"]');
+     focusServiceField(target||form.querySelector('[data-add-procedure]'),message);
+    }
     if(/extension|approval|notice route/i.test(message))focusServiceField(/date/i.test(message)?'#artaExtensionDate':/approval|delegation/i.test(message)?'#artaExtensionApproval':/notice/i.test(message)?'#artaExtensionNotice':'#artaExtensionCharter',message);
     if(/payment|fee/i.test(message))focusServiceField(/fee/i.test(message)?'#artaFees':'#artaPaymentRequirement',message);
     if(/effective date/i.test(message))focusServiceField('#artaEffectiveDate',message);
@@ -369,7 +333,9 @@ async function openArtaService(index) {
     if(/standard/i.test(message))focusServiceField('#artaStandardsVerified',message);
     throw error;
    }
-   closeModal();await renderArtaServices();toast(result.limitComparison==='requires_policy_confirmation'?'Saved. Statutory limit comparison for this unit still needs policy verification.':'Service standards saved.','ok');
+   const saveMessage=result.verified===true?'Service standards saved and verified.':result.localMock===true?'Draft saved for local testing; standards remain unverified.':'Draft saved; standards remain unverified.';
+   const finalMessage=result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage;
+   closeModal();await renderArtaServices();toast(finalMessage,'ok');
   }}
  ]);
  const modal=document.querySelector('#activeModal .modal');
@@ -414,11 +380,22 @@ async function openArtaService(index) {
    const disclosure=field.closest('details');if(disclosure)disclosure.open=true;
    if(!field.matches('input,select,textarea,button,[tabindex]'))field.tabIndex=-1;
    field.setAttribute('aria-invalid','true');
+   const procedureField=field.closest('.arta-procedure-field');
+   if(procedureField){
+    let error=procedureField.querySelector('.arta-field-error');
+    if(!error){error=document.createElement('small');error.className='arta-field-error';error.id=(field.id||'artaProcedureField')+'Error';procedureField.append(error);}
+    error.textContent=message;field.setAttribute('aria-describedby',error.id);
+   }
    requestAnimationFrame(()=>{field.focus({preventScroll:true});field.scrollIntoView({block:'nearest'});});
   }
   throw Error(message);
  };
- const clearServiceInvalidState=event=>{event.target.removeAttribute('aria-invalid');event.target.closest('[aria-invalid="true"]')?.removeAttribute('aria-invalid');};
+ const clearServiceInvalidState=event=>{
+  const field=event.target;field.removeAttribute('aria-invalid');
+  const procedureField=field.closest('.arta-procedure-field');
+  if(procedureField){procedureField.querySelector('.arta-field-error')?.remove();field.removeAttribute('aria-describedby');}
+  field.closest('[aria-invalid="true"]')?.removeAttribute('aria-invalid');
+ };
  modal.addEventListener('input',clearServiceInvalidState);
  modal.addEventListener('change',clearServiceInvalidState);
  const paymentRequirementField=form.querySelector('#artaPaymentRequirement'),paymentFields=form.querySelector('#artaPaymentRequiredFields'),paymentNotRequired=form.querySelector('#artaPaymentNotRequired'),paymentUnverified=form.querySelector('#artaPaymentUnverified');
@@ -428,17 +405,6 @@ async function openArtaService(index) {
  };
  paymentRequirementField.addEventListener('change',refreshPaymentFields);refreshPaymentFields();
  const readProcedureRows=()=>[...form.querySelectorAll('.arta-procedure-row')].map(readProcedureRow);
- const refreshProcedureRow=row=>{
-  if(!row)return;
-  const clientSelect=row.querySelector('select[id^="artaProcedureClientAction"]'),agencySelect=row.querySelector('select[id^="artaProcedureDescription"]'),personnelSelect=row.querySelector('.arta-procedure-personnel'),timeSelect=row.querySelector('.arta-procedure-time');
-  const toggle=(selectElement,input)=>{if(input)input.hidden=selectElement?.value!=='__custom_action__';};
-  toggle(clientSelect,row.querySelector('input[id^="artaProcedureClientAction"]'));
-  toggle(agencySelect,row.querySelector('input[id^="artaProcedureDescription"]'));
-  toggle(personnelSelect,row.querySelector('input[id^="artaProcedurePersonnelCustom"]'));
-  const customTime=row.querySelector('.arta-procedure-custom-time');if(customTime)customTime.hidden=timeSelect?.value!=='__custom_duration__';
-  const agencyValue=agencySelect?.value==='__custom_action__'?row.querySelector('input[id^="artaProcedureDescription"]')?.value:agencySelect?.value;
-  const summary=row.querySelector('[data-procedure-summary]');if(summary)summary.textContent=agencySelect?.value==='__custom_action__'?(agencyValue||'Agency action not set'):(agencyValue||'Agency action not set');
- };
  form.addEventListener('click',event=>{
   const add=event.target.closest('[data-add-procedure]'),remove=event.target.closest('[data-remove-procedure]');
   if(add){
@@ -446,7 +412,7 @@ async function openArtaService(index) {
    procedureRows=readProcedureRows();
    procedureRows.push({clientAction:'',procedure:'',personnel:'',duration:'',unit:'',expanded:true});
    form.querySelector('#artaProcedureRows').innerHTML=renderProcedureRows();
-   form.querySelector('#artaProcedureRows .arta-procedure-row:last-child select[id^="artaProcedureClientAction"]')?.focus();
+   form.querySelector('#artaProcedureRows .arta-procedure-row:last-child input[id^="artaProcedureClientAction"]')?.focus();
   }
   if(remove){
    verification.checked=false;
@@ -456,13 +422,10 @@ async function openArtaService(index) {
    form.querySelector('[data-add-procedure]')?.focus();
   }
  });
- form.addEventListener('input',event=>refreshProcedureRow(event.target.closest('.arta-procedure-row')));
- form.addEventListener('change',event=>{
-  const row=event.target.closest('.arta-procedure-row');refreshProcedureRow(row);
-  if(event.target.matches('select[id^="artaProcedureClientAction"],select[id^="artaProcedureDescription"],.arta-procedure-personnel')){
-   const custom=event.target.value==='__custom_action__'||event.target.value==='__other_designation__';
-   if(custom)row.querySelector(event.target.matches('.arta-procedure-personnel')?'input[id^="artaProcedurePersonnelCustom"]':`input[id^="${event.target.id}"]`)?.focus();
-  }
+ form.addEventListener('input',event=>{
+  const row=event.target.closest('.arta-procedure-row');
+  const summary=row?.querySelector('[data-procedure-summary]');
+  if(summary&&event.target.matches('input[id^="artaProcedureDescription"]'))summary.textContent=event.target.value.trim()||'Agency action not set';
  });
  const classField=form.querySelector('#artaClass'),timePreset=form.querySelector('#artaTimePreset'),customDetails=form.querySelector('#artaCustomTimeDetails'),durationField=form.querySelector('#artaTime'),unitField=form.querySelector('#artaUnit'),verification=document.getElementById('artaStandardsVerified');
  const invalidatesStandards=target=>Boolean(target?.matches('#artaClass,#artaTimePreset,#artaTime,#artaUnit,#artaEffectiveDate,#artaCharterPage,#artaPaymentRequirement,#artaFees,#artaExtensionEligible,#artaExtensionCharter,#artaExtensionApproval,#artaExtensionDate,#artaExtensionNotice')||target?.closest('.arta-procedure-row'));
