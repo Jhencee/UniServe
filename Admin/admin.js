@@ -2954,12 +2954,12 @@ function renderProfile() {
     </section>
     <section class="card profile-password-card" aria-label="Change password">
       <div class="profile-panel-heading"><h4 class="profile-section-title">Change password</h4></div>
-      <div class="profile-password-body">
-        <div class="field"><label>Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
-        <div class="profile-password-new-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
+      <form class="profile-password-body" id="adminPasswordForm" novalidate onsubmit="event.preventDefault();saveProfile()">
+        <div class="field"><label for="pfCurrentPass">Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password" value=""><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
+        <div class="profile-password-new-row"><div class="field"><label for="pfPass">New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" autocomplete="new-password" value="" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label for="pfPass2">Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" autocomplete="new-password" value="" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
         <p id="pfPasswordHint" class="field-hint profile-password-requirements" aria-live="polite">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
-        <div class="profile-password-actions"><button type="button" class="btn btn-primary" disabled onclick="saveProfile()">Update password</button></div>
-      </div>
+        <div class="profile-password-actions"><button id="saveProfilePassword" type="submit" class="btn btn-primary" disabled>Change Password</button></div>
+      </form>
     </section>
     <section class="card profile-security-card" aria-label="Account security">
       <div class="profile-panel-heading"><h4 class="profile-section-title">Account security</h4></div>
@@ -2977,7 +2977,8 @@ async function saveProfile() {
   if (!pass || !pass2) { toast('Complete all password fields.', 'err'); updateProfilePasswordButtonState(); return; }
   if (!profilePasswordMeetsPolicy(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); updateProfilePasswordButtonState(); return; }
   if (pass !== pass2) { toast('Passwords do not match.', 'err'); return; }
-  const db = loadDB(), u2 = db.users.find(x => x.id === currentUser.id);
+  // The local user cache may not list this account; never fail after the server has changed the password.
+  const db = loadDB(), u2 = db.users.find(x => x.id === currentUser.id) || {...currentUser};
   profilePasswordSaving = true;
   updateProfilePasswordButtonState();
   try {

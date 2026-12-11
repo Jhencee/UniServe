@@ -119,3 +119,18 @@ it('allows Admin password confirmation only for actions their role already permi
     $this->postJson('/api/password/confirm',['password'=>'test-password'],$headers)->assertOk()->assertJsonMissingPath('token');
     $this->getJson('/api/admins',$headers)->assertForbidden();
 });
+
+it('updates the super admin full name without a password but protects username and email changes', function () {
+    DB::table('staff_users')->where('id', 'login-test')->update(['role' => 'SUPER_ADMIN']);
+    $login = $this->postJson('/api/login', ['username' => 'login.test', 'password' => 'test-password'])->assertOk();
+    $user = $login->json('user');$headers = ['Authorization' => 'Bearer '.$login->json('token')];
+    $data = ['fullName' => 'Renamed Super Admin', 'username' => $user['username'], 'email' => $user['email'] ?? ''];
+    if ($data['email'] === '') { DB::table('staff_users')->where('id', 'login-test')->update(['email' => 'login.test@example.com']); $data['email'] = 'login.test@example.com'; }
+    $response = $this->patchJson('/api/profile', $data, $headers)->assertOk()->assertJsonPath('user.fullName', 'Renamed Super Admin');
+    $headers = ['Authorization' => 'Bearer '.$response->json('token')];
+    $this->patchJson('/api/profile', [...$data, 'username' => 'renamed.test'], $headers)->assertUnprocessable()->assertJsonValidationErrors('current_password');
+    $this->patchJson('/api/profile', [...$data, 'email' => 'other@example.com', 'current_password' => 'wrong'], $headers)->assertUnprocessable();
+    expect(DB::table('staff_users')->where('id', 'login-test')->value('username'))->toBe($user['username']);
+    $this->patchJson('/api/profile', [...$data, 'username' => 'renamed.test', 'current_password' => 'test-password'], $headers)->assertOk()->assertJsonPath('user.username', 'renamed.test');
+    $this->postJson('/api/login', ['username' => 'renamed.test', 'password' => 'test-password'])->assertOk();
+});

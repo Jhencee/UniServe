@@ -181,7 +181,8 @@ class CalendarController extends Controller
         $result = DB::transaction(function () use ($calendar, $data, $actor) {
             $row = DB::table('office_calendar')->where('id', 1)->lockForUpdate()->first();
             $before = json_decode($row->payload, true);
-            foreach (['artaCalendars','artaRevision'] as $key) if (array_key_exists($key,$before)) $calendar[$key]=$before[$key];
+            // Server-managed ARTA working-calendar data is never edited here; keep all of it, including its history.
+            foreach (['artaCalendars','artaRevision','artaCalendarRevisionHistory'] as $key) if (array_key_exists($key,$before)) $calendar[$key]=$before[$key];
             foreach (['officersOnDuty', 'studentIdSlots'] as $key) if (!array_key_exists($key, $calendar) && array_key_exists($key, $before)) $calendar[$key] = $before[$key];
             if (!array_key_exists('officerStatuses',$calendar)) $calendar['officerStatuses'] = ($calendar['officersOnDuty'] ?? []) === ($before['officersOnDuty'] ?? []) ? ($before['officerStatuses'] ?? array_fill(0,count($calendar['officersOnDuty'] ?? []),'On Duty')) : array_fill(0,count($calendar['officersOnDuty'] ?? []),'On Duty');
             if (($calendar['studentIdSlots'] ?? null) !== ($before['studentIdSlots'] ?? null) && isset($calendar['studentIdSlots'])) {
@@ -209,7 +210,9 @@ class CalendarController extends Controller
             DB::table('office_calendar')->where('id', 1)->update(['payload' => json_encode($calendar)]);
             $id = DB::table('calendar_audit')->insertGetId(['actor_id' => $actor->id, 'actor_name' => $actor->full_name,
                 'before' => json_encode($before), 'after' => json_encode($calendar), 'effects' => json_encode($data['effects']), 'created_at' => now()]);
-            return ['calendar' => $calendar, 'auditId' => $id];
+            // Return the same public shape as index() so clients never send server-managed keys back.
+            $public=$calendar;unset($public['artaCalendars'],$public['artaRevision'],$public['artaCalendarRevisionHistory']);
+            return ['calendar' => $public, 'auditId' => $id];
         });
         return response()->json($result);
     }

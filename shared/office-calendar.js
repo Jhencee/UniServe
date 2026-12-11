@@ -81,11 +81,27 @@
     if (!refreshPromise) refreshPromise = refreshOnce().finally(() => { refreshPromise = null; });
     return refreshPromise;
   }
+  // PUT /calendar accepts only these keys (CalendarController::update). Server-managed data such as the ARTA
+  // working calendar is kept by the server and must not be sent back.
+  function requestCalendar(candidate) {
+    const calendar = {};
+    for (const key of ['revision', 'weekly', 'lunch', 'days', 'officersOnDuty', 'officerStatuses', 'studentIdSlots']) if (candidate?.[key] !== undefined) calendar[key] = candidate[key];
+    calendar.weekly = (calendar.weekly || []).map(day => ({open: !!day?.open, start: day?.start, end: day?.end}));
+    if (calendar.lunch) calendar.lunch = {enabled: !!calendar.lunch.enabled, start: calendar.lunch.start, end: calendar.lunch.end};
+    calendar.days = Object.fromEntries(Object.entries(calendar.days || {}).map(([date, day]) => [date, Object.fromEntries(['type', 'name', 'start', 'end'].filter(key => day?.[key] !== undefined && day?.[key] !== null).map(key => [key, day[key]]))]));
+    return calendar;
+  }
+  function saveError(response, result) {
+    const message = String(result?.message || '');
+    // Framework validation text names internal fields; show office-friendly wording instead.
+    if (response.status === 422 && (!message || /\bfield\b|calendar\.|effects\./i.test(message))) return 'The schedule could not be saved. Check that each open day and the lunch break have valid opening and closing times, then try again.';
+    return message || 'The calendar could not be saved. Please try again.';
+  }
   async function save(candidate, effects) {
     const session = JSON.parse(sessionStorage.getItem('ossuniserve_session') || '{}');
-    const response = await fetch(API, {method: 'PUT', headers: {Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session.token || '')}, body: JSON.stringify({calendar: candidate, effects})});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message || 'Calendar could not be saved.');
+    const response = await fetch(API, {method: 'PUT', headers: {Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session.token || '')}, body: JSON.stringify({calendar: requestCalendar(candidate), effects})});
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(saveError(response, result));
     config = result.calendar; available = true; localStorage.setItem(KEY, JSON.stringify(config));
     root.dispatchEvent(new Event('office-calendar-change'));
     return result;

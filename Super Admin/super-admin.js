@@ -1159,8 +1159,8 @@ function profilePasswordFormReady() {
   return Boolean(current && password && confirmation && profilePasswordMeetsPolicy(password) && password === confirmation);
 }
 function updateProfilePasswordButtonState() {
-  const button = document.querySelector('.profile-password-actions .btn');
-  if (button) button.disabled = profileSaving || !profilePasswordFormReady();
+  const button = document.getElementById('saveProfilePassword');
+  if (button) button.disabled = profilePasswordSaving || !profilePasswordFormReady();
 }
 
 function renderProfile() {
@@ -1169,11 +1169,11 @@ function renderProfile() {
     <div class="profile-page">
     <section class="card profile-main-card" aria-label="Profile and account details">
       <div class="profile-head"><div class="profile-avatar">${escapeHtml(initials)}</div><div class="profile-identity"><strong>${escapeHtml(u.fullName)}</strong><span>${ROLES[u.role].label}</span></div></div>
-      <form class="profile-account-section" id="superProfileForm" onsubmit="event.preventDefault();saveProfile('account')">
+      <form class="profile-account-section" id="superProfileForm" novalidate onsubmit="event.preventDefault();submitProfileAccount()">
         <h4 class="profile-section-title">Account details</h4>
         <div class="profile-edit-grid">
           <div class="field profile-edit-field profile-edit-field-full"><label for="pfName">Full name</label><input id="pfName" name="fullName" autocomplete="name" maxlength="120" value="${escapeHtml(u.fullName)}" required></div>
-          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="username" maxlength="50" pattern="[A-Za-z0-9_.-]+" value="${escapeHtml(u.username)}" required></div>
+          <div class="field profile-edit-field"><label for="pfUser">Username</label><input id="pfUser" name="username" autocomplete="off" maxlength="50" pattern="[A-Za-z0-9_.-]+" value="${escapeHtml(u.username)}" required></div>
           <div class="field profile-edit-field"><label for="pfEmail">Email address</label><input id="pfEmail" name="email" type="email" autocomplete="email" maxlength="120" value="${escapeHtml(u.email || '')}" required></div>
         </div>
         <div class="profile-account-footer"><span id="profileEditStatus" class="field-hint" role="status" aria-live="polite">No unsaved changes</span><div class="profile-account-actions"><button type="button" class="btn btn-ghost" onclick="resetProfileEdits()">Cancel</button><button id="saveProfileChanges" type="submit" class="btn btn-primary" disabled>Save Changes</button></div></div>
@@ -1181,12 +1181,12 @@ function renderProfile() {
     </section>
     <section class="card profile-password-card" aria-label="Change password">
       <div class="profile-panel-heading"><h4 class="profile-section-title">Change password</h4></div>
-      <div class="profile-password-body">
-        <div class="field"><label>Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
-        <div class="profile-password-new-row"><div class="field"><label>New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label>Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
+      <form class="profile-password-body" id="superPasswordForm" novalidate onsubmit="event.preventDefault();saveProfilePassword()">
+        <div class="field"><label for="pfCurrentPass">Current Password</label><div class="profile-password-input"><input id="pfCurrentPass" type="password" autocomplete="current-password" value=""><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfCurrentPass',this)">${profilePasswordEye(true)}</button></div></div>
+        <div class="profile-password-new-row"><div class="field"><label for="pfPass">New Password</label><div class="profile-password-input"><input id="pfPass" aria-describedby="pfPasswordHint" type="password" autocomplete="new-password" value="" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass',this)">${profilePasswordEye(true)}</button></div></div><div class="field"><label for="pfPass2">Confirm New Password</label><div class="profile-password-input"><input id="pfPass2" type="password" autocomplete="new-password" value="" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;"><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfPass2',this)">${profilePasswordEye(true)}</button></div></div></div>
         <p id="pfPasswordHint" class="field-hint profile-password-requirements" aria-live="polite">At least 12 characters with uppercase and lowercase letters, a number, and a special character.</p>
-        <div class="profile-password-actions"><button type="button" class="btn btn-primary" disabled onclick="saveProfile()">Update password</button></div>
-      </div>
+        <div class="profile-password-actions"><button id="saveProfilePassword" type="submit" class="btn btn-primary" disabled>Change Password</button></div>
+      </form>
     </section>
       <section class="card profile-security-card" aria-label="Account security"><div class="profile-panel-heading"><h4 class="profile-section-title">Account security</h4></div><div class="profile-security-row"><div><span>Active sessions</span><small>Review and sign out of other sessions.</small></div><button type="button" class="btn btn-ghost btn-sm profile-security-view" onclick="openSecuritySessions()">View sessions</button></div><div class="profile-security-row profile-security-mfa"><div><span>Two-step sign-in</span></div><button type="button" class="profile-security-manage" onclick="openSecurityMfa()">Manage</button></div></section>
     </div>`;
@@ -1195,68 +1195,95 @@ function renderProfile() {
   updateProfileEditState();
   updateProfilePasswordButtonState();
 }
-let profileSaving = false;
+// Account details and password are independent: separate forms, state, validation and requests.
+let profileSaving = false, profilePasswordSaving = false;
 function profileFormValues(){return {fullName:document.getElementById('pfName')?.value.trim()||'',username:document.getElementById('pfUser')?.value.trim()||'',email:document.getElementById('pfEmail')?.value.trim()||''};}
+function profileAccountChanged(values=profileFormValues()){return values.fullName!==currentUser.fullName||values.username!==currentUser.username||values.email!==(currentUser.email||'');}
 function updateProfileEditState(){
   const form=document.getElementById('superProfileForm');if(!form)return;
-  const values=profileFormValues(),changed=values.fullName!==currentUser.fullName||values.username!==currentUser.username||values.email!==(currentUser.email||''),valid=form.checkValidity();
+  const changed=profileAccountChanged(),valid=form.checkValidity();
   const button=document.getElementById('saveProfileChanges'),status=document.getElementById('profileEditStatus');
   if(button)button.disabled=profileSaving||!changed||!valid;
   if(status)status.textContent=changed?'Unsaved changes':'No unsaved changes';
 }
 function resetProfileEdits(){
-  const values={fullName:currentUser.fullName,username:currentUser.username,email:currentUser.email||''};
   const name=document.getElementById('pfName'),username=document.getElementById('pfUser'),email=document.getElementById('pfEmail');
-  if(name)name.value=values.fullName;if(username)username.value=values.username;if(email)email.value=values.email;
-  ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>{const input=document.getElementById(id);if(input)input.value='';});
+  if(name)name.value=currentUser.fullName;if(username)username.value=currentUser.username;if(email)email.value=currentUser.email||'';
   updateProfileEditState();
-  updateProfilePasswordButtonState();
 }
-async function saveProfile(mode='all') {
+function submitProfileAccount(){
   if(profileSaving)return;
-  const profile=profileFormValues(),name=profile.fullName,uname=profile.username,email=profile.email;
-  const pass = mode==='account'?'':document.getElementById('pfPass').value, pass2 = mode==='account'?'':document.getElementById('pfPass2').value;
-  const currentPassword=document.getElementById('pfCurrentPass').value;
-  if (!name || !uname || !email) { toast('Full name, username, and email address are required.', 'err'); return; }
-  if(!document.getElementById('pfEmail').checkValidity()){toast('Enter a valid email address.','err');return;}
-  if(!currentPassword){toast('Enter your current password to confirm this account change.','err');document.getElementById('pfCurrentPass').focus();return;}
-  if(mode!=='account'&&!pass){toast('Complete all password fields.','err');updateProfilePasswordButtonState();return;}
-  const db = loadDB();
-  if (db.users.some(x => x.id !== currentUser.id && x.username.toLowerCase() === uname.toLowerCase())) { toast('That username is already taken.', 'err'); return; }
-  if (db.users.some(x => x.id !== currentUser.id && String(x.email||'').toLowerCase() === email.toLowerCase())) { toast('That email address is already in use.', 'err'); return; }
-  if (pass || pass2) {
-    if (!profilePasswordMeetsPolicy(pass)) { toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.', 'err'); updateProfilePasswordButtonState(); return; }
-    if (pass !== pass2) { toast('Passwords do not match.', 'err'); return; }
-  }
-  let result;profileSaving=true;
-  updateProfilePasswordButtonState();
-  const submitButton=mode==='account'?document.getElementById('saveProfileChanges'):document.querySelector('.profile-password-actions .btn');
-  const restoreSubmitButton=submitButton?UniServeUX.setButtonLoading(submitButton,'Saving…'):()=>{};
-  updateProfileEditState();
-  try {
-    const response = await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/profile', {
-      method: 'PATCH', headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + (loadSession().token || '') },
-      body: JSON.stringify({ fullName: name, username: uname, email,
-        current_password: currentPassword,
-        new_password: pass || null, new_password_confirmation: pass2 || null })
+  const form=document.getElementById('superProfileForm'),values=profileFormValues();
+  if(!form||!profileAccountChanged(values))return;
+  if(!values.fullName||!values.username||!values.email){toast('Full name, username, and email address are required.','err');return;}
+  if(!form.checkValidity()){const invalid=form.querySelector(':invalid');toast(invalid?.id==='pfEmail'?'Enter a valid email address.':invalid?.id==='pfUser'?'Usernames may contain letters, numbers, periods, hyphens, and underscores.':'Complete the account details.','err');invalid?.focus();return;}
+  const db=loadDB();
+  if(db.users.some(x=>x.id!==currentUser.id&&x.username.toLowerCase()===values.username.toLowerCase())){toast('That username is already taken.','err');return;}
+  if(db.users.some(x=>x.id!==currentUser.id&&String(x.email||'').toLowerCase()===values.email.toLowerCase())){toast('That email address is already in use.','err');return;}
+  // Sign-in identifiers are sensitive: confirm with the current password in a separate dialog.
+  if(values.username===currentUser.username&&values.email===(currentUser.email||'')){saveProfileAccount(values,null);return;}
+  openModal('Confirm account change',`<form id="profileConfirmForm" novalidate onsubmit="event.preventDefault();confirmProfileAccountChange()"><div class="field"><label for="pfConfirmPass">Current Password</label><div class="profile-password-input"><input id="pfConfirmPass" type="password" autocomplete="current-password" value="" required><button type="button" class="profile-pass-toggle" aria-label="Show password" aria-pressed="false" onclick="toggleProfilePassword('pfConfirmPass',this)">${profilePasswordEye(true)}</button></div></div></form>`,[
+    {label:'Cancel',cls:'btn-ghost',action:closeModal},
+    {label:'Confirm',cls:'btn-primary',action:confirmProfileAccountChange}
+  ]);
+  setTimeout(()=>document.getElementById('pfConfirmPass')?.focus(),0);
+}
+function confirmProfileAccountChange(){
+  const input=document.getElementById('pfConfirmPass');if(!input)return;
+  if(!input.value){toast('Enter your current password to confirm this change.','err');input.focus();return;}
+  saveProfileAccount(profileFormValues(),input.value);
+}
+async function saveProfileAccount(values,currentPassword){
+  if(profileSaving)return;
+  const db=loadDB(),before={fullName:currentUser.fullName,username:currentUser.username,email:currentUser.email||''};
+  profileSaving=true;updateProfileEditState();
+  const button=currentPassword?[...document.querySelectorAll('#activeModal .modal-foot .btn-primary')].pop():document.getElementById('saveProfileChanges');
+  const restore=button?UniServeUX.setButtonLoading(button,'Saving…'):()=>{};
+  try{
+    const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/profile',{
+      method:'PATCH',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},
+      body:JSON.stringify({fullName:values.fullName,username:values.username,email:values.email,...(currentPassword?{current_password:currentPassword}:{})})
     });
-    result = await response.json();
-    if (!response.ok) { toast(escapeHtml(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Profile update failed.'), 'err'); return; }
-    const before = { fullName: currentUser.fullName, username: currentUser.username, email:currentUser.email||'' }, u2 = result.user;
-    db.users = db.users.filter(user => user.id !== u2.id).concat(u2);
-    const changes = diffFields(before, { fullName: name, username: uname, email }, { fullName: 'Full name', username: 'Username', email:'Email address' });
-    if (pass) changes.push({ field: 'Password', from: '', to: '(changed)' });
-    logActivity(db, currentUser, 'Updated own profile', { category: 'Accounts', target: uname, changes });
-    saveDB(db); currentUser = u2; saveSession({ currentUser: u2, token: result.token });
-    document.getElementById('userNameLbl').textContent = u2.fullName;
-    document.getElementById('avatarInit').textContent = u2.fullName.split(' ').map(s => s[0]).slice(0, 2).join('');
-    renderProfile(); toast(pass ? 'Password updated.' : 'Profile updated.', 'ok');
-  } catch (_) { toast('Cannot connect to UniServe. Check your connection and try again.', 'err'); return; }
-  finally {
-    profileSaving=false;
-    if(submitButton?.isConnected){restoreSubmitButton();updateProfileEditState();}
-    updateProfilePasswordButtonState();
-  }
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok){toast(escapeHtml(Object.values(result.errors||{}).flat()[0]||result.message||'Account details could not be saved.'),'err');document.getElementById('pfConfirmPass')?.select();return;}
+    const u2=result.user;
+    db.users=db.users.filter(user=>user.id!==u2.id).concat(u2);
+    logActivity(db,currentUser,'Updated own profile',{category:'Accounts',target:u2.username,changes:diffFields(before,{fullName:u2.fullName,username:u2.username,email:u2.email||''},{fullName:'Full name',username:'Username',email:'Email address'})});
+    saveDB(db);currentUser=u2;saveSession({currentUser:u2,token:result.token});
+    const initials=u2.fullName.split(' ').map(s=>s[0]).slice(0,2).join('');
+    document.getElementById('userNameLbl').textContent=u2.fullName;document.getElementById('avatarInit').textContent=initials;
+    // Refresh only the account section; anything typed in Change Password is left untouched.
+    const identity=document.querySelector('.profile-identity strong'),avatar=document.querySelector('.profile-avatar');
+    if(identity)identity.textContent=u2.fullName;if(avatar)avatar.textContent=initials;
+    if(currentPassword)closeModal();
+    resetProfileEdits();toast('Account details updated.','ok');
+  }catch(_){toast('Cannot connect to UniServe. Check your connection and try again.','err');}
+  finally{profileSaving=false;if(button?.isConnected)restore();updateProfileEditState();}
+}
+async function saveProfilePassword(){
+  if(profilePasswordSaving)return;
+  const currentInput=document.getElementById('pfCurrentPass'),currentPassword=currentInput?.value||'',pass=document.getElementById('pfPass')?.value||'',pass2=document.getElementById('pfPass2')?.value||'';
+  if(!currentPassword){toast('Enter your current password.','err');currentInput?.focus();return;}
+  if(!pass||!pass2){toast('Complete all password fields.','err');return;}
+  if(!profilePasswordMeetsPolicy(pass)){toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.','err');return;}
+  if(pass!==pass2){toast('Passwords do not match.','err');return;}
+  profilePasswordSaving=true;updateProfilePasswordButtonState();
+  const button=document.getElementById('saveProfilePassword'),restore=button?UniServeUX.setButtonLoading(button,'Saving…'):()=>{};
+  try{
+    const response=await fetch((globalThis.UniServeConfig?.apiBase||'http://127.0.0.1:8000/api')+'/password',{
+      method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+(loadSession().token||'')},
+      body:JSON.stringify({current_password:currentPassword,new_password:pass,new_password_confirmation:pass2})
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok){toast(escapeHtml(Object.values(result.errors||{}).flat().join(' ')||result.message||'Password update failed.'),'err');return;}
+    const db=loadDB(),u2=result.user;
+    db.users=db.users.filter(user=>user.id!==u2.id).concat(u2);
+    logActivity(db,currentUser,'Changed own password',{category:'Accounts',target:u2.username,changes:[{field:'Password',from:'',to:'(changed)'}]});
+    saveDB(db);currentUser=u2;saveSession({currentUser:u2,token:result.token});
+    ['pfCurrentPass','pfPass','pfPass2'].forEach(id=>{const input=document.getElementById(id);if(input)input.value='';});
+    toast('Password updated.','ok');
+  }catch(_){toast('Cannot connect to UniServe. Check your connection and try again.','err');}
+  finally{profilePasswordSaving=false;if(button?.isConnected)restore();updateProfilePasswordButtonState();}
 }
 
 renderSidebar();

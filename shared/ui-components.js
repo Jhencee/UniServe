@@ -551,6 +551,9 @@
       const modal=document.getElementById('activeModal');
       if(modal&&!modal.contains(input))return;
       if(modal?.dataset.busy==='true'){event.preventDefault();return;}
+      // Live search and filter boxes update as the user types. Enter there is not a submission, so it must not
+      // activate the page's primary button (for example Create service in the card header).
+      if(input.closest('.search-box,.thread-search,.filter-bar,[role="search"]')||(!modal&&input.type==='search'))return;
       if(input.form)return; // Preserve native submission and validation.
       const scope=modal||input.closest('.card,.login-card,section');
       if(!scope)return;

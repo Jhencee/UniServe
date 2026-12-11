@@ -116,7 +116,8 @@ function calendarEditHours() {
 function calendarToggleHours(i) {
   const disabled = !document.getElementById('calOpen'+i).checked;
   const start=document.getElementById('calStart'+i),end=document.getElementById('calEnd'+i),row=start.closest('.calendar-hours-row'),closed=row.querySelector('.calendar-hours-closed');
-  start.disabled=disabled;end.disabled=disabled;start.parentElement.hidden=disabled;end.parentElement.hidden=disabled;closed.hidden=!disabled;
+  // The shared time control wraps each input, so toggle the field container rather than the input's parent.
+  start.disabled=disabled;end.disabled=disabled;start.closest('.calendar-hours-time-field').hidden=disabled;end.closest('.calendar-hours-time-field').hidden=disabled;closed.hidden=!disabled;
 }
 function calendarToggleLunch() {
   const disabled = !document.getElementById('calLunchEnabled').checked;

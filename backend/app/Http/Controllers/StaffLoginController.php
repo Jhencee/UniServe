@@ -37,10 +37,16 @@ class StaffLoginController extends Controller
             'fullName' => ['required', 'string', 'max:120'],
             'username' => ['required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9_.-]+$/', Rule::unique('staff_users', 'username')->ignore($user->id, 'id')],
             'email' => ['required', 'email', 'max:120', Rule::unique('staff_users', 'email')->ignore($user->id, 'id')],
-            'current_password' => ['required', 'string'],
+            'current_password' => ['nullable', 'string', 'max:255'],
             'new_password' => ['nullable', ...\App\Support\AccountPassword::rules(), 'confirmed'],
         ]);
-        if (! Hash::check($data['current_password'], $user->password_hash)) {
+        // A full-name change needs no password. Sign-in identifiers (username, email address) and the password are
+        // sensitive and always require the current password; a supplied password is always verified.
+        $sensitive = $data['username'] !== $user->username || $data['email'] !== (string) ($user->email ?? '') || ! empty($data['new_password']);
+        if ($sensitive && empty($data['current_password'])) {
+            return response()->json(['message' => 'Enter your current password to change your username, email address, or password.', 'errors' => ['current_password' => ['Enter your current password to change your username, email address, or password.']]], 422);
+        }
+        if (! empty($data['current_password']) && ! Hash::check($data['current_password'], $user->password_hash)) {
             return response()->json(['message' => 'Incorrect current password.'], 422);
         }
         abort_if(StaffAuth::needsPasswordChange($user) && empty($data['new_password']),422,'Set a new password to replace the default password.');
