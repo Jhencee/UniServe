@@ -202,10 +202,11 @@ final class ArtaDeadlineCalculator
         if($unit==='Working Days'){
             $scope=$profile['assessmentScope']??'unresolved';
             if($scope==='local_test_only')return ['status'=>($service['processingTime']??PHP_INT_MAX)<=$maximum?'within_cap':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>'local_test_only','reason'=>'Local testing comparison only; this is not an official statutory assessment.'];
-            return ['status'=>'within_limit','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>$scope==='officially_confirmed'?'officially_confirmed':'statutory_rule'];
+            $within=($service['processingTime']??PHP_INT_MAX)<=$maximum;
+            return ['status'=>$within?'within_limit':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>$scope==='officially_confirmed'?'officially_confirmed':'statutory_rule','reason'=>$within?null:'The prescribed Charter period exceeds the statutory working-day limit.'];
         }
         $comparison=$profile['hourMinuteStatutoryComparison']??null;
-        if(!$maximum||$comparison!=='deadline_instant_against_working_day_cap')return ['status'=>'not_assessed','basis'=>'unresolved_policy','maximumWorkingDays'=>$maximum,'scope'=>'unresolved','reason'=>'No supported statutory comparison is active for this hour or minute deadline.'];
+        if(!$maximum||$comparison!=='deadline_instant_against_working_day_cap'||!in_array($profile['receiptDayRule']??null,['include_receipt_date','exclude_receipt_date'],true))return ['status'=>'not_assessed','basis'=>'unresolved_policy','maximumWorkingDays'=>$maximum,'scope'=>'unresolved','reason'=>'No supported statutory comparison and receipt-day rule are active for this hour or minute deadline.'];
         try{
             $cap=self::workingDayDeadline($receipt,$maximum,$versions,$profile,$allowLocalMock,$suspensions,!empty($input['countReceiptDateForPeriod']));
             $within=$deadline<=$cap;

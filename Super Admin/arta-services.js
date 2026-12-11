@@ -128,13 +128,15 @@ async function renderArtaServices() {
  } catch(error){if(state_view==='services')content.innerHTML=`<div class="card"><div class="card-pad">${escapeHtml(error.message)}</div></div>`;}
 }
 
-function artaHasCompoundDurationStandards(){
- return artaServices.some(service=>{const duration=normalizeArtaDuration(service.arta?.processingDuration,service.arta?.processingTime,service.arta?.processingUnit);return Boolean(duration&&Object.values(duration).filter(value=>value>0).length>1);});
+function artaCapabilityCounts(name){
+ const entries=artaServices.map(service=>artaReadiness?.services?.[service.key]?.capabilities?.[name]).filter(Boolean);
+ const missingEntries=entries.filter(entry=>entry.ready!==true),reasons=[...new Set(missingEntries.map(entry=>entry.reason).filter(Boolean))];
+ return {total:entries.length,ready:entries.filter(entry=>entry.ready===true).length,missing:missingEntries.length,reasons};
 }
 function artaSystemDeadlineReady(){
- const ready=artaReadiness?.system?.ready===true||artaReadiness?.system?.localTestReady===true;
- if(!artaReadiness?.system||typeof artaReadiness.system.ready!=='boolean')return null;
- return ready&&!artaHasCompoundDurationStandards();
+ if(!artaReadiness?.services)return null;
+ const counts=artaCapabilityCounts('prescribedDeadline');
+ return counts.total>0&&counts.ready===counts.total;
 }
 function artaReadinessButtonState(){
  const ready=artaSystemDeadlineReady();
@@ -145,8 +147,10 @@ function artaReadinessButtonIcon(){
  return ready===true?'check-circle':'circle-alert';
 }
 function artaReadinessStatusText(){
- const ready=artaSystemDeadlineReady();
- return ready===true?(artaReadiness?.system?.mock?'Ready for local testing':'Deadline configuration ready'):ready===false?'Deadline calculation unavailable':'Readiness information unavailable';
+ if(!artaReadiness?.services)return 'Readiness information unavailable';
+ const names=['citizensCharter','prescribedDeadline','statutoryLimit','extensionEligibility','extensionCalculation'],counts=names.map(name=>artaCapabilityCounts(name));
+ const ready=counts.reduce((sum,item)=>sum+item.ready,0),total=counts.reduce((sum,item)=>sum+item.total,0);
+ return total&&ready===total?'Service capabilities ready':ready?'Some capabilities need attention':'Service capabilities need attention';
 }
 function artaReadinessItem(label,result,localLabel='Local mock data',detail=''){
  const localTest=result?.mock===true&&result?.localTestReady===true;
@@ -166,18 +170,14 @@ function artaAuthorityItem(label,flag,readinessKey){
  return `<div class="arta-authority-row"><div class="arta-authority-identity"><span class="arta-authority-label">${escapeHtml(label)}</span>${designation?`<span class="arta-authority-designation">${escapeHtml(designation)}</span>`:''}</div><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${escapeHtml(status)}</span></span></div>`;
 }
 function renderArtaReadinessPopover(){
- const checks=artaReadiness?.system?.checks,systemReady=artaSystemDeadlineReady();
- const durations=artaServices.map(service=>normalizeArtaDuration(service.arta?.processingDuration,service.arta?.processingTime,service.arta?.processingUnit)).filter(Boolean);
- const hasHourMinuteStandards=durations.some(duration=>duration.hours||duration.minutes),hasCompoundStandards=artaHasCompoundDurationStandards();
- const limitCheck=checks?{ready:!hasCompoundStandards&&checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.ready===true),localTestReady:!hasCompoundStandards&&artaReadiness?.system?.mock===true&&checks.statutoryLimit?.ready===true&&(!hasHourMinuteStandards||checks.timeUnitLimit?.localTestReady===true),mock:artaReadiness?.system?.mock===true}:null;
- const countingPolicyDetail=checks?.countingPolicy?.reason||'';
- const countingPolicyLocation=checks?.countingPolicy?.ready===true?'':'Policy definitions belong in backend/config/arta.php and are activated with ARTA_COUNTING_POLICY_VERSION in the API environment. A registered policy needs official references, a confirmation reference, effective date, and reviewed receipt-day, after-hours, break, and limit-comparison rules.';
- const limitReasons=[checks?.statutoryLimit?.ready===false?checks.statutoryLimit.reason:'',hasHourMinuteStandards&&checks?.timeUnitLimit?.ready===false?checks.timeUnitLimit.reason:''].filter(Boolean);
- if(hasCompoundStandards)limitReasons.push('The current deadline calculator has no compound-unit rule. Official review and matching calculation support are required to combine working days, hours, and minutes; no fixed conversion is assumed.');
- if(!limitReasons.length&&!checks?.statutoryLimit?.ready)limitReasons.push('The statutory working-day limit assessment is unavailable.');
- const limitDetail=[...new Set(limitReasons)].join(' ');
- const overallClass=systemReady===true?'is-ready':systemReady===false?'is-missing':'is-unavailable';
- return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Deadline configuration">${artaReadinessItem('Citizen’s Charter',checks?.citizensCharter)}${artaReadinessItem('Working Calendar',checks?.workingCalendar)}${artaReadinessItem('Counting Policy',checks?.countingPolicy,'Local testing only',[countingPolicyDetail,countingPolicyLocation].filter(Boolean).join(' '))}${artaReadinessItem('Processing Limits',limitCheck,'Local testing convention',limitDetail)}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
+ const definitions=[['citizensCharter','Citizen’s Charter and service standards'],['prescribedDeadline','Prescribed deadline calculation'],['statutoryLimit','Statutory-limit assessment'],['extensionEligibility','Extension eligibility'],['extensionCalculation','Extension calculation']];
+ const rows=definitions.map(([key,label])=>{
+  const counts=artaCapabilityCounts(key),result={ready:counts.total>0&&counts.missing===0};
+  const detail=key.startsWith('extension')&&counts.total===0?'No verified extension eligibility is recorded.':counts.total?`${counts.ready} of ${counts.total} recorded services ready.${counts.reasons.length?' '+counts.reasons.slice(0,2).join(' '):''}`:'No verified service standards are available.';
+  return artaReadinessItem(label,result,'Local testing only',detail);
+ });
+ const ready=artaSystemDeadlineReady(),overallClass=ready===true?'is-ready':ready===false?'is-missing':'is-unavailable';
+ return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}${artaReadinessItem('Working Calendar',artaReadiness?.system?.checks?.workingCalendar)}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
  const button=document.getElementById('artaReadinessTrigger');

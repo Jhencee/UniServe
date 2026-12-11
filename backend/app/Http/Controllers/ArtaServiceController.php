@@ -76,7 +76,7 @@ class ArtaServiceController extends Controller {
    if(!\App\Support\ArtaDuration::isPositive($data['processingDuration']??[]))throw ValidationException::withMessages(['processingDuration'=>'The total processing duration must be greater than zero before verification.']);
    $limit=\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingDuration']);
    $maximum=\App\Support\ArtaReadiness::STATUTORY_LIMITS[$data['classification']]??null;
-   if($maximum!==null&&($data['processingDuration']['workingDays']??0)>$maximum)throw ValidationException::withMessages(['processingDuration'=>$limit['reason']??'The prescribed period exceeds the statutory working-day limit.']);
+   if($maximum!==null&&\App\Support\ArtaDuration::isSingleUnit($data['processingDuration'])&&($data['processingDuration']['workingDays']??0)>$maximum)throw ValidationException::withMessages(['processingDuration'=>$limit['reason']??'The prescribed period exceeds the statutory working-day limit.']);
   }
   DB::transaction(function()use($key,&$data,$user,$hasStandards,$verificationRequested){
    $settingsRow=DB::table('shared_system_settings')->where('id',1)->lockForUpdate()->first();

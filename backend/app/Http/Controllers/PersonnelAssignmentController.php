@@ -276,9 +276,11 @@ class PersonnelAssignmentController extends Controller {
  }
  private function subjectTiming(array $s,array &$payload,int $revision): array {
   $timing=$this->timing($s,$payload,$revision);
+  if(!isset($timing['prescribedDeadlineStatus']))$timing['prescribedDeadlineStatus']=!empty($timing['originalDeadline'])?((($timing['status']??null)==='review_required')?'review_required':'calculated'):'unavailable';
   if(is_array($s['snapshot'])){
    $timing['processingDuration']=$s['snapshot']['processingDuration']??\App\Support\ArtaDuration::normalize(null,$s['snapshot']['processingTime']??null,$s['snapshot']['processingUnit']??null);
    $timing['processingTime']=$s['snapshot']['processingTime']??null;$timing['processingUnit']=$s['snapshot']['processingUnit']??null;
+   if(!is_array($timing['statutoryLimitAssessment']??null))$timing['statutoryLimitAssessment']=\App\Support\ArtaReadiness::statutoryAssessmentForService($s['snapshot']['classification']??null,$timing['processingDuration']);
   }
   if(($s['transactionStatus']??null)==='Completed'&&empty($s['data']['serviceFulfilledAt'])){$timing['status']='review_required';$timing['reason']='The transaction is completed but its service fulfillment time is unavailable.';}
   return $timing;
@@ -290,14 +292,17 @@ class PersonnelAssignmentController extends Controller {
    || !\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision')) return ['status'=>'unavailable'];
   return DB::transaction(function()use($kind,$id){
    $s=$this->subject($kind,$id);
+   $duration=is_array($s['snapshot']??null)?($s['snapshot']['processingDuration']??\App\Support\ArtaDuration::normalize(null,$s['snapshot']['processingTime']??null,$s['snapshot']['processingUnit']??null)):null;
+   $assessment=is_array($s['snapshot']??null)?\App\Support\ArtaReadiness::statutoryAssessmentForService($s['snapshot']['classification']??null,$duration):null;
    $row=DB::table('personnel_assignments')->where('id',$s['key'])->first();
-   if(!$row)return ['status'=>'unavailable'];
+   if(!$row)return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
    try{$payload=$this->evidencePayload($row,$s['key']);$timing=$this->subjectTiming($s,$payload,(int)$row->receipt_evidence_revision);}
    catch(\Throwable){return ['status'=>'unavailable'];}
-   if(($timing['status']??null)!=='calculated'||in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true))return ['status'=>'unavailable'];
+   $assessment=$timing['statutoryLimitAssessment']??$assessment;
+   if(($timing['status']??null)!=='calculated'||in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true))return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
    $deadline=$timing['applicableDeadline']??$timing['correctedDeadline']??$timing['originalDeadline']??null;
-   if(!is_string($deadline)||$deadline==='')return ['status'=>'unavailable'];
-   return ['status'=>'calculated','deadline'=>$deadline,'extended'=>!empty($timing['extendedDeadline'])&&$deadline===$timing['extendedDeadline']];
+   if(!is_string($deadline)||$deadline==='')return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
+   return ['status'=>'calculated','deadline'=>$deadline,'extended'=>!empty($timing['extendedDeadline'])&&$deadline===$timing['extendedDeadline'],'prescribedDeadlineStatus'=>'calculated','statutoryLimitAssessment'=>$assessment];
   });
  }
  private function monitoringState(array $timing): string {

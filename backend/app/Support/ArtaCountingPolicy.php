@@ -104,10 +104,11 @@ final class ArtaCountingPolicy
         $breakTreatment = $definition['breakTreatment'] ?? null;
         $comparison = $definition['hourMinuteStatutoryComparison'] ?? null;
         $calculationVersion = $definition['deadlineCalculationVersion'] ?? null;
-        if (!in_array($receiptDayRule, ['exclude_receipt_date','include_receipt_date'], true)
-            || $afterHoursRule !== 'next_working_interval'
-            || !in_array($breakTreatment, ['exclude_configured_breaks','include_configured_breaks'], true)
-            || !in_array($comparison, ['deadline_instant_against_working_day_cap','not_supported'], true)
+        if (($receiptDayRule !== null && !in_array($receiptDayRule, ['exclude_receipt_date','include_receipt_date'], true))
+            || ($afterHoursRule !== null && $afterHoursRule !== 'next_working_interval')
+            || ($breakTreatment !== null && !in_array($breakTreatment, ['exclude_configured_breaks','include_configured_breaks'], true))
+            || ($comparison !== null && !in_array($comparison, ['deadline_instant_against_working_day_cap','not_supported'], true))
+            || !($receiptDayRule || $afterHoursRule || $breakTreatment || $comparison)
             || !is_int($calculationVersion) || $calculationVersion < 4
             || !is_string($definition['officialReference'] ?? null) || trim($definition['officialReference']) === ''
             || !is_string($definition['confirmationReference'] ?? null) || trim($definition['confirmationReference']) === ''
@@ -115,19 +116,24 @@ final class ArtaCountingPolicy
             || !checkdate((int)substr($definition['effectiveDate'],5,2),(int)substr($definition['effectiveDate'],8,2),(int)substr($definition['effectiveDate'],0,4))) return null;
         if ($definition['effectiveDate'] > \Carbon\CarbonImmutable::now('Asia/Manila')->toDateString()) return null;
 
+        $unresolved = [];
+        if ($receiptDayRule === null) $unresolved[] = 'receipt_day_rule_requires_official_confirmation';
+        if ($afterHoursRule === null) $unresolved[] = 'after_hours_rule_requires_official_confirmation';
+        if ($breakTreatment === null) $unresolved[] = 'hour_minute_break_treatment_requires_official_confirmation';
+        if ($comparison === null) $unresolved[] = 'hour_minute_statutory_comparison_requires_official_confirmation';
+
         return array_merge(self::snapshot(), [
             'version' => $version,
             'policyActivation' => 'officially_confirmed',
             'officialReference' => trim($definition['officialReference']),
             'confirmationReference' => trim($definition['confirmationReference']),
             'effectiveDate' => $definition['effectiveDate'],
-            'receiptDayRule' => $receiptDayRule,
-            'partialReceiptDayRule' => $receiptDayRule === 'exclude_receipt_date' ? 'do_not_count_receipt_date' : 'count_receipt_date',
+            'partialReceiptDayRule' => $receiptDayRule === null ? null : ($receiptDayRule === 'exclude_receipt_date' ? 'do_not_count_receipt_date' : 'count_receipt_date'),
             'afterHoursRule' => $afterHoursRule,
             'breakTreatment' => $breakTreatment,
             'hourMinuteStatutoryComparison' => $comparison,
             'deadlineCalculationVersion' => $calculationVersion,
-            'unresolvedInterpretations' => [],
+            'unresolvedInterpretations' => $unresolved,
         ]);
     }
 

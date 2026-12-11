@@ -140,7 +140,8 @@ final class ApplicantResponse
 
     private static function processingDeadline(array $timing): array
     {
-        if (($timing['status'] ?? null) !== 'calculated' || empty($timing['deadline'])) return ['status'=>'unavailable'];
-        return ['status'=>'calculated','deadline'=>$timing['deadline'],'extended'=>(bool)($timing['extended'] ?? false)];
+        $assessment=is_array($timing['statutoryLimitAssessment']??null)?array_intersect_key($timing['statutoryLimitAssessment'],array_flip(['status','basis','maximumWorkingDays','scope','reason'])):null;
+        if (($timing['status'] ?? null) !== 'calculated' || empty($timing['deadline'])) return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
+        return ['status'=>'calculated','prescribedDeadlineStatus'=>'calculated','deadline'=>$timing['deadline'],'extended'=>(bool)($timing['extended'] ?? false),'statutoryLimitAssessment'=>$assessment];
     }
 }
