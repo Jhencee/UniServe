@@ -592,28 +592,30 @@ function renderOfficeStatus() {
   if (!el) return;
   const db = loadDB();
   const maint = !!db.systemSettings.maintenanceMode;
-  const open = isOfficeHours() && !maint;
+  const officeStatus = OfficeCalendar.status();
+  const open = officeStatus.open && !maint;
+  const onBreak = !maint && officeStatus.lunch;
   const waitingAll = waitingQueueSorted(db);
   const callable = waitingAll.filter(q => isDue(q)).length;
   const estimate = window.UniServeWalkInCapacity?.waitEstimates?.[waitingAll[0]?.id];
-  const waitTxt = callable === 0 ? 'No wait' : Number.isFinite(estimate) ? fmtWaitDuration(estimate) : 'Unavailable';
+  const waitTxt = !open ? '—' : callable === 0 ? 'No wait' : Number.isFinite(estimate) ? fmtWaitDuration(estimate) : 'Unavailable';
   const serving = servingQueueEntries(db);
-  const nowServing = serving.length ? serving.slice(0, 2).map(queueRef).join(', ') : 'None';
-  const title = maint ? 'Temporarily Unavailable' : open ? 'Open' : OfficeCalendar.status().lunch ? 'On Break' : 'Closed';
+  const nowServing = !open ? '—' : serving.length ? serving.slice(0, 2).map(queueRef).join(', ') : 'None';
+  const title = maint ? 'Temporarily Unavailable' : open ? 'Open' : onBreak ? 'On Break' : 'Closed';
   el.dataset.officeOpen = String(open);
-  const officeStatus = OfficeCalendar.status();
   const calendar = OfficeCalendar.get();
   const officers = (calendar.officersOnDuty || []).map((name,index) => {
     const recordedStatus = calendar.officerStatuses?.[index] || 'On Duty';
-    const status = recordedStatus === 'On Duty' ? 'Available' : recordedStatus === 'On Break' ? 'On Break' : 'Unavailable';
+    const status = open ? recordedStatus === 'On Duty' ? 'Available' : recordedStatus === 'On Break' ? 'On Break' : 'Unavailable' : onBreak ? recordedStatus === 'Unavailable' ? 'Unavailable' : 'On Break' : 'Off Duty';
     return {name:String(name || '').trim(),status,key:status==='Available'?'available':status==='On Break'?'break':'unavailable'};
   }).filter(person => person.name);
   const availabilityCounts = officers.reduce((counts,person) => (counts[person.key]++,counts),{available:0,break:0,unavailable:0});
-  const availabilitySummary = officers.length ? [
-    availabilityCounts.available ? `<span class="status-duty-count is-available"><i aria-hidden="true"></i>${availabilityCounts.available} Available</span>` : '',
+  const availabilitySummary = [
+    open && availabilityCounts.available ? `<span class="status-duty-count is-available"><i aria-hidden="true"></i>${availabilityCounts.available} Available</span>` : !open ? `<span class="status-duty-count ${onBreak ? 'is-break' : 'is-unavailable'}"><i aria-hidden="true"></i>0 Available</span>` : '',
     availabilityCounts.break ? `<span class="status-duty-count is-break"><i aria-hidden="true"></i>${availabilityCounts.break} On Break</span>` : '',
-    availabilityCounts.unavailable ? `<span class="status-duty-count is-unavailable"><i aria-hidden="true"></i>${availabilityCounts.unavailable} Unavailable</span>` : '',
-  ].filter(Boolean).join('') : '<span class="status-duty-not-assigned">Not assigned</span>';
+    availabilityCounts.unavailable ? `<span class="status-duty-count is-unavailable"><i aria-hidden="true"></i>${availabilityCounts.unavailable} ${open || onBreak ? 'Unavailable' : 'Off Duty'}</span>` : '',
+    !officers.length ? '<span class="status-duty-not-assigned">Not assigned</span>' : '',
+  ].filter(Boolean).join('');
   const sub = maint ? 'The visitor portal is temporarily unavailable' : (open ? '' : officeStatus.lunch ? escapeHtml(officeStatus.message) : 'Next opening: <span class="status-next-opening">' + escapeHtml(officeStatus.nextLabel) + '</span>');
   el.innerHTML = `
     <div class="status-cell status-main"><div><div class="status-lbl">Office status</div><div class="status-title"><span class="status-indicator" aria-hidden="true"></span>${title}</div>${sub ? `<div class="status-sub">${sub}</div>` : ''}</div></div>
