@@ -3737,7 +3737,7 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 .documents-service-list { display:grid; gap:8px; }
 .documents-service-list .svc-item { width:100%; min-height:68px; padding:10px 12px; gap:12px; text-align:left; box-shadow:none; }
 .documents-service-list .svc-item-ic { width:36px; height:36px; }
-.documents-service-list .svc-item-tx small { display:block; overflow:visible; }
+.documents-service-list .svc-item-tx small { display:block; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .documents-service-heading { margin-bottom:20px; }
 .documents-service-heading h3 { margin:0; font-size:1rem; color:var(--text); overflow-wrap:anywhere; }
 .documents-service-heading p { margin:6px 0 0; font-size:.8rem; line-height:1.5; color:var(--text-soft); }
