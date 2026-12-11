@@ -136,25 +136,18 @@ function artaCapabilityCounts(name){
  const reasons=[...new Set(missingEntries.map(entry=>entry.reason).filter(Boolean))];
  return {total:applicable.length,ready:entries.filter(entry=>entry.ready===true).length,missing:missingEntries.length,reasons,configured:configured.length,catalog:records.length,entries,unconfigured:records.length-configured.length,excludedVerified:records.filter(record=>record.standards?.ready===true&&record.capability?.applicable!==true).length,notApplicable:entries.filter(entry=>entry.status==='not_applicable').length};
 }
-function artaSystemDeadlineReady(){
- if(!artaReadiness?.services)return null;
- const counts=artaCapabilityCounts('prescribedDeadline');
- return counts.total>0&&counts.ready===counts.total;
-}
-function artaReadinessButtonState(){
- const ready=artaSystemDeadlineReady();
- return ready===true?'is-ready':ready===false?'is-missing':'is-unavailable';
-}
-function artaReadinessButtonIcon(){
- const ready=artaSystemDeadlineReady();
- return ready===true?'check-circle':'circle-alert';
-}
 function artaReadinessStatusText(){
  if(!artaReadiness?.services)return 'Readiness information unavailable';
  const names=['citizensCharter','prescribedDeadline','statutoryLimit','extensionEligibility','extensionCalculation'],counts=names.map(name=>artaCapabilityCounts(name));
  const applicable=counts.filter(item=>item.total>0),ready=applicable.length>0&&applicable.every(item=>item.ready===item.total);
  return ready?'Ready':applicable.some(item=>item.ready>0)?'Needs attention':'Not configured';
 }
+function artaReadinessOverallState(){
+ const status=artaReadinessStatusText();
+ return status==='Ready'?'ready':status==='Needs attention'?'missing':'unavailable';
+}
+function artaReadinessButtonState(){return `is-${artaReadinessOverallState()}`;}
+function artaReadinessButtonIcon(){return artaReadinessOverallState()==='ready'?'check-circle':'circle-alert';}
 function artaReadinessItem(label,status,state='missing',detail=''){
  const symbol=state==='ready'?'check-circle':state==='unavailable'?'circle-alert':'circle-alert';
  return `<div class="arta-readiness-row"><span class="arta-readiness-label">${escapeHtml(label)}</span><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${escapeHtml(status)}</span></span>${detail?`<details class="arta-readiness-info"><summary aria-label="More information about ${escapeHtml(label)}" title="More information">${icon('info',14)}</summary><p class="arta-readiness-detail">${escapeHtml(detail)}</p></details>`:''}</div>`;
@@ -204,7 +197,7 @@ function renderArtaReadinessPopover(){
   }
   return artaReadinessItem(label,status,state,detail);
  });
- const ready=artaSystemDeadlineReady(),overallClass=ready===true?'is-ready':ready===false?'is-missing':'is-unavailable';
+ const overallClass=`is-${artaReadinessOverallState()}`;
  const calendar=artaReadiness?.system?.checks?.workingCalendar,calendarStatus=calendar?.ready===true?'Ready':!calendar?'Unavailable':calendar.effectiveDate?'Not Assessed':'Not Configured';
  rows.push(artaReadinessItem('Working Calendar',calendarStatus,calendar?.ready===true?'ready':calendar?'missing':'unavailable',calendar?.reason||'The applicable working calendar is unavailable.'));
  return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
