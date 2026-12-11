@@ -195,26 +195,30 @@ final class ArtaReadiness
             : (!$profile ? 'The counting rules needed for '.$durationLabel.' have not been officially confirmed.'
                 : (!$deadlineRuleReady ? 'A counting rule needed for '.$durationLabel.' has not been officially confirmed.'
                     : (!$calendarStatus['ready'] ? ($calendarStatus['reason'] ?? 'The Working Calendar needs verification.') : null)));
-        $deadlineReady = $charterReady && $deadlineRuleReady && $calendarStatus['ready'];
-        $hmAssessment = $hourMinuteRule && $deadlineRuleReady && $profile
-            && in_array($profile['receiptDayRule'] ?? null, ['include_receipt_date','exclude_receipt_date'], true)
-            && ($profile['hourMinuteStatutoryComparison'] ?? null) === 'deadline_instant_against_working_day_cap';
-        $statutoryReady = !$isCompound && ($workingDayRule ? ($limit['assessment'] ?? null) === 'within_limit' : ($hourMinuteRule && $hmAssessment));
+        $serviceApplicable = $charterReady && $duration !== null && ArtaDuration::isPositive($duration) && isset(self::STATUTORY_LIMITS[$class]);
+        $deadlineReady = $serviceApplicable && $deadlineRuleReady && $calendarStatus['ready'];
         $eligibility = is_array($a['extensionEligibility'] ?? null) ? $a['extensionEligibility'] : [];
+        $extensionEligibleFlag = ($eligibility['eligible'] ?? false) === true;
         $extensionEligibilityVerified = ($eligibility['verified'] ?? false) === true
-            && in_array($eligibility['noticeMethod'] ?? null, ['signed','alternative'], true)
             && is_string($eligibility['charterReference'] ?? null) && mb_strlen(trim($eligibility['charterReference'])) >= 10
             && is_string($eligibility['approvalReference'] ?? null) && mb_strlen(trim($eligibility['approvalReference'])) >= 8
-            && self::validDate($eligibility['effectiveDate'] ?? null) && $eligibility['effectiveDate'] <= CarbonImmutable::now('Asia/Manila')->toDateString();
-        $extensionEligible = $extensionEligibilityVerified && ($eligibility['eligible'] ?? false) === true;
+            && self::validDate($eligibility['effectiveDate'] ?? null) && $eligibility['effectiveDate'] <= CarbonImmutable::now('Asia/Manila')->toDateString()
+            && ($extensionEligibleFlag ? in_array($eligibility['noticeMethod'] ?? null, ['signed','alternative'], true) : ($eligibility['ineligibleConfirmed'] ?? false) === true);
+        $extensionEligible = $extensionEligibilityVerified && $extensionEligibleFlag;
         $extensionRuleReady = $profile && ($profile['afterHoursRule'] ?? null) === 'next_working_interval';
-        $extensionReady = $extensionEligible && $workingDayRule && $extensionRuleReady && $calendarStatus['ready'];
+        $extensionApplicable = $extensionEligibilityVerified && $extensionEligible;
+        $extensionDurationConfigured = $duration !== null && ArtaDuration::isPositive($duration);
+        $extensionReady = $extensionEligibilityVerified && (!$extensionEligible || ($workingDayRule && $extensionRuleReady && $calendarStatus['ready']));
+        $limitAssessment = $limit['assessment'] ?? 'not_assessed';
+        $limitReady = in_array($limitAssessment, ['within_limit','exceeds_cap'], true);
+        $deadlineStatus = !$serviceApplicable ? 'not_configured' : ($deadlineReady ? 'ready' : ((!$profile || !$deadlineRuleReady) ? 'pending_policy' : 'unavailable'));
+        $limitStatus = !$serviceApplicable ? 'not_configured' : ($limitReady ? $limitAssessment : ($isCompound || $hourMinuteRule ? 'not_assessed' : 'pending_policy'));
         return [
-            'citizensCharter' => ['ready' => $charterReady, 'reason' => $charterReady ? null : 'Verify the service standard against the current Citizen’s Charter.'],
-            'prescribedDeadline' => ['ready' => $deadlineReady, 'reason' => $deadlineReady ? null : ($deadlineReason ?? 'The service standard is not verified.')],
-            'statutoryLimit' => ['ready' => $statutoryReady, 'status' => $limit['assessment'] ?? 'not_assessed', 'reason' => $statutoryReady ? null : ($isCompound ? 'Compound duration comparison needs official confirmation.' : ($limit['reason'] ?? 'The statutory limit has not been assessed.'))],
-            'extensionEligibility' => ['eligible' => $extensionEligible, 'ready' => $extensionEligibilityVerified, 'reason' => $extensionEligibilityVerified ? null : 'Record the verified Citizen’s Charter extension eligibility and notice requirements.'],
-            'extensionCalculation' => ['eligible' => $extensionEligible, 'ready' => $extensionReady, 'reason' => $extensionReady ? null : ($extensionEligible ? 'Extension calculation needs confirmed working-day counting rules.' : 'No verified extension eligibility is recorded for this service.')],
+            'citizensCharter' => ['ready' => $charterReady, 'status' => $charterReady ? 'verified' : 'not_configured', 'reason' => $charterReady ? null : 'Verify the service standard against the current Citizen’s Charter.'],
+            'prescribedDeadline' => ['applicable' => $serviceApplicable, 'ready' => $deadlineReady, 'status' => $deadlineStatus, 'reason' => $deadlineReady ? null : ($deadlineReason ?? 'The service standard is not verified.')],
+            'statutoryLimit' => ['applicable' => $serviceApplicable, 'ready' => $limitReady, 'status' => $limitStatus, 'reason' => $limitReady ? ($limit['reason'] ?? null) : ($isCompound ? 'Compound duration comparison needs official confirmation.' : ($limit['reason'] ?? 'The statutory limit has not been assessed.'))],
+            'extensionEligibility' => ['applicable' => $charterReady, 'eligible' => $extensionEligible, 'ready' => $extensionEligibilityVerified, 'status' => $extensionEligibilityVerified ? ($extensionEligible ? 'eligible' : 'not_applicable') : 'not_configured', 'reason' => $extensionEligibilityVerified ? null : 'Record the verified Citizen’s Charter extension eligibility.'],
+            'extensionCalculation' => ['applicable' => $extensionApplicable, 'eligible' => $extensionEligible, 'ready' => $extensionReady, 'status' => !$extensionEligibilityVerified ? 'not_configured' : (!$extensionEligible ? 'not_applicable' : (!$extensionDurationConfigured ? 'not_configured' : ($extensionReady ? 'ready' : 'pending_policy'))), 'reason' => !$extensionEligibilityVerified ? 'Verify whether the Citizen’s Charter allows an extension.' : (!$extensionEligible ? 'The Citizen’s Charter does not allow an extension for this service.' : (!$extensionDurationConfigured ? 'Record a positive prescribed processing duration before assessing extension calculation.' : ($extensionReady ? null : 'Extension calculation needs confirmed working-day counting rules.')))],
         ];
     }
 

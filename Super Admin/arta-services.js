@@ -129,9 +129,12 @@ async function renderArtaServices() {
 }
 
 function artaCapabilityCounts(name){
- const entries=artaServices.map(service=>artaReadiness?.services?.[service.key]?.capabilities?.[name]).filter(Boolean);
- const missingEntries=entries.filter(entry=>entry.ready!==true),reasons=[...new Set(missingEntries.map(entry=>entry.reason).filter(Boolean))];
- return {total:entries.length,ready:entries.filter(entry=>entry.ready===true).length,missing:missingEntries.length,reasons};
+ const records=artaServices.map(service=>({service,capability:artaReadiness?.services?.[service.key]?.capabilities?.[name],standards:artaReadiness?.services?.[service.key]?.capabilities?.citizensCharter}));
+ const configured=records.filter(record=>record.standards?.ready===true);
+ const applicable=name==='citizensCharter'?records:records.filter(record=>record.capability?.applicable===true);
+ const entries=applicable.map(record=>record.capability).filter(Boolean),missingEntries=entries.filter(entry=>entry.ready!==true);
+ const reasons=[...new Set(missingEntries.map(entry=>entry.reason).filter(Boolean))];
+ return {total:applicable.length,ready:entries.filter(entry=>entry.ready===true).length,missing:missingEntries.length,reasons,configured:configured.length,catalog:records.length,entries,unconfigured:records.length-configured.length,excludedVerified:records.filter(record=>record.standards?.ready===true&&record.capability?.applicable!==true).length,notApplicable:entries.filter(entry=>entry.status==='not_applicable').length};
 }
 function artaSystemDeadlineReady(){
  if(!artaReadiness?.services)return null;
@@ -149,15 +152,12 @@ function artaReadinessButtonIcon(){
 function artaReadinessStatusText(){
  if(!artaReadiness?.services)return 'Readiness information unavailable';
  const names=['citizensCharter','prescribedDeadline','statutoryLimit','extensionEligibility','extensionCalculation'],counts=names.map(name=>artaCapabilityCounts(name));
- const ready=counts.reduce((sum,item)=>sum+item.ready,0),total=counts.reduce((sum,item)=>sum+item.total,0);
- return total&&ready===total?'Service capabilities ready':ready?'Some capabilities need attention':'Service capabilities need attention';
+ const applicable=counts.filter(item=>item.total>0),ready=applicable.length>0&&applicable.every(item=>item.ready===item.total);
+ return ready?'Ready':applicable.some(item=>item.ready>0)?'Needs attention':'Not configured';
 }
-function artaReadinessItem(label,result,localLabel='Local mock data',detail=''){
- const localTest=result?.mock===true&&result?.localTestReady===true;
- const state=localTest?'ready':result&&typeof result.ready==='boolean'?(result.ready?'ready':'missing'):'unavailable';
- const text=localTest?localLabel:state==='ready'?'Ready':state==='missing'?'Needs attention':'Unavailable';
- const symbol=state==='ready'?'check-circle':'circle-alert';
- return `<div class="arta-readiness-row"><span>${escapeHtml(label)}</span><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${text}</span></span>${detail?`<p class="arta-readiness-detail">${escapeHtml(detail)}</p>`:''}</div>`;
+function artaReadinessItem(label,status,state='missing',detail=''){
+ const symbol=state==='ready'?'check-circle':state==='unavailable'?'circle-alert':'circle-alert';
+ return `<div class="arta-readiness-row"><span class="arta-readiness-label">${escapeHtml(label)}</span><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${escapeHtml(status)}</span></span>${detail?`<details class="arta-readiness-info"><summary aria-label="More information about ${escapeHtml(label)}" title="More information">${icon('info',14)}</summary><p class="arta-readiness-detail">${escapeHtml(detail)}</p></details>`:''}</div>`;
 }
 function artaAuthorityItem(label,flag,readinessKey){
  const configured=Array.isArray(artaAuthorityUsers),users=(artaAuthorityUsers||[]).filter(user=>user.active===true&&user[flag]===true),designations=[...new Set(users.map(user=>String(user.artaAuthorityDesignation||'').trim()).filter(Boolean))];
@@ -170,14 +170,43 @@ function artaAuthorityItem(label,flag,readinessKey){
  return `<div class="arta-authority-row"><div class="arta-authority-identity"><span class="arta-authority-label">${escapeHtml(label)}</span>${designation?`<span class="arta-authority-designation">${escapeHtml(designation)}</span>`:''}</div><span class="arta-readiness-result is-${state}">${icon(symbol,14)}<span>${escapeHtml(status)}</span></span></div>`;
 }
 function renderArtaReadinessPopover(){
- const definitions=[['citizensCharter','Citizen’s Charter and service standards'],['prescribedDeadline','Prescribed deadline calculation'],['statutoryLimit','Statutory-limit assessment'],['extensionEligibility','Extension eligibility'],['extensionCalculation','Extension calculation']];
+ const definitions=[['citizensCharter','Service Standards'],['prescribedDeadline','Deadline Calculation'],['statutoryLimit','Processing Limits'],['extensionEligibility','Extension Eligibility'],['extensionCalculation','Extension Calculation']];
  const rows=definitions.map(([key,label])=>{
-  const counts=artaCapabilityCounts(key),result={ready:counts.total>0&&counts.missing===0};
-  const detail=key.startsWith('extension')&&counts.total===0?'No verified extension eligibility is recorded.':counts.total?`${counts.ready} of ${counts.total} recorded services ready.${counts.reasons.length?' '+counts.reasons.slice(0,2).join(' '):''}`:'No verified service standards are available.';
-  return artaReadinessItem(label,result,'Local testing only',detail);
+  const counts=artaCapabilityCounts(key);let status,state,detail;
+  if(key==='citizensCharter'){
+   status=counts.catalog===0?'Unavailable':counts.ready===counts.catalog?'Ready':counts.ready?`${counts.ready} of ${counts.catalog} Verified`:'Not Configured';
+   state=counts.catalog===0?'unavailable':counts.ready===counts.catalog?'ready':'missing';
+   detail=`${counts.ready} of ${counts.catalog} catalog services have verified standards. ${counts.unconfigured} service${counts.unconfigured===1?' is':'s are'} not configured or verified.`;
+  }else if(key==='extensionCalculation'&&counts.total===0){
+   const eligibility=artaCapabilityCounts('extensionEligibility');
+   status=eligibility.total>0&&eligibility.ready===eligibility.total&&eligibility.notApplicable===eligibility.total?'Not Applicable':'Not Configured';
+   state=status==='Not Applicable'?'ready':'missing';
+   detail=status==='Not Applicable'?'All verified services are officially ineligible for extension.':'No eligible service currently has a calculation to assess. Record missing extension eligibility decisions for verified services.';
+  }else if(counts.total===0){
+   status=key==='extensionEligibility'?'Not Configured':'Not Configured';state='missing';
+   detail=counts.configured?`No verified service has the classification and duration needed for this assessment. ${counts.excludedVerified} verified service${counts.excludedVerified===1?' lacks':'s lack'} the required information.`:'No verified service standards are available for this assessment.';
+  }else{
+   const pending=counts.entries.filter(entry=>entry.status==='pending_policy').length;
+   const notAssessed=counts.entries.filter(entry=>entry.status==='not_assessed').length;
+   const notApplicable=counts.entries.filter(entry=>entry.status==='not_applicable').length;
+   const exceeds=counts.entries.filter(entry=>entry.status==='exceeds_cap').length;
+   if(counts.ready===counts.total){status=key==='extensionEligibility'&&notApplicable===counts.total?'Not Applicable':'Ready';state='ready';}
+   else if(key==='statutoryLimit'&&exceeds){status=exceeds===1?'Exceeds Limit':`${exceeds} Exceed Limit`;state='missing';}
+   else if(key==='statutoryLimit'&&notAssessed){status='Not Assessed';state='missing';}
+   else if(pending===counts.missing){status='Pending Policy';state='missing';}
+   else if(key==='extensionEligibility') {status=`${counts.ready} of ${counts.total} Verified`;state='missing';}
+   else if(counts.ready){status=`${counts.ready} of ${counts.total} Assessed`;state='missing';}
+   else {status='Unavailable';state='unavailable';}
+   const explanation=counts.reasons.slice(0,2).join(' ');
+   const confirmedIneligible=key==='extensionCalculation'?artaCapabilityCounts('extensionEligibility').notApplicable:0;
+   detail=`Applies to ${counts.total} verified service${counts.total===1?'':'s'}; ${counts.ready} assessed as ready.${counts.unconfigured?` ${counts.unconfigured} catalog service${counts.unconfigured===1?' is':'s are'} not configured and excluded.`:''}${counts.excludedVerified?` ${counts.excludedVerified} verified service${counts.excludedVerified===1?' lacks':'s lack'} the duration or classification needed here.`:''}${notApplicable?` ${notApplicable} are not applicable.`:''}${confirmedIneligible?` ${confirmedIneligible} officially confirmed service${confirmedIneligible===1?' is':'s are'} not eligible for extension.`:''}${explanation?' '+explanation:''}`;
+  }
+  return artaReadinessItem(label,status,state,detail);
  });
  const ready=artaSystemDeadlineReady(),overallClass=ready===true?'is-ready':ready===false?'is-missing':'is-unavailable';
- return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}${artaReadinessItem('Working Calendar',artaReadiness?.system?.checks?.workingCalendar)}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
+ const calendar=artaReadiness?.system?.checks?.workingCalendar,calendarStatus=calendar?.ready===true?'Ready':!calendar?'Unavailable':calendar.effectiveDate?'Not Assessed':'Not Configured';
+ rows.push(artaReadinessItem('Working Calendar',calendarStatus,calendar?.ready===true?'ready':calendar?'missing':'unavailable',calendar?.reason||'The applicable working calendar is unavailable.'));
+ return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
  const button=document.getElementById('artaReadinessTrigger');
@@ -259,7 +288,9 @@ async function openArtaService(index) {
  const charterSnapshotMatchesCurrent=Boolean(a.charterDocumentSnapshot&&artaCitizenCharter&&a.charterDocumentSnapshot.documentTitle===artaCitizenCharter.documentTitle&&a.charterDocumentSnapshot.edition===artaCitizenCharter.edition&&a.charterDocumentSnapshot.effectiveDate===artaCitizenCharter.effectiveDate&&(a.charterDocumentSnapshot.officialUrl||null)===(artaCitizenCharter.officialUrl||null)&&(a.charterDocumentSnapshot.verifiedAt||null)===(artaCitizenCharter.verifiedAt||null));
  const savedProceduresComplete=!procedureState.structured||procedureState.steps.every(step=>step.procedure.trim()&&step.personnel.trim()&&artaDurationPositive(step.durationComponents));
  const savedPaymentComplete=['required','not_required'].includes(a.paymentRequirement)&&(a.paymentRequirement!=='required'||Boolean(String(a.fees||'').trim()));
- const savedExtensionComplete=a.extensionEligibility?.eligible!==true||(a.extensionEligibility?.verified===true&&String(a.extensionEligibility?.charterReference||'').trim().length>=10&&String(a.extensionEligibility?.approvalReference||'').trim().length>=8&&artaValidDate(a.extensionEligibility?.effectiveDate)&&['signed','alternative'].includes(a.extensionEligibility?.noticeMethod));
+ const extensionStatus=a.extensionEligibility?.verified===true?(a.extensionEligibility?.eligible===true?'eligible':a.extensionEligibility?.ineligibleConfirmed===true?'ineligible':'not_configured'):'not_configured';
+ const savedExtensionComplete=extensionStatus==='not_configured'||(a.extensionEligibility?.verified===true&&String(a.extensionEligibility?.charterReference||'').trim().length>=10&&String(a.extensionEligibility?.approvalReference||'').trim().length>=8&&artaValidDate(a.extensionEligibility?.effectiveDate)&&(extensionStatus==='ineligible'||['signed','alternative'].includes(a.extensionEligibility?.noticeMethod)));
+
  const savedVerificationComplete=['Simple','Complex','Highly Technical'].includes(a.classification)&&artaDurationPositive(initialProcessingDuration)&&artaValidDate(a.effectiveDate)&&savedProceduresComplete&&savedPaymentComplete&&savedExtensionComplete;
  const initialConfirmation=recorded&&savedVerificationComplete&&charterConfigured&&!charterIsLocalMock&&artaCitizenCharter?.verified===true&&Boolean(artaCitizenCharter?.verifiedAt)&&charterSnapshotMatchesCurrent&&a.standardsVerificationSource!=='local_mock';
  const savedCharterLabel=a.charterDocumentSnapshot?`${a.charterDocumentSnapshot.documentTitle} — ${a.charterDocumentSnapshot.edition}`:(a.charterReference||'Not recorded');
@@ -284,7 +315,7 @@ async function openArtaService(index) {
   '<section class="arta-service-panel" id="artaPanelCharter" role="tabpanel" aria-labelledby="artaTabCharter" data-service-panel="charter" hidden><div class="arta-section-header"><h4>Citizen&#39;s Charter</h4><button type="button" class="btn btn-arta-outline btn-sm arta-configure-charter" id="artaConfigureCharter" onclick="closeModal();navigate(\'settings\')">Configure</button></div><div class="arta-charter-summary"><div><span>Charter title</span><strong>'+escapeHtml(artaCitizenCharter?.documentTitle||'Not configured')+'</strong></div><div><span>Edition</span><strong>'+escapeHtml(artaCitizenCharter?.edition||'Not provided')+'</strong></div><div><span>Effective date</span><strong>'+(charterConfigured?escapeHtml(artaCitizenCharter.effectiveDate):'Not provided')+'</strong></div><span class="arta-charter-provenance">'+escapeHtml(charterProvenance)+'</span>'+(charterConfigured&&artaCitizenCharter.officialUrl?'<a href="'+escapeHtml(artaCitizenCharter.officialUrl)+'" target="_blank" rel="noopener noreferrer">View document</a>':'')+'</div>'+(showSavedServiceReference?'<p class="arta-charter-history">Saved service reference: '+escapeHtml(savedCharterLabel)+'.</p>':'')+'<div class="field"><label for="artaCharterPage">Page or section <span class="muted">(optional)</span></label><input type="text" id="artaCharterPage" maxlength="300" value="'+escapeHtml(a.charterPageReference||'')+'" placeholder="Page, section or item"></div></section>',
   '<section class="arta-service-panel" id="artaPanelProcedures" role="tabpanel" aria-labelledby="artaTabProcedures" data-service-panel="procedures" hidden><div class="arta-section-header"><h4>Procedures</h4><button type="button" class="btn btn-arta-outline btn-sm calendar-duty-add arta-procedure-add" data-add-procedure>'+icon('plus',13)+'<span>Add step</span></button></div><div id="artaProcedureRows" class="arta-procedure-list">'+renderProcedureRows()+'</div></section>',
   '<section class="arta-service-panel" id="artaPanelRequirements" role="tabpanel" aria-labelledby="artaTabRequirements" data-service-panel="requirements" hidden><h4>Requirements</h4><div class="arta-requirements-columns"><section><h5>Walk-in</h5><p>'+artaText(artaRequirements(service,'walkin'))+'</p></section><section><h5>Appointment</h5><p>'+artaText(artaRequirements(service,'appointment'))+'</p></section></div></section>',
-  '<section class="arta-service-panel" id="artaPanelFeesPolicies" role="tabpanel" aria-labelledby="artaTabFeesPolicies" data-service-panel="fees" hidden><h4>Fees &amp; policies</h4><div class="field"><label for="artaDocumentOutput">Document Output</label><select id="artaDocumentOutput">'+ARTA_DOCUMENT_OUTPUTS.map(([value,label])=>'<option value="'+value+'"'+((ARTA_DOCUMENT_OUTPUTS.some(([known])=>known===a.documentOutput)?a.documentOutput:'not_confirmed')===value?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></div><div class="field"><label for="artaPaymentRequirement">Payment requirement</label><select id="artaPaymentRequirement"><option value="unverified"'+((a.paymentRequirement||'unverified')==='unverified'?' selected':'')+'>Not yet verified</option><option value="not_required"'+(a.paymentRequirement==='not_required'?' selected':'')+'>No payment required</option><option value="required"'+(a.paymentRequirement==='required'?' selected':'')+'>Payment required</option></select><p id="artaPaymentNotRequired" class="arta-payment-state"'+(a.paymentRequirement==='not_required'?'':' hidden')+'>No service fee is required.</p><p id="artaPaymentUnverified" class="arta-payment-state"'+((a.paymentRequirement||'unverified')==='unverified'?'':' hidden')+'>Payment requirement has not been verified.</p></div><div id="artaPaymentRequiredFields" class="field arta-payment-required-fields"'+(a.paymentRequirement==='required'?'':' hidden')+'><label for="artaFees">Service fee and payment details</label><textarea id="artaFees" maxlength="2000" rows="2" placeholder="Describe applicable fees, charges, or payment conditions">'+escapeHtml(a.fees||'')+'</textarea></div><div class="arta-extension-control"><label class="calendar-check arta-extension-check"><input type="checkbox" id="artaExtensionEligible" '+(a.extensionEligibility?.eligible===true?'checked':'')+'> <span>Allow extension under the approved Citizen&#39;s Charter.</span></label><small>Recorded approval, notice, and supporting evidence are required.</small><div id="artaExtensionDetails" class="arta-extension-details" '+(a.extensionEligibility?.eligible===true?'':'hidden')+'><div class="arta-field-pair"><div class="field"><label for="artaExtensionCharter">Charter reference</label><input id="artaExtensionCharter" type="text" minlength="10" maxlength="1000" value="'+escapeHtml(a.extensionEligibility?.charterReference||'')+'"></div><div class="field"><label for="artaExtensionApproval">Approval reference</label><input id="artaExtensionApproval" type="text" minlength="8" maxlength="500" value="'+escapeHtml(a.extensionEligibility?.approvalReference||'')+'"></div><div class="field"><label for="artaExtensionDate">Effective date</label><input id="artaExtensionDate" type="date" value="'+escapeHtml(a.extensionEligibility?.effectiveDate||'')+'"></div><div class="field"><label for="artaExtensionNotice">Notice route</label>'+select('artaExtensionNotice',['signed','alternative'],a.extensionEligibility?.noticeMethod||'')+'</div></div></div></div></section>',
+  '<section class="arta-service-panel" id="artaPanelFeesPolicies" role="tabpanel" aria-labelledby="artaTabFeesPolicies" data-service-panel="fees" hidden><h4>Fees &amp; policies</h4><div class="field"><label for="artaDocumentOutput">Document Output</label><select id="artaDocumentOutput">'+ARTA_DOCUMENT_OUTPUTS.map(([value,label])=>'<option value="'+value+'"'+((ARTA_DOCUMENT_OUTPUTS.some(([known])=>known===a.documentOutput)?a.documentOutput:'not_confirmed')===value?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></div><div class="field"><label for="artaPaymentRequirement">Payment requirement</label><select id="artaPaymentRequirement"><option value="unverified"'+((a.paymentRequirement||'unverified')==='unverified'?' selected':'')+'>Not yet verified</option><option value="not_required"'+(a.paymentRequirement==='not_required'?' selected':'')+'>No payment required</option><option value="required"'+(a.paymentRequirement==='required'?' selected':'')+'>Payment required</option></select><p id="artaPaymentNotRequired" class="arta-payment-state"'+(a.paymentRequirement==='not_required'?'':' hidden')+'>No service fee is required.</p><p id="artaPaymentUnverified" class="arta-payment-state"'+((a.paymentRequirement||'unverified')==='unverified'?'':' hidden')+'>Payment requirement has not been verified.</p></div><div id="artaPaymentRequiredFields" class="field arta-payment-required-fields"'+(a.paymentRequirement==='required'?'':' hidden')+'><label for="artaFees">Service fee and payment details</label><textarea id="artaFees" maxlength="2000" rows="2" placeholder="Describe applicable fees, charges, or payment conditions">'+escapeHtml(a.fees||'')+'</textarea></div><div class="arta-extension-control"><div class="field arta-extension-status-field"><label for="artaExtensionStatus">Citizen&#39;s Charter extension status</label><select id="artaExtensionStatus"><option value="not_configured"'+(extensionStatus==='not_configured'?' selected':'')+'>Not verified</option><option value="eligible"'+(extensionStatus==='eligible'?' selected':'')+'>Eligible</option><option value="ineligible"'+(extensionStatus==='ineligible'?' selected':'')+'>Not eligible</option></select></div><small>Record the approved Charter basis and authorization.</small><div id="artaExtensionDetails" class="arta-extension-details" '+(extensionStatus!=='not_configured'?'':'hidden')+'><div class="arta-field-pair"><div class="field"><label for="artaExtensionCharter">Charter reference</label><input id="artaExtensionCharter" type="text" minlength="10" maxlength="1000" value="'+escapeHtml(a.extensionEligibility?.charterReference||'')+'"></div><div class="field"><label for="artaExtensionApproval">Approval reference</label><input id="artaExtensionApproval" type="text" minlength="8" maxlength="500" value="'+escapeHtml(a.extensionEligibility?.approvalReference||'')+'"></div><div class="field"><label for="artaExtensionDate">Effective date</label><input id="artaExtensionDate" type="date" value="'+escapeHtml(a.extensionEligibility?.effectiveDate||'')+'"></div><div class="field" id="artaExtensionNoticeField" '+(extensionStatus==='eligible'?'':'hidden')+'><label for="artaExtensionNotice">Notice route</label>'+select('artaExtensionNotice',['signed','alternative'],a.extensionEligibility?.noticeMethod||'')+'</div></div></div></div></section>',
   '</div>',
   '<div class="field arta-verification arta-standards-confirmation" hidden><label class="calendar-check arta-confirmation-check"><input id="artaStandardsVerified" type="checkbox" '+(initialConfirmation?'checked':'')+'> <span>I confirm these standards match the approved Citizen&#39;s Charter.</span></label></div>',
   '</form>'
@@ -331,13 +362,13 @@ async function openArtaService(index) {
    const personnel=unchangedLegacy?String(a.personnel||''):currentRows.map((step,rowIndex)=>step.personnel.trim()?(rowIndex+1)+'. '+step.personnel.trim():'').filter(Boolean).join('\n');
    if(procedures.length>5000)focusServiceField('#artaProcedureRows','Reduce procedure details so they fit the service record.');
    if(personnel.length>2000)focusServiceField('.arta-procedure-personnel','Shorten the responsible personnel entries to fit the service record.');
-   const extensionEligible=document.getElementById('artaExtensionEligible').checked;
-   const extensionEligibility=extensionEligible?{eligible:true,charterReference:value('artaExtensionCharter'),approvalReference:value('artaExtensionApproval'),effectiveDate:value('artaExtensionDate'),noticeMethod:value('artaExtensionNotice')}:{eligible:false};
-   if(extensionEligible){
+   const extensionStatus=value('artaExtensionStatus'),extensionEligible=extensionStatus==='eligible';
+   const extensionEligibility=extensionStatus==='not_configured'?{eligible:false}:{eligible:extensionEligible,ineligibleConfirmed:extensionStatus==='ineligible',charterReference:value('artaExtensionCharter'),approvalReference:value('artaExtensionApproval'),effectiveDate:value('artaExtensionDate'),...(extensionEligible?{noticeMethod:value('artaExtensionNotice')}:{})};
+   if(extensionStatus!=='not_configured'){
     if(extensionEligibility.charterReference.length<10)focusServiceField('#artaExtensionCharter','Enter the Citizen\'s Charter reference for extension eligibility.');
     if(extensionEligibility.approvalReference.length<8)focusServiceField('#artaExtensionApproval','Enter the approval or delegation reference.');
     if(!artaValidDate(extensionEligibility.effectiveDate))focusServiceField('#artaExtensionDate','Enter a valid effective date.');
-    if(!extensionEligibility.noticeMethod)focusServiceField('#artaExtensionNotice','Select the notice route.');
+    if(extensionEligible&&!extensionEligibility.noticeMethod)focusServiceField('#artaExtensionNotice','Select the notice route.');
    }
    const documentOutput=value('artaDocumentOutput')||'not_confirmed';
    const data={procedures,fees:feeDetails,personnel,extensionEligibility,paymentRequirement,documentOutput,classification:classification||null,transactionType:transactionType||null,processingDuration,...legacyProcessing,charterPageReference:charterPageReference||null,effectiveDate:effectiveDate||null,standardsVerified};
@@ -350,7 +381,7 @@ async function openArtaService(index) {
      const target=/client action/i.test(message)?row?.querySelector('input[id^="artaProcedureClientAction"]'):/personnel|designation/i.test(message)?row?.querySelector('input[id^="artaProcedurePersonnel"]'):/duration|processing time/i.test(message)?row?.querySelector('.arta-procedure-duration'):row?.querySelector('input[id^="artaProcedureDescription"]');
      focusServiceField(target||form.querySelector('[data-add-procedure]'),message);
     }
-    if(/extension|approval|notice route/i.test(message))focusServiceField(/date/i.test(message)?'#artaExtensionDate':/approval|delegation/i.test(message)?'#artaExtensionApproval':/notice/i.test(message)?'#artaExtensionNotice':'#artaExtensionCharter',message);
+    if(/extension|approval|notice route/i.test(message))focusServiceField(/date/i.test(message)?'#artaExtensionDate':/approval|delegation/i.test(message)?'#artaExtensionApproval':/notice/i.test(message)?'#artaExtensionNotice':/select either/i.test(message)?'#artaExtensionStatus':'#artaExtensionCharter',message);
     if(/payment|fee/i.test(message))focusServiceField(/fee/i.test(message)?'#artaFees':'#artaPaymentRequirement',message);
     if(/effective date/i.test(message))focusServiceField('#artaEffectiveDate',message);
     if(/type of transaction/i.test(message))focusServiceField('#artaTransactionType',message);
@@ -455,14 +486,14 @@ async function openArtaService(index) {
   if(summary&&event.target.matches('input[id^="artaProcedureDescription"]'))summary.textContent=event.target.value.trim()||'Agency action not set';
  });
  const classField=form.querySelector('#artaClass'),verification=document.getElementById('artaStandardsVerified');
- const invalidatesStandards=target=>Boolean(target?.matches('#artaClass,#artaProcessingworkingDays,#artaProcessinghours,#artaProcessingminutes,#artaEffectiveDate,#artaCharterPage,#artaPaymentRequirement,#artaFees,#artaExtensionEligible,#artaExtensionCharter,#artaExtensionApproval,#artaExtensionDate,#artaExtensionNotice,.arta-processing-duration')||target?.closest('.arta-procedure-row'));
+ const invalidatesStandards=target=>Boolean(target?.matches('#artaClass,#artaProcessingworkingDays,#artaProcessinghours,#artaProcessingminutes,#artaEffectiveDate,#artaCharterPage,#artaPaymentRequirement,#artaFees,#artaExtensionStatus,#artaExtensionCharter,#artaExtensionApproval,#artaExtensionDate,#artaExtensionNotice,.arta-processing-duration')||target?.closest('.arta-procedure-row'));
  const invalidateStandardsConfirmation=event=>{if(invalidatesStandards(event.target))verification.checked=false;};
  form.addEventListener('input',invalidateStandardsConfirmation);
  form.addEventListener('change',invalidateStandardsConfirmation);
  classField.addEventListener('change',()=>{verification.checked=false;});
- const extensionToggle=form.querySelector('#artaExtensionEligible'),extensionDetails=form.querySelector('#artaExtensionDetails');
- const updateExtensionDetails=()=>{extensionDetails.hidden=!extensionToggle.checked;extensionDetails.querySelectorAll('input,select').forEach(input=>input.required=extensionToggle.checked);};
- extensionToggle.addEventListener('change',updateExtensionDetails);updateExtensionDetails();
+ const extensionStatusField=form.querySelector('#artaExtensionStatus'),extensionDetails=form.querySelector('#artaExtensionDetails'),extensionNoticeField=form.querySelector('#artaExtensionNoticeField');
+ const updateExtensionDetails=()=>{const status=extensionStatusField.value,recorded=status!=='not_configured',eligible=status==='eligible';extensionDetails.hidden=!recorded;extensionNoticeField.hidden=!eligible;extensionDetails.querySelectorAll('input').forEach(input=>input.required=recorded);form.querySelector('#artaExtensionNotice').required=eligible;};
+ extensionStatusField.addEventListener('change',updateExtensionDetails);updateExtensionDetails();
  ['artaClass','artaProcessingworkingDays','artaProcessinghours','artaProcessingminutes','artaCharterPage','artaEffectiveDate'].forEach(id=>{
   const input=document.getElementById(id);
   input.addEventListener('input',()=>{verification.checked=false;});

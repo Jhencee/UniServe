@@ -33,23 +33,27 @@ class ArtaServiceController extends Controller {
    'paymentRequirement'=>'sometimes|in:unverified,required,not_required',
    // Operational setting confirmed by the office; not a Citizen's Charter standard, so it does not affect verification.
    'documentOutput'=>'sometimes|in:not_confirmed,none,physical,digital,both',
-   'extensionEligibility'=>'sometimes|array:eligible,charterReference,approvalReference,effectiveDate,noticeMethod',
+   'extensionEligibility'=>'sometimes|array:eligible,ineligibleConfirmed,charterReference,approvalReference,effectiveDate,noticeMethod',
    'extensionEligibility.eligible'=>'required_with:extensionEligibility|boolean',
-   'extensionEligibility.charterReference'=>'required_if:extensionEligibility.eligible,true|string|min:10|max:1000',
-   'extensionEligibility.approvalReference'=>'required_if:extensionEligibility.eligible,true|string|min:8|max:500',
-   'extensionEligibility.effectiveDate'=>'required_if:extensionEligibility.eligible,true|date_format:Y-m-d',
-   'extensionEligibility.noticeMethod'=>'required_if:extensionEligibility.eligible,true|in:signed,alternative',
+   'extensionEligibility.ineligibleConfirmed'=>'sometimes|boolean',
+   'extensionEligibility.charterReference'=>'nullable|string|min:10|max:1000',
+   'extensionEligibility.approvalReference'=>'nullable|string|min:8|max:500',
+   'extensionEligibility.effectiveDate'=>'nullable|date_format:Y-m-d',
+   'extensionEligibility.noticeMethod'=>'nullable|in:signed,alternative',
    'countingPolicy'=>'prohibited',
    // Statutory extension rules are enforced in transaction workflow code. They
    // cannot be changed through the service catalog API.
    'extensionPolicy'=>'prohibited',
    'extensionRules'=>'prohibited',
   ]);
-  if(isset($data['extensionEligibility'])&&($data['extensionEligibility']['eligible']??false)){
+  if(isset($data['extensionEligibility'])&&(($data['extensionEligibility']['eligible']??false)||($data['extensionEligibility']['ineligibleConfirmed']??false))){
    $eligibility=$data['extensionEligibility'];$date=$eligibility['effectiveDate'];
+   abort_if(($eligibility['eligible']??false)&&($eligibility['ineligibleConfirmed']??false),422,'Select either eligible or confirmed ineligible extension status.');
+   foreach(['charterReference'=>'Provide the Citizen’s Charter reference confirming extension eligibility.','approvalReference'=>'Provide the approving reference.','effectiveDate'=>'Provide the effective date.'] as $field=>$message)if(empty($eligibility[$field]))throw ValidationException::withMessages(['extensionEligibility.'.$field=>$message]);
    if(!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$date)||!checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)))throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Enter a valid effective date.']);
    if($date>now('Asia/Manila')->toDateString())throw ValidationException::withMessages(['extensionEligibility.effectiveDate'=>'Future-effective extension eligibility cannot be recorded as current.']);
-   $data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+   if($eligibility['eligible']??false){abort_unless(in_array($eligibility['noticeMethod']??null,['signed','alternative'],true),422,'Choose the required notice route.');$data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];}
+   else $data['extensionEligibility']=['eligible'=>false,'ineligibleConfirmed'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   if(array_key_exists('processingDuration',$data)){
    $components=\App\Support\ArtaDuration::normalize($data['processingDuration']);
@@ -139,7 +143,7 @@ class ArtaServiceController extends Controller {
    if($before!==$after)return true;
   }
   if(array_key_exists('extensionEligibility',$data)){
-   $fields=['eligible','charterReference','approvalReference','effectiveDate','noticeMethod'];
+   $fields=['eligible','ineligibleConfirmed','charterReference','approvalReference','effectiveDate','noticeMethod'];
    $before=array_intersect_key(is_array($old['extensionEligibility']??null)?$old['extensionEligibility']:[],array_flip($fields));
    $after=array_intersect_key(is_array($data['extensionEligibility'])?$data['extensionEligibility']:[],array_flip($fields));
    foreach($fields as $field)if(($before[$field]??null)!==($after[$field]??null))return true;
