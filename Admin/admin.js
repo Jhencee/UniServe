@@ -1972,6 +1972,7 @@ function startMessagesPolling() {
 function stopMessagesPolling() { if (messagesPollTimer) { clearInterval(messagesPollTimer); messagesPollTimer = null; } }
 
 const CONFIDENTIAL_SERVICES = ['incident_report', 'concern', 'scholarship_txn', 'excuse_letter'];
+function isConfidentialService(service) { return Boolean(service && (service.confidential ?? CONFIDENTIAL_SERVICES.includes(service.key))); }
 function isConfidentialTxn(t) { return !!t && (loadDB().services.find(s=>s.key===t.service)?.confidential ?? CONFIDENTIAL_SERVICES.includes(t.service)); }
 function isTxnLocked(t) {
   if (!isConfidentialTxn(t)) return false;
@@ -2611,7 +2612,7 @@ function renderSvcManageGrid() {
     return `<article class="svc-manage-row">
       <span class="ic" aria-hidden="true">${icon(s.icon || 'home', 18)}</span>
       <div class="svc-manage-info"><h4>${escapeHtml(s.label)}</h4><p class="desc-txt">${escapeHtml(s.desc || '')}</p><span class="svc-manage-count">${count} transaction${count===1?'':'s'}</span></div>
-      <div class="svc-manage-actions"><button type="button" class="icon-btn" title="Edit service" aria-label="Edit ${escapeHtml(s.label)}" onclick="openServiceForm('${serviceKey}')">${icon('edit', 14)}</button><button type="button" class="icon-btn" title="Delete service" aria-label="Delete ${escapeHtml(s.label)}" onclick="deleteService('${serviceKey}')">${icon('trash', 14)}</button></div>
+      <div class="svc-manage-actions"><button type="button" class="icon-btn" title="Edit service" aria-label="Edit ${escapeHtml(s.label)}" onclick="openServiceForm('${serviceKey}')">${icon('edit', 14)}</button>${isConfidentialService(s)?'':`<button type="button" class="icon-btn" title="Delete service" aria-label="Delete ${escapeHtml(s.label)}" onclick="deleteService('${serviceKey}')">${icon('trash', 14)}</button>`}</div>
     </article>`;
   }).join('');
 }
@@ -2730,6 +2731,7 @@ async function saveServiceForm() {
 async function deleteService(key) {
   const db = loadDB(), s = db.services.find(x => x.key === key);
   if (!s) return;
+  if (isConfidentialService(s)) { toast('This confidential service cannot be deleted by an Admin.', 'err'); return; }
   const used = countTxnForService(db, key);
   if (!await UniServeUX.confirm('Delete service', `Delete "${s.label}"?${used ? ` ${used} existing transaction(s) will keep the label for reference.` : ''}`, 'Delete service')) return;
   try {await SharedAppointments.request('/services/'+encodeURIComponent(key),'DELETE');} catch(error){toast(escapeHtml(error.message),'err');return;}

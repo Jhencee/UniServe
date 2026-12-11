@@ -146,7 +146,7 @@ class AppointmentController extends Controller {
 });return response()->json(['saved'=>true]);
  }
  public function deleteService(Request $r,string $key) {
-  $u=StaffAuth::user($r,'ADMIN');abort_if(\App\Support\ServicePrivacy::confidential($key),409,'Remove confidentiality before deleting this service.');abort_if(DB::table('shared_appointments')->where('service_key',$key)->whereIn('status',['Requested','Booked','Checked-in'])->exists(),409,'This service has active appointments.');DB::table('service_catalog')->where('key',$key)->delete();SystemAudit::record($u,'Settings','Removed service',$key);return response()->json(['saved'=>true]);
+  $u=StaffAuth::user($r,'ADMIN');abort_if(\App\Support\ServicePrivacy::confidential($key),409,'This confidential service cannot be deleted by an Admin.');abort_if(DB::table('shared_appointments')->where('service_key',$key)->whereIn('status',['Requested','Booked','Checked-in'])->exists(),409,'This service has active appointments.');DB::table('service_catalog')->where('key',$key)->delete();SystemAudit::record($u,'Settings','Removed service',$key);return response()->json(['saved'=>true]);
  }
  public function index(Request $r) {
   $u=StaffAuth::user($r,'ADMIN');\App\Support\QueueDayClosure::run();
