@@ -355,6 +355,7 @@ function findService(db, key) { return db.services.find(x => x.key === key) || d
 function serviceLabel(db, key) { const s = db.services.find(x => x.key === key); return s ? s.label : key; }
 function serviceQueueLabel(db, e) { return e.serviceLabel || (e.serviceKey ? serviceLabel(db, e.serviceKey) : 'General Concern'); }
 
+function serviceOptionalRequirements(svc, type) { const list=type==='appointment'?svc?.appointmentOptionalRequirements:svc?.walkinOptionalRequirements;return Array.isArray(list)?list.map(item=>String(item).trim()).filter(Boolean):[]; }
 function serviceRequirements(svc, type) { return (type==='appointment'?svc?.appointmentRequirements:svc?.walkinRequirements)??svc?.requirements??[]; }
 function computeReadiness(svc, attachments) {
   const requirements=[...new Set(serviceRequirements(svc,'appointment').map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
@@ -448,6 +449,13 @@ function attachListHtml(list, emptyText) {
   return `<div class="attach-list">${list.map(attachChip).join('')}</div>`;
 }
 function requirementsBoxHtml(svc) {
+  return requiredRequirementsHtml(svc)+optionalRequirementsHtml(svc);
+}
+function optionalRequirementsHtml(svc) {
+  const items=svc?.optionalRequirements||[];
+  return items.length?`<div class="req-box req-box-optional"><div class="req-title">${icon('folder',16)}<span>Supporting documents (optional)</span></div><ol class="document-requirements">${items.map(item=>`<li><span class="documents-file-icon">${icon('folder',16)}</span>${UniServeUX.expandableText(item)}</li>`).join('')}</ol></div>`:'';
+}
+function requiredRequirementsHtml(svc) {
   return svc && svc.requirements && svc.requirements.length
     ? `<div class="req-box"><div class="req-title">${icon('folder',16)}<span>Requirements</span></div><ol class="document-requirements">${svc.requirements.map(r => `<li><span class="documents-file-icon">${icon('folder',16)}</span>${UniServeUX.expandableText(r)}</li>`).join('')}</ol>${svc.requirements.length>5?'<button type="button" class="requirements-toggle" aria-expanded="false" onclick="toggleRequirements(this)"><span>See more</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':''}</div>` : '';
 }
@@ -869,7 +877,7 @@ function documentsChecklistHtml(service) {
 function renderDocumentsPage() {
   const services=loadDB().services||[],service=services.find(s=>s.key===documentsServiceKey);
   const list=`<div class="visit-entry-heading"><h3>Requirements &amp; Forms</h3><p>Select a service to view its requirements and filled-out examples.</p></div><div class="ux-search">${icon('search',18)}<input type="search" placeholder="Search services" aria-label="Search services" oninput="filterDocumentServices(this.value)"></div><div class="documents-service-list" id="documentsServiceList">${services.map(s=>`<button type="button" class="svc-item" data-key="${escapeHtml(s.key)}" data-search="${escapeHtml((s.label+' '+(s.desc||'')).toLowerCase())}" onclick="openDocumentService(this.dataset.key)"><span class="svc-item-ic">${icon(s.icon||'home',18)}</span><span class="svc-item-tx"><b>${escapeHtml(s.label)}</b><small>${escapeHtml(s.desc||'')}</small></span><span class="svc-item-go" aria-hidden="true">${icon('arrowright',16)}</span></button>`).join('')}</div><p id="documentsServiceEmpty" class="field-hint" ${services.length?'hidden':''}>${services.length?'No services match your search.':'No services are available.'}</p>`;
-  const selectedService=service?{...service,requirements:serviceRequirements(service,documentsVisitType)}:null;
+  const selectedService=service?{...service,requirements:serviceRequirements(service,documentsVisitType),optionalRequirements:serviceOptionalRequirements(service,documentsVisitType)}:null;
   const details=service?`<div class="documents-service-heading"><h3>${escapeHtml(service.label)}</h3>${String(service.desc||'').trim()?`<p class="documents-service-description">${escapeHtml(String(service.desc).trim())}</p>`:'<p>Requirements and forms for this service.</p>'}</div><fieldset class="documents-visit-type"><legend>Visit type</legend><div class="documents-visit-options">${[['walkin','Walk-in'],['appointment','Appointment']].map(([value,label])=>`<label><input type="radio" name="documentsVisitType" value="${value}" ${documentsVisitType===value?'checked':''} onchange="documentsVisitType=this.value;renderDocumentsPage()"><span>${label}</span></label>`).join('')}</div></fieldset>${requirementsBoxHtml(selectedService)||'<p class="field-hint">No requirements listed for this visit type.</p>'}${documentsFormsHtml(service,documentsVisitType)}${documentsExamplesListHtml(service,documentsVisitType)}${serviceStandardsHtml(service)}`:list;
   document.getElementById('visitorContent').innerHTML=`<section class="visitor-page-wrap documents-page">${details}</section>`;
 }

@@ -97,7 +97,7 @@ final class ApplicantResponse
      */
     public static function service(array $service, ?array $currentCharter = null): array
     {
-        $safe = array_intersect_key($service, array_flip(['key','label','desc','icon','announcement','requirements','walkinRequirements','appointmentRequirements','templates','examples']));
+        $safe = array_intersect_key($service, array_flip(['key','label','desc','icon','announcement','requirements','walkinRequirements','appointmentRequirements','walkinOptionalRequirements','appointmentOptionalRequirements','templates','examples']));
         $arta = $service['arta'] ?? null;
         if (!is_array($arta) || ($arta['standardsVerified'] ?? false) !== true || empty($arta['standardsVerifiedAt'])
             || empty($arta['charterReference']) || mb_strlen(trim((string) $arta['charterReference'])) < 10

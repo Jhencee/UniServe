@@ -112,7 +112,8 @@ function artaRequirementList(service,type){return (type==='walkin'?service.walki
 function artaServiceFileNames(service,kind,type){return (Array.isArray(service?.[kind])?service[kind]:[]).filter(file=>!file?.visitType||file.visitType==='both'||file.visitType===type).map(file=>String(file?.name||'').trim()).filter(Boolean);}
 function artaVisitRequirementsHtml(service,type){
  const forms=artaServiceFileNames(service,'templates',type),examples=artaServiceFileNames(service,'examples',type);
- return '<h6 class="arta-requirements-group">Requirements</h6>'+UniServeUX.numberedStepList(artaRequirementList(service,type))+(forms.length?'<h6 class="arta-requirements-group">Downloadable forms</h6>'+UniServeUX.numberedStepList(forms):'')+(examples.length?'<h6 class="arta-requirements-group">Filled-out examples</h6>'+UniServeUX.numberedStepList(examples):'');
+ const optional=(Array.isArray(type==='walkin'?service.walkinOptionalRequirements:service.appointmentOptionalRequirements)?(type==='walkin'?service.walkinOptionalRequirements:service.appointmentOptionalRequirements):[]).map(item=>String(item).trim()).filter(Boolean);
+ return '<h6 class="arta-requirements-group">Requirements</h6>'+UniServeUX.numberedStepList(artaRequirementList(service,type))+(optional.length?'<h6 class="arta-requirements-group">Supporting documents (optional)</h6>'+UniServeUX.numberedStepList(optional):'')+(forms.length?'<h6 class="arta-requirements-group">Downloadable forms</h6>'+UniServeUX.numberedStepList(forms):'')+(examples.length?'<h6 class="arta-requirements-group">Filled-out examples</h6>'+UniServeUX.numberedStepList(examples):'');
 }
 function artaText(value) { return escapeHtml(value || 'Not specified').replace(/\n/g,'<br>'); }
 function artaDetail(label,value) { return `<div><dt>${label}</dt><dd>${artaText(value)}</dd></div>`; }
