@@ -285,6 +285,22 @@
   function statusLabel(status){return ({Requested:'Pending',Booked:'Approved','Checked-in':'Checked In','No-show':'No-Show',Processing:'In Progress',Rejected:'Declined','Pending review':'Pending Verification',Accepted:'Verified','Needs correction':'For Correction'})[status]||status;}
   // Display-only names for stored service-request states; stored values and lifecycle rules are unchanged.
   function transactionStatusLabel(status){const value=String(status??'').trim();return ({'Awaiting Compliance':'Awaiting Requirements','For Release':'Ready for Release',Released:'Completed',Declined:'Disapproved'})[value]||value;}
+  // Long requirement text: a two-line preview ending in an ellipsis that opens in place to the full text.
+  // Display only; the stored text is never shortened.
+  const EXPANDABLE_TEXT_LIMIT=110;
+  function expandableText(value,limit=EXPANDABLE_TEXT_LIMIT){
+    const text=String(value??'').trim();
+    if(text.length<=limit)return '<span class="ux-expandable-text">'+esc(text)+'</span>';
+    return '<button type="button" class="ux-expandable-text is-collapsible" aria-expanded="false" title="Show full text" onclick="UniServeUX.toggleExpandableText(this)"><span class="ux-expandable-body">'+esc(text)+'</span></button>';
+  }
+  function toggleExpandableText(button){if(!button)return;const open=button.getAttribute('aria-expanded')!=='true';button.setAttribute('aria-expanded',String(open));button.title=open?'Show less':'Show full text';}
+  // Numbered markers joined by a line, styled after Visit progress. It only lists configured items in order;
+  // it is not a progress or completion indicator.
+  function numberedStepList(items,emptyText='None specified'){
+    const list=(items||[]).map(item=>String(item??'').trim()).filter(Boolean);
+    if(!list.length)return '<p class="ux-step-empty">'+esc(emptyText)+'</p>';
+    return '<ol class="ux-step-list">'+list.map((item,index)=>'<li><span class="ux-step-marker" aria-hidden="true">'+(index+1)+'</span><div class="ux-step-content">'+expandableText(item)+'</div></li>').join('')+'</ol>';
+  }
   function paginationIcon(direction){const path=direction==='previous'?'m15 18-6-6 6-6':'m9 18 6-6-6-6';return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
   function positionActionMenu(trigger,menu){
     if(!trigger||!menu)return;
@@ -447,7 +463,7 @@
   function searchText(value){return String(value??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().replace(/\s+/g,' ').trim();}
   function searchTerms(query){return searchText(query).split(' ').filter(Boolean);}
   function matchesSearch(fields,query){const terms=Array.isArray(query)?query:searchTerms(query);if(!terms.length)return true;const haystack=searchText([].concat(fields).filter(value=>value!==null&&value!==undefined&&value!=='').join(' '));return terms.every(term=>haystack.includes(term));}
-  root.UniServeUX={searchText,searchTerms,matchesSearch,statusLabel,transactionStatusLabel,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,restoreActionMenu,enhanceSelect,enhanceSelects,enhanceFilterSelects,refreshSelect:updateCustomSelect,dateTimeText,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
+  root.UniServeUX={searchText,searchTerms,matchesSearch,statusLabel,transactionStatusLabel,expandableText,toggleExpandableText,numberedStepList,visitStatus,appointmentStatus,appointmentTime,timeLabel,conflict,visitorCalendar,calendarMove,calendarSelect,queueNotification,notificationStatus,auditRecord,syncAudit,metrics,reportHtml,exportMetrics,request,escape:esc,confirm:confirmDialog,previousDay,paginationIcon,positionActionMenu,restoreActionMenu,enhanceSelect,enhanceSelects,enhanceFilterSelects,refreshSelect:updateCustomSelect,dateTimeText,spinner,loadingStatus,tableSkeleton,setButtonLoading,runButtonAction,retryConnection:()=>ensureConnectionManager()?.retryConnection(),connectionState:()=>ensureConnectionManager()?.getState()||'',install};
   if(typeof document!=='undefined') {
     ensureConnectionManager();
     const resetStaffFilterPanel=details=>{

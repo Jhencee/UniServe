@@ -449,7 +449,7 @@ function attachListHtml(list, emptyText) {
 }
 function requirementsBoxHtml(svc) {
   return svc && svc.requirements && svc.requirements.length
-    ? `<div class="req-box"><div class="req-title">${icon('folder',16)}<span>Requirements</span></div><ol class="document-requirements">${svc.requirements.map(r => `<li><span class="documents-file-icon">${icon('folder',16)}</span><span>${escapeHtml(r)}</span></li>`).join('')}</ol>${svc.requirements.length>5?'<button type="button" class="requirements-toggle" aria-expanded="false" onclick="toggleRequirements(this)"><span>See more</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':''}</div>` : '';
+    ? `<div class="req-box"><div class="req-title">${icon('folder',16)}<span>Requirements</span></div><ol class="document-requirements">${svc.requirements.map(r => `<li><span class="documents-file-icon">${icon('folder',16)}</span>${UniServeUX.expandableText(r)}</li>`).join('')}</ol>${svc.requirements.length>5?'<button type="button" class="requirements-toggle" aria-expanded="false" onclick="toggleRequirements(this)"><span>See more</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':''}</div>` : '';
 }
 function serviceDurationDisplay(standards){
  const legacyTime=Number(standards?.processingTime)||0,unit=standards?.processingUnit||'';

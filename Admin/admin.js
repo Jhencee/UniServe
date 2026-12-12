@@ -2694,9 +2694,28 @@ function renderServiceExamples(){
   const list=document.getElementById('svcExampleList');if(!list)return;
   list.innerHTML=svcFormExamples.map((file,index)=>`<div class="service-file-row">${icon('paperclip',15)}<span class="service-file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>${serviceFileVisitOptions(file,'example',index)}<button type="button" class="service-file-remove" onclick="removeServiceExample(${index})" aria-label="Remove ${escapeHtml(file.name)}" title="Remove ${escapeHtml(file.name)}">${icon('trash',15)}</button></div>`).join('');
 }
-function numberServiceRequirements(textarea) {
-  const value=textarea.value;
+// Requirements are one per line with display numbers that are always regenerated 1..n. Deleting into an
+// item's number (or clearing an item) removes that line instead of the number being re-added; on leaving
+// the field, blank items are dropped. Saved data never contains the numbers (see readRequirements).
+const REQUIREMENT_NUMBER_PREFIX=/^\s*\d+[.)]\s*/;
+function numberServiceRequirements(textarea,event) {
+  let value=textarea.value;
   if(!value)return;
+  if(event?.inputType?.startsWith('delete')){
+    const lines=value.split('\n'),index=value.slice(0,textarea.selectionStart).split('\n').length-1;
+    // After a deletion, a line holding nothing or only part of its number is a removed requirement.
+    // A line that still has its whole number ("2. ") stays as an empty item until the field is left.
+    const removed=line=>/^\s*\d*[.)]?\s*$/.test(line)&&!/^\s*\d+[.)]\s+$/.test(line);
+    if(removed(lines[index]??'')){
+      if(lines.length===1){textarea.value='';return;}
+      lines.splice(index,1);
+      const renumbered=lines.map((line,i)=>(i+1)+'. '+line.replace(REQUIREMENT_NUMBER_PREFIX,''));
+      textarea.value=renumbered.join('\n');
+      const caret=index>0?renumbered.slice(0,index).join('\n').length:3;
+      textarea.setSelectionRange(caret,caret);
+      return;
+    }
+  }
   const caret=textarea.selectionStart,before=value.slice(0,caret),lineIndex=before.split('\n').length-1;
   const oldLine=before.split('\n').pop(),oldPrefix=oldLine.match(/^\s*\d+[.)]\s*/)?.[0].length||0;
   const contentColumn=Math.max(0,oldLine.length-oldPrefix);
@@ -2705,6 +2724,12 @@ function numberServiceRequirements(textarea) {
   textarea.value=numbered.join('\n');
   const nextCaret=numbered.slice(0,lineIndex).reduce((sum,line)=>sum+line.length+1,0)+String(lineIndex+1).length+2+contentColumn;
   textarea.setSelectionRange(nextCaret,nextCaret);
+}
+// Drops blank items and renumbers the rest sequentially from 1, keeping their order and wording.
+function compactServiceRequirements(textarea){
+  const items=textarea.value.split('\n').map(line=>line.replace(REQUIREMENT_NUMBER_PREFIX,'').trim()).filter(Boolean);
+  const next=items.map((item,index)=>(index+1)+'. '+item).join('\n');
+  if(next!==textarea.value)textarea.value=next;
 }
 // Citizen's Charter "Type of Transaction" labels; values come only from Super Admin configuration.
 function artaDurationDisplay(components,legacyTime=null,legacyUnit=''){
@@ -2767,7 +2792,7 @@ function renderServiceEditor() {
       <section class="service-editor-section service-editor-processing" aria-labelledby="serviceProcessingHeading"><h4 id="serviceProcessingHeading">Processing Requirements</h4>${artaServiceReadout(editing?.arta)}</section>
       <div class="service-editor-actions"><button type="button" class="btn btn-ghost" onclick="cancelServiceEditor()">Cancel</button><button type="submit" class="btn btn-primary">${editing?'Save changes':'Create service'}</button></div>
     </form></div></div>`;
-  for(const id of ['mSvcWalkinReq','mSvcAppointmentReq'])document.getElementById(id).addEventListener('input',event=>numberServiceRequirements(event.currentTarget));
+  for(const id of ['mSvcWalkinReq','mSvcAppointmentReq']){const field=document.getElementById(id);field.addEventListener('input',event=>numberServiceRequirements(event.currentTarget,event));field.addEventListener('blur',event=>compactServiceRequirements(event.currentTarget));}
   renderSvcTplList();renderServiceExamples();
 }
 function cancelServiceEditor(){svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();}

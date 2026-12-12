@@ -3723,6 +3723,7 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 
 .req-box .document-requirements { display:grid; grid-template-columns:1fr; gap:4px; margin:0; padding:0; list-style:none; counter-reset:documents; }
 .req-box .document-requirements li { counter-increment:documents; display:flex; gap:8px; min-width:0; line-height:1.45; overflow-wrap:anywhere; }
+.req-box .document-requirements li > .ux-expandable-text { flex:1 1 auto; min-width:0; }
 .req-box .document-requirements li::before { content:counter(documents) "."; position:static; width:auto; height:auto; margin:0; background:none; transform:none; flex:0 0 1.4em; color:var(--accent); font-weight:600; }
 .requirements-toggle { display:none; align-items:center; gap:4px; margin:8px 0 0 auto; border:0; padding:4px 0 4px 8px; background:none; color:var(--accent); font:inherit; font-size:.78rem; font-weight:600; cursor:pointer; }
 .requirements-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }

@@ -621,3 +621,20 @@ body .document-review-heading .requirement-download { border:0; background:trans
 .service-summary-table th:nth-child(n+3),.service-summary-table td:nth-child(n+3) { text-align:center; }
 @media(max-width:600px) { .arta-dashboard-filters > label { flex:1 1 140px; min-width:0; } .arta-dashboard-filters input,.arta-dashboard-filters select { width:100%; } .arta-dashboard-filters .btn { min-height:44px; } }
 @media print { .service-summary-table thead { display:table-header-group; } .service-summary-table tr { break-inside:avoid; } }
+
+/* Expandable requirement text: two-line preview with ellipsis; opens in place to the full wrapped text. */
+.ux-expandable-text { display:block; min-width:0; overflow-wrap:anywhere; }
+button.ux-expandable-text { width:100%; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; line-height:inherit; text-align:left; cursor:pointer; border-radius:4px; transition:color .15s; }
+button.ux-expandable-text:hover { color:var(--accent-strong,var(--accent)); }
+button.ux-expandable-text:focus-visible { outline:2px solid var(--control-focus,var(--accent)); outline-offset:2px; }
+button.ux-expandable-text[aria-expanded="false"] .ux-expandable-body { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+button.ux-expandable-text[aria-expanded="true"] .ux-expandable-body { display:block; white-space:normal; }
+/* Numbered requirement list with connecting line (layout only, not progress). */
+.ux-step-list { list-style:none; margin:0; padding:0; }
+.ux-step-list > li { position:relative; display:grid; grid-template-columns:22px minmax(0,1fr); gap:10px; align-items:start; padding:0 0 12px; }
+.ux-step-list > li:last-child { padding-bottom:0; }
+.ux-step-list > li:not(:last-child)::after { content:''; position:absolute; top:26px; bottom:4px; left:11px; width:1px; background:var(--border); }
+.ux-step-marker { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:color-mix(in srgb,var(--accent) 10%,var(--surface)); color:var(--accent-strong,var(--accent)); font-size:.7rem; font-weight:600; line-height:1; }
+.ux-step-content { min-width:0; padding-top:2px; color:var(--text); font-size:.8rem; line-height:1.5; }
+.ux-step-empty { margin:0; color:var(--text-soft); font-size:.78rem; }
+@media (prefers-reduced-motion:reduce) { button.ux-expandable-text { transition:none; } }
