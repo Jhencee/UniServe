@@ -282,9 +282,7 @@ async function openArtaService(index) {
  const savedProceduresComplete=!procedureState.structured||procedureState.steps.every(step=>step.procedure.trim()&&step.personnel.trim()&&artaDurationPositive(step.durationComponents));
  const savedPaymentComplete=['required','not_required'].includes(a.paymentRequirement)&&(a.paymentRequirement!=='required'||Boolean(String(a.fees||'').trim()));
  const extensionStatus=a.extensionEligibility?.verified===true?(a.extensionEligibility?.eligible===true?'eligible':a.extensionEligibility?.ineligibleConfirmed===true?'ineligible':'not_configured'):'not_configured';
- const savedExtensionComplete=extensionStatus==='not_configured'||(a.extensionEligibility?.verified===true&&String(a.extensionEligibility?.charterReference||'').trim().length>=10&&String(a.extensionEligibility?.approvalReference||'').trim().length>=8&&artaValidDate(a.extensionEligibility?.effectiveDate)&&(extensionStatus==='ineligible'||['signed','alternative'].includes(a.extensionEligibility?.noticeMethod)));
-
- const savedVerificationComplete=['Simple','Complex','Highly Technical'].includes(a.classification)&&artaDurationPositive(initialProcessingDuration)&&artaValidDate(a.effectiveDate)&&savedProceduresComplete&&savedPaymentComplete&&savedExtensionComplete;
+ const savedVerificationComplete=['Simple','Complex','Highly Technical'].includes(a.classification)&&artaDurationPositive(initialProcessingDuration)&&artaValidDate(a.effectiveDate)&&savedProceduresComplete&&savedPaymentComplete;
  const initialConfirmation=recorded&&savedVerificationComplete&&charterConfigured&&!charterIsLocalMock&&artaCitizenCharter?.verified===true&&Boolean(artaCitizenCharter?.verifiedAt)&&charterSnapshotMatchesCurrent&&a.standardsVerificationSource!=='local_mock';
  const savedCharterLabel=a.charterDocumentSnapshot?`${a.charterDocumentSnapshot.documentTitle} — ${a.charterDocumentSnapshot.edition}`:(a.charterReference||'Not recorded');
  const currentCharterLabel=charterConfigured?`${artaCitizenCharter.documentTitle} — ${artaCitizenCharter.edition}`:'';
@@ -310,7 +308,7 @@ async function openArtaService(index) {
   '<section class="arta-service-panel" id="artaPanelRequirements" role="tabpanel" aria-labelledby="artaTabRequirements" data-service-panel="requirements" hidden><h4>Requirements</h4><div class="arta-requirements-columns"><section><h5>Walk-in</h5><p>'+artaText(artaRequirements(service,'walkin'))+'</p></section><section><h5>Appointment</h5><p>'+artaText(artaRequirements(service,'appointment'))+'</p></section></div></section>',
   '<section class="arta-service-panel" id="artaPanelFeesPolicies" role="tabpanel" aria-labelledby="artaTabFeesPolicies" data-service-panel="fees" hidden><h4>Fees &amp; policies</h4><div class="field"><label for="artaDocumentOutput">Document Output</label><select id="artaDocumentOutput">'+ARTA_DOCUMENT_OUTPUTS.map(([value,label])=>'<option value="'+value+'"'+((ARTA_DOCUMENT_OUTPUTS.some(([known])=>known===a.documentOutput)?a.documentOutput:'not_confirmed')===value?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></div><div class="field"><label for="artaPaymentRequirement">Payment requirement</label><select id="artaPaymentRequirement"><option value="unverified"'+((a.paymentRequirement||'unverified')==='unverified'?' selected':'')+'>Not yet verified</option><option value="not_required"'+(a.paymentRequirement==='not_required'?' selected':'')+'>No payment required</option><option value="required"'+(a.paymentRequirement==='required'?' selected':'')+'>Payment required</option></select><p id="artaPaymentNotRequired" class="arta-payment-state"'+(a.paymentRequirement==='not_required'?'':' hidden')+'>No service fee is required.</p><p id="artaPaymentUnverified" class="arta-payment-state"'+((a.paymentRequirement||'unverified')==='unverified'?'':' hidden')+'>Payment requirement has not been verified.</p></div><div id="artaPaymentRequiredFields" class="field arta-payment-required-fields"'+(a.paymentRequirement==='required'?'':' hidden')+'><label for="artaFees">Service fee and payment details</label><textarea id="artaFees" maxlength="2000" rows="2" placeholder="Describe applicable fees, charges, or payment conditions">'+escapeHtml(a.fees||'')+'</textarea></div><div class="arta-extension-control"><div class="field arta-extension-status-field"><label for="artaExtensionStatus">Citizen&#39;s Charter extension status</label><select id="artaExtensionStatus"><option value="not_configured"'+(extensionStatus==='not_configured'?' selected':'')+'>Not verified</option><option value="eligible"'+(extensionStatus==='eligible'?' selected':'')+'>Eligible</option><option value="ineligible"'+(extensionStatus==='ineligible'?' selected':'')+'>Not eligible</option></select></div><small>Record the approved Charter basis and authorization.</small><div id="artaExtensionDetails" class="arta-extension-details" '+(extensionStatus!=='not_configured'?'':'hidden')+'><div class="arta-field-pair"><div class="field"><label for="artaExtensionCharter">Charter reference</label><input id="artaExtensionCharter" type="text" minlength="10" maxlength="1000" value="'+escapeHtml(a.extensionEligibility?.charterReference||'')+'"></div><div class="field"><label for="artaExtensionApproval">Approval reference</label><input id="artaExtensionApproval" type="text" minlength="8" maxlength="500" value="'+escapeHtml(a.extensionEligibility?.approvalReference||'')+'"></div><div class="field"><label for="artaExtensionDate">Effective date</label><input id="artaExtensionDate" type="date" value="'+escapeHtml(a.extensionEligibility?.effectiveDate||'')+'"></div><div class="field" id="artaExtensionNoticeField" '+(extensionStatus==='eligible'?'':'hidden')+'><label for="artaExtensionNotice">Notice route</label>'+select('artaExtensionNotice',['signed','alternative'],a.extensionEligibility?.noticeMethod||'')+'</div></div></div></div></section>',
   '</div>',
-  '<div class="field arta-verification arta-standards-confirmation" hidden><label class="calendar-check arta-confirmation-check"><input id="artaStandardsVerified" type="checkbox" '+(initialConfirmation?'checked':'')+'> <span>I confirm these standards match the approved Citizen&#39;s Charter.</span></label></div>',
+  '<div class="field arta-verification arta-standards-confirmation" hidden><label class="calendar-check arta-confirmation-check"><input id="artaStandardsVerified" type="checkbox" '+(initialConfirmation?'checked':'')+' disabled aria-describedby="artaStandardsConfirmationHint"> <span>I confirm these standards match the approved Citizen&#39;s Charter.</span></label><p class="field-hint arta-confirmation-hint" id="artaStandardsConfirmationHint">Complete all required service standards to enable confirmation.</p></div>',
   '</form>'
  ].join(''); openModal('<span class="arta-service-modal-heading"><span>Edit Service Standards</span><small>'+escapeHtml(service.label)+'</small></span>',body,[
   {label:'Cancel',cls:'btn-arta-outline',action:closeModal},
@@ -319,7 +317,7 @@ async function openArtaService(index) {
    if(!form)return;
    const value=id=>document.getElementById(id).value.trim();
    const standardsVerified=document.getElementById('artaStandardsVerified').checked;
-   if(standardsVerified&&!form.checkValidity()){const invalid=form.querySelector(':invalid');if(invalid)focusServiceField(invalid,invalid.validationMessage||'Complete the required field before confirming these standards.');}
+   if(standardsVerified){const eligibility=verificationEligibility();if(!eligibility.eligible)focusServiceField(eligibility.field,'Complete all required service standards before confirming.');}
    const classification=value('artaClass'),transactionType=value('artaTransactionType'),processingDuration={workingDays:Number(value('artaProcessingworkingDays')||0),hours:Number(value('artaProcessinghours')||0),minutes:Number(value('artaProcessingminutes')||0)},legacyProcessing=artaDurationLegacyPair(processingDuration),charterPageReference=value('artaCharterPage'),effectiveDate=value('artaEffectiveDate');
    if(standardsVerified&&!classification)focusServiceField('#artaClass','Select a classification before confirming.');
    // Services verified before Type of transaction was required may save operational settings; the server
@@ -354,15 +352,17 @@ async function openArtaService(index) {
    if(procedures.length>5000)focusServiceField('#artaProcedureRows','Reduce procedure details so they fit the service record.');
    if(personnel.length>2000)focusServiceField('.arta-procedure-personnel','Shorten the responsible personnel entries to fit the service record.');
    const extensionStatus=value('artaExtensionStatus'),extensionEligible=extensionStatus==='eligible';
-   const extensionEligibility=extensionStatus==='not_configured'?{eligible:false}:{eligible:extensionEligible,ineligibleConfirmed:extensionStatus==='ineligible',charterReference:value('artaExtensionCharter'),approvalReference:value('artaExtensionApproval'),effectiveDate:value('artaExtensionDate'),...(extensionEligible?{noticeMethod:value('artaExtensionNotice')}:{})};
+   let extensionEligibility=extensionStatus==='not_configured'?{eligible:false}:null,extensionConfigurationSkipped=false;
    if(extensionStatus!=='not_configured'){
-    if(extensionEligibility.charterReference.length<10)focusServiceField('#artaExtensionCharter','Enter the Citizen\'s Charter reference for extension eligibility.');
-    if(extensionEligibility.approvalReference.length<8)focusServiceField('#artaExtensionApproval','Enter the approval or delegation reference.');
-    if(!artaValidDate(extensionEligibility.effectiveDate))focusServiceField('#artaExtensionDate','Enter a valid effective date.');
-    if(extensionEligible&&!extensionEligibility.noticeMethod)focusServiceField('#artaExtensionNotice','Select the notice route.');
+    const candidate={eligible:extensionEligible,ineligibleConfirmed:extensionStatus==='ineligible',charterReference:value('artaExtensionCharter'),approvalReference:value('artaExtensionApproval'),effectiveDate:value('artaExtensionDate'),...(extensionEligible?{noticeMethod:value('artaExtensionNotice')}:{})};
+    if(candidate.charterReference.length>=10&&candidate.approvalReference.length>=8&&artaValidDate(candidate.effectiveDate)&&candidate.effectiveDate<=manilaToday()&&(!extensionEligible||['signed','alternative'].includes(candidate.noticeMethod)))extensionEligibility=candidate;
+    else extensionConfigurationSkipped=true;
    }
    const documentOutput=value('artaDocumentOutput')||'not_confirmed';
-   const data={procedures,fees:feeDetails,personnel,extensionEligibility,paymentRequirement,documentOutput,classification:classification||null,transactionType:transactionType||null,processingDuration,...legacyProcessing,charterPageReference:charterPageReference||null,effectiveDate:effectiveDate||null,standardsVerified};
+   const editableStandardsChanged=()=>form.querySelector('#artaClass').value!==(a.classification||'')||form.querySelector('#artaTransactionType').value!==(a.transactionType||'')||JSON.stringify(processingDuration)!==JSON.stringify(initialProcessingDuration)||effectiveDate!==(a.effectiveDate||'')||charterPageReference!==(a.charterPageReference||'')||paymentRequirement!==(a.paymentRequirement||'unverified')||feeDetails!==String(a.fees||'').trim()||proceduresChanged(currentRows);
+   const standardsVerifiedPayload=verification.disabled&&recorded&&!editableStandardsChanged()?undefined:standardsVerified;
+   const stableCharterReference=recorded&&charterSnapshotMatchesCurrent&&charterPageReference===(a.charterPageReference||'')?a.charterReference:null;
+   const data={procedures,fees:feeDetails,personnel,...(extensionEligibility?{extensionEligibility}:{}),paymentRequirement,documentOutput,classification:classification||null,transactionType:transactionType||null,processingDuration,...legacyProcessing,charterPageReference:charterPageReference||null,effectiveDate:effectiveDate||null,...(stableCharterReference?{charterReference:stableCharterReference}:{}),...(standardsVerifiedPayload===undefined?{}:{standardsVerified:standardsVerifiedPayload})};
    let result;
    try{result=await UniServeUX.request('/services/'+encodeURIComponent(service.key)+'/arta','PUT',data);}
    catch(error){
@@ -383,7 +383,7 @@ async function openArtaService(index) {
     throw error;
    }
    const saveMessage=result.verified===true?'Service standards saved and verified.':result.localMock===true?'Draft saved for local testing; standards remain unverified.':'Draft saved; standards remain unverified.';
-   const finalMessage=result.limitComparison==='exceeds_statutory_limit'?saveMessage+' The verified Charter period exceeds the statutory working-day limit.':result.limitComparison==='requires_authoritative_review'?saveMessage+' Compound duration was recorded, but statutory comparison and deadline calculation need an officially confirmed counting rule.':result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage;
+   const finalMessage=(result.limitComparison==='exceeds_statutory_limit'?saveMessage+' The verified Charter period exceeds the statutory working-day limit.':result.limitComparison==='requires_authoritative_review'?saveMessage+' Compound duration was recorded, but statutory comparison and deadline calculation need an officially confirmed counting rule.':result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage)+(extensionConfigurationSkipped?' Incomplete extension changes were not saved.':'');
    closeModal();await renderArtaServices();toast(finalMessage,'ok');
   }}
  ]);
@@ -462,6 +462,7 @@ async function openArtaService(index) {
    procedureRows.push({clientAction:'',procedure:'',personnel:'',durationComponents:{workingDays:0,hours:0,minutes:0},expanded:true});
    form.querySelector('#artaProcedureRows').innerHTML=renderProcedureRows();
    form.querySelector('#artaProcedureRows .arta-procedure-row:last-child input[id^="artaProcedureClientAction"]')?.focus();
+    reevaluateStandardsConfirmation();
   }
   if(remove){
    verification.checked=false;
@@ -469,6 +470,7 @@ async function openArtaService(index) {
    procedureRows.splice(Number(remove.dataset.removeProcedure),1);
    form.querySelector('#artaProcedureRows').innerHTML=renderProcedureRows();
    form.querySelector('[data-add-procedure]')?.focus();
+    reevaluateStandardsConfirmation();
   }
  });
  form.addEventListener('input',event=>{
@@ -476,20 +478,43 @@ async function openArtaService(index) {
   const summary=row?.querySelector('[data-procedure-summary]');
   if(summary&&event.target.matches('input[id^="artaProcedureDescription"]'))summary.textContent=event.target.value.trim()||'Agency action not set';
  });
- const classField=form.querySelector('#artaClass'),verification=document.getElementById('artaStandardsVerified');
- const invalidatesStandards=target=>Boolean(target?.matches('#artaClass,#artaProcessingworkingDays,#artaProcessinghours,#artaProcessingminutes,#artaEffectiveDate,#artaCharterPage,#artaPaymentRequirement,#artaFees,#artaExtensionStatus,#artaExtensionCharter,#artaExtensionApproval,#artaExtensionDate,#artaExtensionNotice,.arta-processing-duration')||target?.closest('.arta-procedure-row'));
- const invalidateStandardsConfirmation=event=>{if(invalidatesStandards(event.target))verification.checked=false;};
- form.addEventListener('input',invalidateStandardsConfirmation);
- form.addEventListener('change',invalidateStandardsConfirmation);
- classField.addEventListener('change',()=>{verification.checked=false;});
+  const verification=document.getElementById('artaStandardsVerified');
+  const manilaToday=()=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),get=type=>parts.find(part=>part.type===type)?.value||'';return `${get('year')}-${get('month')}-${get('day')}`;};
+  const currentProcedureRows=()=>[...form.querySelectorAll('.arta-procedure-row')].map(readProcedureRow);
+  const proceduresChanged=rows=>rows.length!==procedureState.steps.length||rows.some((step,index)=>{const original=procedureState.steps[index];return !original||!['clientAction','procedure','personnel'].every(key=>String(step[key]||'')===String(original[key]||''))||JSON.stringify(step.durationComponents)!==JSON.stringify(original.durationComponents);});
+  const standardsMaterialChanged=()=>{
+   const duration={workingDays:Number(form.querySelector('#artaProcessingworkingDays').value||0),hours:Number(form.querySelector('#artaProcessinghours').value||0),minutes:Number(form.querySelector('#artaProcessingminutes').value||0)};
+   const page=form.querySelector('#artaCharterPage').value.trim();
+   return form.querySelector('#artaClass').value!==(a.classification||'')||form.querySelector('#artaTransactionType').value!==(a.transactionType||'')||JSON.stringify(duration)!==JSON.stringify(initialProcessingDuration)||form.querySelector('#artaEffectiveDate').value!==(a.effectiveDate||'')||page!==(a.charterPageReference||'')||form.querySelector('#artaPaymentRequirement').value!==(a.paymentRequirement||'unverified')||form.querySelector('#artaFees').value.trim()!==String(a.fees||'').trim()||proceduresChanged(currentProcedureRows())||!charterSnapshotMatchesCurrent;
+  };
+  const verificationEligibility=()=>{
+   const classInput=form.querySelector('#artaClass'),typeInput=form.querySelector('#artaTransactionType'),dateInput=form.querySelector('#artaEffectiveDate'),paymentInput=form.querySelector('#artaPaymentRequirement'),feesInput=form.querySelector('#artaFees');
+   const durationInputs=['workingDays','hours','minutes'].map(key=>form.querySelector('#artaProcessing'+key)),duration=Object.fromEntries(['workingDays','hours','minutes'].map((key,index)=>[key,Number(durationInputs[index].value||0)]));
+   if(!['Simple','Complex','Highly Technical'].includes(classInput.value))return {eligible:false,field:classInput};
+   if((!recorded||standardsMaterialChanged())&&!['G2C','G2B','G2G'].includes(typeInput.value))return {eligible:false,field:typeInput};
+   if(durationInputs.some(input=>!input.checkValidity()||!Number.isSafeInteger(Number(input.value)))||!artaDurationPositive(duration))return {eligible:false,field:durationInputs.find(input=>!input.checkValidity())||durationInputs[0]};
+   const effectiveDate=dateInput.value;if(!artaValidDate(effectiveDate)||effectiveDate>manilaToday())return {eligible:false,field:dateInput};
+   const charterDate=artaCitizenCharter?.effectiveDate;
+   if(!String(artaCitizenCharter?.documentTitle||'').trim()||!String(artaCitizenCharter?.edition||'').trim()||!charterConfigured||!artaValidDate(charterDate)||charterDate>manilaToday()||charterIsLocalMock||artaCitizenCharter?.verified!==true||!artaCitizenCharter?.verifiedAt)return {eligible:false,field:form.querySelector('#artaConfigureCharter')};
+   const page=form.querySelector('#artaCharterPage').value.trim(),charterReference=artaCitizenCharter.documentTitle.trim()+' — '+artaCitizenCharter.edition.trim()+(page?'; '+page:'');
+   if(charterReference.trim().length<10)return {eligible:false,field:form.querySelector('#artaCharterPage')};
+   if(!['required','not_required'].includes(paymentInput.value))return {eligible:false,field:paymentInput};
+   if(paymentInput.value==='required'&&(!feesInput.value.trim()||!feesInput.checkValidity()))return {eligible:false,field:feesInput};
+   const rows=currentProcedureRows(),mustValidateProcedures=procedureState.structured||proceduresChanged(rows);
+   if(mustValidateProcedures){
+    const rowElements=[...form.querySelectorAll('.arta-procedure-row')],invalidIndex=rows.findIndex((step,index)=>{const durationValid=Object.values(step.durationComponents).every(value=>Number.isSafeInteger(value)&&value>=0&&value<=Number.MAX_SAFE_INTEGER);return !step.procedure.trim()||!step.personnel.trim()||!artaDurationPositive(step.durationComponents)||!durationValid||[...rowElements[index].querySelectorAll('input')].some(input=>!input.checkValidity());});
+    if(invalidIndex>=0)return {eligible:false,field:rowElements[invalidIndex]?.querySelector('input[id^="artaProcedureDescription"]')};
+   }
+   return {eligible:true,field:null};
+  };
+  const reevaluateStandardsConfirmation=()=>{const result=verificationEligibility(),hint=modal.querySelector('#artaStandardsConfirmationHint');verification.disabled=!result.eligible;if(!result.eligible)verification.checked=false;if(hint)hint.hidden=result.eligible;return result;};
+  const invalidatesStandards=target=>Boolean(target?.matches('#artaClass,#artaTransactionType,#artaProcessingworkingDays,#artaProcessinghours,#artaProcessingminutes,#artaEffectiveDate,#artaCharterPage,#artaPaymentRequirement,#artaFees,.arta-processing-duration')||target?.closest('.arta-procedure-row'));
+  const invalidateStandardsConfirmation=event=>{if(invalidatesStandards(event.target))verification.checked=false;reevaluateStandardsConfirmation();};
+  form.addEventListener('input',invalidateStandardsConfirmation);
+  form.addEventListener('change',invalidateStandardsConfirmation);
  const extensionStatusField=form.querySelector('#artaExtensionStatus'),extensionDetails=form.querySelector('#artaExtensionDetails'),extensionNoticeField=form.querySelector('#artaExtensionNoticeField');
  const updateExtensionDetails=()=>{const status=extensionStatusField.value,recorded=status!=='not_configured',eligible=status==='eligible';extensionDetails.hidden=!recorded;extensionNoticeField.hidden=!eligible;extensionDetails.querySelectorAll('input').forEach(input=>input.required=recorded);form.querySelector('#artaExtensionNotice').required=eligible;};
- extensionStatusField.addEventListener('change',updateExtensionDetails);updateExtensionDetails();
- ['artaClass','artaProcessingworkingDays','artaProcessinghours','artaProcessingminutes','artaCharterPage','artaEffectiveDate'].forEach(id=>{
-  const input=document.getElementById(id);
-  input.addEventListener('input',()=>{verification.checked=false;});
-  input.addEventListener('change',()=>{verification.checked=false;});
- });
+  extensionStatusField.addEventListener('change',updateExtensionDetails);updateExtensionDetails();reevaluateStandardsConfirmation();
 }
 
 async function openArtaCalendar(restoredDraft=null) {

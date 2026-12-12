@@ -133,17 +133,14 @@ class ArtaServiceController extends Controller {
  }
 
  private function materialConfigurationChanged(array $data,array $old): bool {
-  foreach(['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
+  $beforeDuration=\App\Support\ArtaDuration::normalize($old['processingDuration']??null,$old['processingTime']??null,$old['processingUnit']??null);
+  $afterDuration=\App\Support\ArtaDuration::normalize($data['processingDuration']??null,$data['processingTime']??null,$data['processingUnit']??null);
+  if($beforeDuration!==$afterDuration)return true;
+  foreach(['classification','transactionType','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
    if(!array_key_exists($field,$data))continue;
    $before=$old[$field]??null;$after=$data[$field];
    if($before===''&&$after===null||$before===null&&$after==='')continue;
    if($before!==$after)return true;
-  }
-  if(array_key_exists('extensionEligibility',$data)){
-   $fields=['eligible','ineligibleConfirmed','charterReference','approvalReference','effectiveDate','noticeMethod'];
-   $before=array_intersect_key(is_array($old['extensionEligibility']??null)?$old['extensionEligibility']:[],array_flip($fields));
-   $after=array_intersect_key(is_array($data['extensionEligibility'])?$data['extensionEligibility']:[],array_flip($fields));
-   foreach($fields as $field)if(($before[$field]??null)!==($after[$field]??null))return true;
   }
   return false;
  }
