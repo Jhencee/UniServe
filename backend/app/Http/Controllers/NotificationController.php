@@ -39,10 +39,15 @@ class NotificationController extends Controller
             'If you have not been checked in '.$threshold.' minutes after your scheduled time, your appointment may be marked as No-Show. Contact OSS to arrange a new schedule.',
             'If you cannot attend, cancel through Check My Visit before check-in, or contact OSS to request rescheduling.',
         ];
-        $queued=DB::transaction(function() use($data,$actor,$scheduled,$snapshot,$rules,$paymentRequired) {
+        $confirmationFlow=in_array($data['kind'],['confirmation','rescheduled'],true);
+        $queuePaymentReminder=$confirmationFlow&&$paymentRequired;
+        $queued=DB::transaction(function() use($data,$actor,$scheduled,$snapshot,$rules,$paymentRequired,$confirmationFlow,$queuePaymentReminder) {
             $count=0;
             $currentKeys=array_map(fn($kind)=>hash('sha256',$snapshot.'|'.$kind),[$data['kind'],'reminder']);
-            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->whereIn('kind',['confirmation','rescheduled','reminder'])->whereIn('status',['pending','paused','failed'])->whereNotIn('dedup_key',$currentKeys)->update(['status'=>'superseded','updated_at'=>now()]);
+            if($queuePaymentReminder)$currentKeys[]=hash('sha256',$snapshot.'|payment-reminder');
+            $supersededKinds=['confirmation','rescheduled','reminder'];
+            if($confirmationFlow)$supersededKinds[]='payment-reminder';
+            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->whereIn('kind',$supersededKinds)->whereIn('status',['pending','paused','failed'])->whereNotIn('dedup_key',$currentKeys)->update(['status'=>'superseded','updated_at'=>now()]);
             foreach ([$data['kind'], 'reminder'] as $kind) {
                 $now = CarbonImmutable::now();
                 $sendAt = $kind === 'reminder' ? $scheduled->subDay() : $now;
@@ -62,11 +67,17 @@ class NotificationController extends Controller
                 } else {
                 $body = 'Hi '.$data['name'].",\n\nYour appointment ".($kind==='rescheduled'?'has been rescheduled.':($kind==='reminder'?'is coming up.':'is confirmed.'))."\n\nOffice: ".($data['office']??'Office of Student Services')."\nService: ".$data['service']."\nDate: ".$scheduled->format('l, F j, Y')."\nTime: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nBring your required documents and show your Visit ID at the OSS counter. An Admin will check you in when you arrive.\n\nOffice of Student Services";
                 }
-                if($paymentRequired)$body=str_replace("\n\nOffice of Student Services","\n\nPayment reminder\nPayment is required for this service. Please settle the required fee through the authorized OSS payment process before check-in. OSS personnel will record the payment receipt when they receive your payment. UniServe does not accept online payments, and you do not need to upload proof of payment.\n\nOffice of Student Services",$body);
                 $body=str_replace("\n\nOffice of Student Services","\n\nArrival guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
                 $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>$sendAt->utc(),'kind'=>$kind,'dedup_key'=>hash('sha256',$snapshot.'|'.$kind),'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
                 $count+=DB::table('notification_outbox')->where('dedup_key',hash('sha256',$snapshot.'|'.$kind))->where('status','failed')->update(['status'=>'pending','attempts'=>0,'last_error'=>null,'updated_at'=>now()]);
+            }
+            if($queuePaymentReminder){
+                $paymentBody='Hi '.$data['name']."\n\nPayment is required for your UniServe appointment. Please settle the payment through the authorized OSS payment process before check-in. OSS personnel will record your payment when they receive it. UniServe does not process online payments, and you do not need to upload proof of payment.\n\nService: ".$data['service']."\nAppointment date: ".$scheduled->format('M j, Y')."\nAppointment time: ".$scheduled->format('g:i A')."\n\nOffice of Student Services";
+                $paymentKey=hash('sha256',$snapshot.'|payment-reminder');
+                $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],'Payment Reminder – Your UniServe Appointment',$paymentBody)+['visit_id'=>$data['visitId'],
+                    'scheduled_at'=>$scheduled->utc(),'send_at'=>CarbonImmutable::now(),'kind'=>'payment-reminder','dedup_key'=>$paymentKey,'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
+                $count+=DB::table('notification_outbox')->where('dedup_key',$paymentKey)->where('status','failed')->update(['status'=>'pending','attempts'=>0,'last_error'=>null,'updated_at'=>now()]);
             }
             return $count;
         });

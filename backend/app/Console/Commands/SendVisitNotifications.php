@@ -101,7 +101,7 @@ class SendVisitNotifications extends Command
                         $message['body']=($greeting!==''?'Hi '.$greeting.',':'Hello,')."\n\nYour hard copy is ready for pickup at OSS. Open Check My Visit using your Visit ID and join the pickup queue before coming. Bring your Visit ID and a valid ID.\n\nVisit ID: ".$row->visit_id."\n\nOffice of Student Services";
                     }
                 }
-                if(in_array($row->kind,['confirmation','rescheduled','reminder']) && \Illuminate\Support\Facades\Schema::hasTable('shared_appointments')){
+                if(in_array($row->kind,['confirmation','rescheduled','reminder','payment-reminder']) && \Illuminate\Support\Facades\Schema::hasTable('shared_appointments')){
                     $appointment=DB::table('shared_appointments')->where('visit_id',$row->visit_id)->first();
                     if(!$appointment || $appointment->status!=='Booked' || $appointment->date!==$scheduled->format('Y-m-d') || $appointment->time!==$scheduled->format('H:i')){
                         DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>'superseded','updated_at'=>now()]);

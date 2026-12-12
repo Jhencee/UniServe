@@ -972,17 +972,34 @@ it('queues payment reminders only for confirmed fee-required appointments and re
  $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');$h=appointmentHeaders();
  $first=$this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],$h)->assertOk()->json('appointment');
  $confirmation=DB::table('notification_outbox')->where('kind','confirmation')->first();$message=\App\Support\PrivateNotification::read($confirmation);
- expect($message['body'])->toContain('Payment reminder','authorized OSS payment process','OSS personnel will record the payment receipt','do not need to upload proof of payment');
+ $payment=DB::table('notification_outbox')->where('kind','payment-reminder')->where('status','pending')->first();$paymentMessage=\App\Support\PrivateNotification::read($payment);
+ expect($message['subject'])->toBe('Appointment Ticket Pass')->and($message['body'])->not->toContain('Payment reminder','authorized OSS payment process','proof of payment');
+ expect($payment)->not->toBeNull()->and($paymentMessage['subject'])->toBe('Payment Reminder – Your UniServe Appointment')->and($paymentMessage['body'])->toContain('Hi Student Name','Good Moral Character','Oct 14, 2026','11:00 AM','Payment is required','authorized OSS payment process','OSS personnel will record your payment','does not process online payments','do not need to upload proof of payment');
+ DB::table('notification_outbox')->where('kind','payment-reminder')->update(['status'=>'sent']);
+ $this->postJson('/api/notifications',['visitId'=>$first['visitId'],'email'=>'student@gmail.com','name'=>'Student Visitor','service'=>'Good Moral Character','date'=>'2026-10-14','time'=>'11:00','kind'=>'confirmation'],$h)->assertAccepted();
+ expect(DB::table('notification_outbox')->where('kind','payment-reminder')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','payment-reminder')->value('status'))->toBe('sent')->and(DB::table('notification_outbox')->where('kind','confirmation')->count())->toBe(1);
+ DB::table('notification_outbox')->where('kind','payment-reminder')->update(['status'=>'pending']);
  $second=$this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-15','time'=>'11:30','revision'=>$first['revision']],$h)->assertOk()->json('appointment');
  $latest=DB::table('notification_outbox')->where('visit_id',$second['visitId'])->where('kind','rescheduled')->where('status','pending')->first();
  expect($latest)->not->toBeNull()->and(\App\Support\PrivateNotification::read($latest)['body'])->toContain('Oct 15, 2026','11:30 AM');
- expect(DB::table('notification_outbox')->where('kind','confirmation')->where('status','superseded')->exists())->toBeTrue();
+ expect(\App\Support\PrivateNotification::read($latest)['body'])->not->toContain('Payment reminder','proof of payment')->and(DB::table('notification_outbox')->where('kind','confirmation')->where('status','superseded')->exists())->toBeTrue();
+ expect(DB::table('notification_outbox')->where('kind','payment-reminder')->where('status','superseded')->exists())->toBeTrue()->and(DB::table('notification_outbox')->where('kind','payment-reminder')->where('status','pending')->count())->toBe(1);
 });
 it('does not send payment reminders for services that do not require payment',function(){
  $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'not_required');
  $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
  $confirmation=DB::table('notification_outbox')->where('kind','confirmation')->first();
- expect(\App\Support\PrivateNotification::read($confirmation)['body'])->not->toContain('Payment reminder');
+ expect(\App\Support\PrivateNotification::read($confirmation)['body'])->not->toContain('Payment reminder')->and(DB::table('notification_outbox')->where('kind','payment-reminder')->count())->toBe(0);
+});
+it('retries failed payment reminder delivery through the notification outbox',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
+ DB::table('notification_outbox')->where('kind','!=','payment-reminder')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('Synthetic mail transport failure'));
+ $this->artisan('notifications:send')->assertSuccessful();
+ $failed=DB::table('notification_outbox')->where('kind','payment-reminder')->first();
+ expect($failed->status)->toBe('pending')->and($failed->attempts)->toBe(1)->and($failed->last_error)->toBe('Mail transport failed. Check SMTP configuration.');
 });
 it('queues one private payment receipt confirmation only after a successful staff receipt record',function(){
  (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();
