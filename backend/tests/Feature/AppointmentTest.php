@@ -211,7 +211,7 @@ it('requires resolution and reopening notes and rejects conflicting case edits',
  unset($change['caseStatus']);$change['revision']=2;$change['escalation']='Normal';$this->patchJson($path,$change,$h)->assertOk();
  $record=collect($this->getJson('/api/service-records',$h)->json('transactions'))->firstWhere('id',$q['transactionId']);expect($record['caseStatus'])->toBe('In Progress');
 });
-it('requires a specific assignment and unlock before handling a confidential appointment',function(){
+it('requires confidential capability and permanent assignment for confidential appointment access',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
  $d=appointmentInput();$d['serviceKey']='incident_report';
  $requirements=json_decode(DB::table('service_catalog')->where('key',$d['serviceKey'])->value('payload'),true)['requirements']??[];
@@ -220,11 +220,14 @@ it('requires a specific assignment and unlock before handling a confidential app
  $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],$headers)->assertForbidden();
  DB::table('confidential_cases')->insert(['id'=>$id,'code'=>$a['requestReference'],'assigned_admin_id'=>'admin','created_at'=>now(),'updated_at'=>now()]);
- $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
- \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$id.':view',true,300);
+ $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonMissingPath('appointments.0.restricted')->assertJsonPath('appointments.0.name',$a['name']);
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],$headers)->assertOk();
  DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>null]);
  $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
+ DB::table('confidential_cases')->where('id',$id)->update(['assigned_admin_id'=>'admin']);
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $this->getJson('/api/appointments',$headers)->assertOk()->assertJsonPath('appointments.0.restricted',true);
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>1],$headers)->assertForbidden();
 });
 it('allows active queue handling after confidential assignment is removed',function(){
  DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
@@ -267,12 +270,12 @@ it('labels pending and confirmed correction notice identifiers correctly',functi
  $this->patchJson('/api/appointments/'.$a['id'].'/documents/0',['status'=>'Needs correction','reason'=>'Add a signature','revision'=>0],appointmentHeaders())->assertOk();
  $pending=DB::table('notification_outbox')->where('kind','document-correction')->first();
  $body=\App\Support\PrivateNotification::read($pending)['body'];
- expect($body)->toContain('Correction needed: Add a signature','Request reference: '.$a['requestReference'])->not->toContain('Visit ID:');
+ expect($body)->toContain('Requirements to address:','Valid School ID (Needs correction): Add a signature','Request reference: '.$a['requestReference'])->not->toContain('Visit ID:');
  $booked=$this->patchJson('/api/appointments/'.$a['id'],['date'=>$a['date'],'time'=>$a['time'],'revision'=>1],appointmentHeaders())->assertOk()->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'].'/documents/0',['status'=>'Needs correction','reason'=>'Add a date','revision'=>2],appointmentHeaders())->assertOk();
  $notice=DB::table('notification_outbox')->where('kind','document-correction')->orderByDesc('id')->first();
  $body=\App\Support\PrivateNotification::read($notice)['body'];
- expect($body)->toContain('Correction needed: Add a date','Request reference: '.$a['requestReference'],'Visit ID: '.$booked['visitId']);
+ expect($body)->toContain('Requirements to address:','Valid School ID (Needs correction): Add a date','Request reference: '.$a['requestReference'],'Visit ID: '.$booked['visitId']);
 });
 function appointmentHeaders(){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','admin')->first())];}
 function assignQueueCase(array $queue){
@@ -577,6 +580,15 @@ it('marks an ambiguous digital send for review and blocks duplicate attempts',fu
  expect($saved['digitalDeliveryStatus'])->toBe('Uncertain')->and($saved['digitalDeliveryFailedAt'])->not->toBeEmpty()->and($saved['requestStatus'])->toBe('For Release')->and($saved['digitalDeliverySentAt']??null)->toBeNull();
  $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertConflict();$this->patchJson('/api/visits/'.$f['q']['visitId'].'/delivery',['format'=>'hard'],$f['visitor'])->assertConflict();
 });
+it('sends a branded digital document with matching plain text and attachment',function(){
+ $f=digitalDeliveryFixture(true);config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array']);
+ $this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();
+ $job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();$job->handle();
+ $message=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ expect($message->getHtmlBody())->toContain('UniServe','Your requested document','Your requested document is attached')
+  ->and($message->getTextBody())->toContain('UniServe','Your requested document','Your requested document is attached','Contact OSS')
+  ->and($message->getAttachments())->toHaveCount(1)->and($message->getAttachments()[0]->getFilename())->toBe('document.pdf');
+});
 it('does not resend when delivery succeeded but its database update fails',function(){
  $f=digitalDeliveryFixture(true);$this->postJson($f['record'].'/digital-document',$f['doc'],$f['h'])->assertAccepted();$job=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->last();
  \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andReturnUsing(function(){DB::statement("CREATE TRIGGER fail_digital_finish BEFORE UPDATE ON shared_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");});
@@ -845,8 +857,6 @@ it('keeps case resolution separate from a completed visit and preserves it on co
  $this->checkQueueRequirements($q['id'],$h);
  $q=$this->patchJson($path,['status'=>'Completed'],$h)->assertOk()->assertJsonPath('queue.caseStatus','Open')->json('queue');
  $record='/api/service-records/'.$q['transactionId'];
- $this->patchJson($record,['escalation'=>'Resolved','ownerId'=>'admin','dueDate'=>'2026-10-20','nextAction'=>'Confirm resolution with visitor','notes'=>'Concern resolved after review','revision'=>0],$h)->assertForbidden();
- \Illuminate\Support\Facades\Cache::put('conf-unlock:admin:'.$q['transactionId'].':view',true,300);
  $this->patchJson($record,['escalation'=>'Resolved','caseStatus'=>'Resolved','ownerId'=>'admin','dueDate'=>'2026-10-20','nextAction'=>'Confirm resolution with visitor','notes'=>'Concern resolved after review','revision'=>0],$h)->assertOk();
  $this->getJson('/api/visits/'.$q['visitId'],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('queue.status','Completed')->assertJsonPath('queue.caseStatus','Resolved');
  $this->patchJson($path,['status'=>'Completed'],$h)->assertOk()->assertJsonPath('queue.caseStatus','Resolved');
@@ -998,16 +1008,18 @@ it('does not send payment reminders for services that do not require payment',fu
  expect(\App\Support\PrivateNotification::read($confirmation)['body'])->not->toContain('Payment reminder')->and(DB::table('notification_outbox')->where('kind','payment-reminder')->count())->toBe(0);
 });
 it('retries failed payment reminder delivery through the notification outbox',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();
  $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
  $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
  DB::table('notification_outbox')->where('kind','!=','payment-reminder')->update(['status'=>'sent']);
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
- Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('Synthetic mail transport failure'));
+ Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \Symfony\Component\Mailer\Exception\UnexpectedResponseException('SMTP temporary rejection',451));
  $this->artisan('notifications:send')->assertSuccessful();
  $failed=DB::table('notification_outbox')->where('kind','payment-reminder')->first();
- expect($failed->status)->toBe('pending')->and($failed->attempts)->toBe(1)->and($failed->last_error)->toBe('Mail transport failed. Check SMTP configuration.');
+ expect($failed->status)->toBe('pending')->and($failed->attempts)->toBe(1)->and($failed->last_error)->toBe('SMTP explicitly rejected the message.');
 });
 it('delivers the payment reminder with its own subject and rendered heading',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();
  $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
  $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
  DB::table('notification_outbox')->where('kind','!=','payment-reminder')->update(['status'=>'sent']);
@@ -1015,24 +1027,86 @@ it('delivers the payment reminder with its own subject and rendered heading',fun
  $this->artisan('notifications:send')->assertSuccessful();
  $message=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->first(fn($queued)=>$queued->getOriginalMessage()->getSubject()==='Payment Reminder – Your UniServe Appointment')?->getOriginalMessage();
  expect($message)->not->toBeNull();
+ expect($message->getHtmlBody())->toContain('Visit ID',$appointment['visitId'])->and($message->getTextBody())->toContain('Visit ID',$appointment['visitId'],'authorized OSS payment process','does not process online payments','do not need to upload proof of payment');
  expect($message->getSubject())->toBe('Payment Reminder – Your UniServe Appointment')->and($message->getHtmlBody())->toContain('>Payment Reminder</h1>','Payment is required','authorized OSS payment process','OSS personnel will record your payment','does not process online payments','do not need to upload proof of payment');
+});
+it('supersedes payment reminders on receipt and rejects a stale reminder in the worker',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],$h)->assertOk();
+ $reminder=DB::table('notification_outbox')->where('kind','payment-reminder')->first();expect($reminder)->not->toBeNull();
+ $this->postJson('/api/receipt-evidence/appointment/'.$appointment['id'],['kind'=>'payment','eventAt'=>now()->toIso8601String(),'evidence'=>'Official receipt reference 945','revision'=>0],$h)->assertOk()->assertJsonPath('emailQueued',true);
+ expect(DB::table('notification_outbox')->where('id',$reminder->id)->value('status'))->toBe('superseded');
+ DB::table('notification_outbox')->where('id',$reminder->id)->update(['status'=>'pending','send_at'=>now(),'attempts'=>0]);
+ DB::table('notification_outbox')->where('id','!=',$reminder->id)->where('status','pending')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ $messageStore=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages();
+ expect(DB::table('notification_outbox')->where('id',$reminder->id)->value('status'))->toBe('superseded')
+  ->and($messageStore->filter(fn($queued)=>$queued->getOriginalMessage()->getSubject()==='Payment Reminder â€“ Your UniServe Appointment'))->toHaveCount(0)
+  ->and(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->value('status'))->toBe('sent');
+});
+it('renders the configured visitor Check My Visit link in HTML and plain text',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$appointment['id'])->first();
+ \App\Support\VisitProcess::notify($row,'request-expired','Your unconfirmed request needs a new schedule. Open My Visit to request another time.');
+ config(['services.uniserve.login_url'=>'https://oss.uniserve.vercel.app/Landing/landing.html','mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ $message=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ $url='https://oss.uniserve.vercel.app/User/user.html?flow=checkvisit';
+ expect($message->getHtmlBody())->toContain('href="'.$url.'"','Open Check My Visit')
+  ->and($message->getTextBody())->toContain('Open Check My Visit ('.$url.')')
+  ->and($message->getHtmlBody())->not->toContain('/Admin/','/api/appointments/');
+});
+it('marks ambiguous SMTP outcomes uncertain and permits an audited staff retry',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $notice=DB::table('notification_outbox')->where('kind','request-received')->first();
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \Symfony\Component\Mailer\Exception\TransportException('SMTP connection closed after DATA'));
+ $this->artisan('notifications:send')->assertSuccessful();
+ expect(DB::table('notification_outbox')->where('id',$notice->id)->value('status'))->toBe('uncertain')
+  ->and(DB::table('system_audit')->where('action','Appointment email outcome uncertain')->exists())->toBeTrue();
+ \Illuminate\Support\Facades\Queue::fake();
+ $this->postJson('/api/notifications/retry-uncertain',['id'=>$notice->id,'reason'=>'Reviewed provider logs; retrying accepted by OSS.'],appointmentHeaders())->assertAccepted();
+ expect(DB::table('notification_outbox')->where('id',$notice->id)->value('status'))->toBe('pending')->and(DB::table('notification_outbox')->where('id',$notice->id)->value('attempts'))->toBe(0);
+});
+it('marks stale email sends uncertain and exposes an audited explicit retry',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $notice=DB::table('notification_outbox')->where('kind','request-received')->first();
+ DB::table('notification_outbox')->where('id',$notice->id)->update(['status'=>'sending','updated_at'=>now()->subMinutes(11)]);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ expect(DB::table('notification_outbox')->where('id',$notice->id)->value('status'))->toBe('uncertain')
+  ->and(DB::table('system_audit')->where('action','Email delivery outcome uncertain')->exists())->toBeTrue();
+ \Illuminate\Support\Facades\Queue::fake();
+ $this->postJson('/api/notifications/retry-uncertain',['id'=>$notice->id,'reason'=>'Reviewed delivery logs; retrying requested by OSS.'],appointmentHeaders())->assertAccepted()->assertJsonPath('queued',true);
+ expect(DB::table('notification_outbox')->where('id',$notice->id)->value('status'))->toBe('pending')
+  ->and(DB::table('notification_outbox')->where('id',$notice->id)->value('attempts'))->toBe(0)
+  ->and(DB::table('system_audit')->where('action','Uncertain email queued for explicit retry')->exists())->toBeTrue();
+ \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\DeliverAppointmentNotifications::class);
 });
 it('queues one private payment receipt confirmation only after a successful staff receipt record',function(){
  (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();
  $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 20:00','Asia/Manila'));$receiptTime=now()->toIso8601String();$h=appointmentHeaders();
  $path='/api/receipt-evidence/appointment/'.$appointment['id'];
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'bad','revision'=>0],$h)->assertUnprocessable();
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'bad','revision'=>0],$h)->assertUnprocessable();
  expect(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->count())->toBe(0);
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'official receipt reference 765','revision'=>0],$h)->assertOk()->assertJsonPath('emailQueued',true);
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'official receipt reference 765','revision'=>0],$h)->assertConflict();
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'official receipt reference 765','revision'=>0],$h)->assertOk()->assertJsonPath('emailQueued',true);
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'official receipt reference 765','revision'=>0],$h)->assertConflict();
  expect(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->count())->toBe(1);
  $notice=DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->first();$body=\App\Support\PrivateNotification::read($notice)['body'];
  expect($body)->toContain('recorded your payment','Good Moral Character','Appointment date:')->not->toContain('Admin');
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'bad','revision'=>1],[])->assertUnauthorized();
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'visitor cannot record this','revision'=>1],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertUnauthorized();
+ DB::table('notification_outbox')->where('id','!=',$notice->id)->where('status','pending')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ $sent=DB::table('notification_outbox')->where('id',$notice->id)->first();$mail=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ expect($sent->status)->toBe('sent')->and($mail->getSubject())->toBe('Payment received and recorded')->and($mail->getHtmlBody())->toContain('Payment received and recorded','recorded your payment')->and($mail->getTextBody())->toContain('Payment received and recorded','Good Moral Character');
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'bad','revision'=>1],[])->assertUnauthorized();
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'visitor cannot record this','revision'=>1],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertUnauthorized();
  DB::table('staff_users')->insert(['id'=>'super','full_name'=>'Super Admin','role'=>'SUPER_ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true]);
  $super=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','super')->first())];
- $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'unauthorized staff cannot record','revision'=>1],$super)->assertForbidden();
+ $this->postJson($path,['kind'=>'payment','eventAt'=>$receiptTime,'evidence'=>'unauthorized staff cannot record','revision'=>1],$super)->assertForbidden();
 });
 it('checks in once and completes log and transaction together',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
@@ -1064,24 +1138,34 @@ it('reuses submission keys instead of creating duplicate requests on retry',func
  $d=appointmentInput();$d['submissionKey']=(string)\Illuminate\Support\Str::uuid();
  $a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
  $this->verifiedPostJson('/api/appointments',$d)->assertCreated()->assertJsonPath('appointment.id',$a['id'])->assertJsonPath('ticketEmailStatus','queued');
- expect(DB::table('shared_appointments')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->count())->toBe(1);
+ expect(DB::table('shared_appointments')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','request-received')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->count())->toBe(0);
 });
-it('sends a queued appointment pass as an attachment and records delivery',function(){
+it('sends the request-received email with one appointment pass attachment and records delivery',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
  config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
  $this->artisan('notifications:send')->assertSuccessful();
- expect(DB::table('notification_outbox')->where('kind','appointment-ticket')->value('status'))->toBe('sent');
+ expect(DB::table('notification_outbox')->where('kind','request-received')->value('status'))->toBe('sent')->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->count())->toBe(0);
  $messages=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages();
  $message=$messages->last()->getOriginalMessage();
- $attachment=$message->getAttachments()[0];expect(array_values($message->getTo())[0]->getAddress())->toBe('student@gmail.com')->and($message->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-'.$a['requestReference'].'-ticket.pdf')->and($attachment->getContentType())->toBe('application/pdf')->and($attachment->getBody())->toStartWith('%PDF-1.4')->toContain($a['requestReference'],'Pending approval','AWAITING SCHEDULE CONFIRMATION');
+ $attachment=$message->getAttachments()[0];expect($message->getSubject())->toBe('Appointment request received')->and(array_values($message->getTo())[0]->getAddress())->toBe('student@gmail.com')->and($message->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-'.$a['requestReference'].'-ticket.pdf')->and($attachment->getContentType())->toBe('application/pdf')->and($attachment->getBody())->toStartWith('%PDF-1.4')->toContain($a['requestReference'],'Pending approval','AWAITING SCHEDULE CONFIRMATION')->and($message->getTextBody())->toContain('Appointment request received','We received your appointment request');
+});
+it('sends one confirmed appointment pass with its PDF, current Visit ID, and five arrival guidelines',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ $booked=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk()->json('appointment');
+ DB::table('notification_outbox')->where('kind','request-received')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ $message=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ $attachment=$message->getAttachments()[0];$html=$message->getHtmlBody();
+ preg_match('/<h2[^>]*>Arrival Guidelines<\/h2>\s*<ul[^>]*>(.*?)<\/ul>/s',$html,$guidelines);
+ expect($message->getSubject())->toBe('Appointment Ticket Pass')->and(array_values($message->getTo())[0]->getAddress())->toBe('student@gmail.com')->and($message->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-'.$booked['visitId'].'-ticket.pdf')->and($attachment->getBody())->toStartWith('%PDF-1.4')->toContain($booked['visitId'],'Confirmed appointment')->and($html)->toContain($booked['visitId'],'Appointment Ticket Pass','Appointment date','Appointment time')->and(preg_match_all('/<li\b/',$guidelines[1]??''))->toBe(5);
 });
 it('keeps a saved appointment when ticket email delivery fails',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
- DB::table('notification_outbox')->where('kind','request-received')->update(['status'=>'sent']);
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
- \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('Synthetic mail transport failure'));
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \Symfony\Component\Mailer\Exception\UnexpectedResponseException('SMTP temporary rejection',451));
  $this->artisan('notifications:send')->assertSuccessful();
- expect(DB::table('shared_appointments')->where('id',$a['id'])->exists())->toBeTrue()->and(DB::table('notification_outbox')->where('kind','appointment-ticket')->value('status'))->toBe('pending');
+ expect(DB::table('shared_appointments')->where('id',$a['id'])->exists())->toBeTrue()->and(DB::table('notification_outbox')->where('kind','request-received')->value('status'))->toBe('pending');
 });
 it('protects chat ownership and rejects forged chat tokens',function(){
  \Illuminate\Support\Facades\Queue::fake();
@@ -1202,12 +1286,12 @@ it('audits the appointment lifecycle once per change and records rejected visito
 it('queues one private cancellation email and stops the old appointment reminders',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
- $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],appointmentHeaders())->assertOk();
- $this->postJson('/api/appointments/'.$a['id'].'/cancel',[],appointmentHeaders())->assertOk();
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['reason'=>'Visitor schedule conflict'],appointmentHeaders())->assertOk();
+ $this->postJson('/api/appointments/'.$a['id'].'/cancel',['reason'=>'Visitor schedule conflict'],appointmentHeaders())->assertOk();
  expect(DB::table('notification_outbox')->where('kind','cancelled')->count())->toBe(1);
  expect(DB::table('notification_outbox')->where('kind','!=','cancelled')->where('status','cancelled')->count())->toBe(2);
  $mail=\App\Support\PrivateNotification::read(DB::table('notification_outbox')->where('kind','cancelled')->first());
- expect($mail['subject'])->toBe('Appointment cancelled');expect($mail['body'])->toContain($a['visitId'])->toContain('11:00 AM');
+ expect($mail['subject'])->toBe('Appointment cancelled');expect($mail['body'])->toContain($a['visitId'])->toContain('11:00 AM')->toContain('Cancellation reason: Visitor schedule conflict');
  expect(DB::table('notification_outbox')->where('kind','cancelled')->value('body'))->not->toContain('student@gmail.com');
 });
 
@@ -1368,10 +1452,11 @@ it('lists and revokes only sessions belonging to the verified visitor',function(
  $this->getJson('/api/visitor/sessions',$headers)->assertOk()->assertJsonCount(1,'sessions');
 });
 it('cancels a pending feedback reminder after feedback is submitted',function(){
+ config(['services.appointment_lifecycle_integration'=>false]);
  $result=readyFlowVisit('good_moral');$q=$result['queue'];$headers=appointmentHeaders();
  foreach(['Called','Serving','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],$headers);$q=$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],$headers)->assertOk()->json('queue');}
  expect(DB::table('notification_outbox')->where('visit_id',$q['visitId'])->where('kind','feedback-required')->count())->toBe(1);
- $this->postJson('/api/queue/'.$q['id'].'/feedback',['quality'=>5,'timeliness'=>5,'courtesy'=>5],['X-Visitor-Token'=>VisitorAccess::token($q['email'])])->assertOk();
+ $this->postJson('/api/queue/'.$q['id'].'/feedback',['cc1'=>1,'cc2'=>1,'cc3'=>1,'sqd'=>array_fill(0,9,5)],['X-Visitor-Token'=>VisitorAccess::token($q['email'])])->assertOk();
  DB::table('notification_outbox')->where('kind','feedback-required')->update(['send_at'=>now()->subMinute()]);
  DB::table('notification_outbox')->where('kind','!=','feedback-required')->where('status','pending')->update(['status'=>'sent']);
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
@@ -1380,6 +1465,7 @@ it('cancels a pending feedback reminder after feedback is submitted',function(){
  expect(DB::table('notification_outbox')->where('kind','feedback-required')->value('status'))->toBe('superseded');
 });
 it('records a delivered feedback reminder under feedback rather than appointments',function(){
+ config(['services.appointment_lifecycle_integration'=>false]);
  $q=readyFlowVisit('good_moral')['queue'];$headers=appointmentHeaders();
  foreach(['Called','Serving','Completed'] as $status){if($status==='Completed')$this->checkQueueRequirements($q['id'],$headers);$q=$this->patchJson('/api/queue/'.$q['id'],['status'=>$status],$headers)->assertOk()->json('queue');}
  DB::table('notification_outbox')->where('kind','feedback-required')->update(['send_at'=>now()->subMinute()]);
@@ -1439,7 +1525,7 @@ it('issues the Visit ID only on scheduling and preserves the request reference',
  $this->getJson('/api/appointments/visit/'.$a['requestReference'],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertOk()->assertJsonPath('appointment.visitId',$booked['visitId']);
  $rescheduled=$this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>1],appointmentHeaders())->assertOk()->json('appointment');
  expect($rescheduled['visitId'])->toBe($booked['visitId']);
- $ticketMail=DB::table('notification_outbox')->where('kind','appointment-ticket')->first();
+ $ticketMail=DB::table('notification_outbox')->where('kind','request-received')->first();
  $decrypted=\App\Support\PrivateNotification::read($ticketMail);
  expect($decrypted['recipient'])->toBe('student@gmail.com')->and($decrypted['body'])->toContain('This is not a confirmed appointment')->and($decrypted['attachment']['name'])->toBe('UniServe-'.$a['requestReference'].'-ticket.pdf')->and($decrypted['attachment']['mime'])->toBe('application/pdf')->and($decrypted['attachment']['content'])->toStartWith('%PDF-1.4')->toContain($a['requestReference'],'AWAITING SCHEDULE CONFIRMATION','Pending approval');
 });
@@ -1585,7 +1671,7 @@ it('sends decline and compliance updates outside office hours and recovers previ
  }
  $subjects=[];
  \Illuminate\Support\Facades\Mail::shouldReceive('html')->twice()->andReturnUsing(function($html,$callback)use(&$subjects){
-  $message=new class($subjects){public function __construct(private array &$subjects){} public function to($recipient){return $this;} public function subject($subject){$this->subjects[]=$subject;return $this;}};
+ $message=new class($subjects){public function __construct(private array &$subjects){} public function to($recipient){return $this;} public function subject($subject){$this->subjects[]=$subject;return $this;} public function text($text){return $this;}};
   $callback($message);
  });
  $this->artisan('notifications:send')->assertSuccessful();
@@ -1606,6 +1692,19 @@ it('marks a missing requirement and clears it when the verified visitor submits 
  $path='/api/appointments/'.$row->id.'/missing-requirement';$data=['requirement'=>'Valid School ID','revision'=>0];
  $this->postJson($path,$data)->assertUnauthorized();$this->postJson($path,$data,appointmentHeaders())->assertOk()->assertJsonPath('appointment.missingRequirements.0','Valid School ID');
  $this->postJson('/api/appointments/'.$row->id.'/documents',['name'=>'id.pdf','dataUrl'=>$input['attachments'][0]['dataUrl'],'requirement'=>'Valid School ID','revision'=>1],['X-Visitor-Token'=>VisitorAccess::token($input['email'])])->assertOk()->assertJsonCount(0,'appointment.missingRequirements')->assertJsonPath('appointment.attachments.0.review.status','Pending review');
+});
+it('consolidates missing and incorrect appointment requirements into one updated notice',function(){
+ $input=appointmentInput();$appointment=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ $row=DB::table('shared_appointments')->where('id',$appointment['id'])->first();$payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$payload['attachments']=array_slice($payload['attachments'],0,1);
+ DB::table('shared_appointments')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload))]);
+ $this->postJson('/api/appointments/'.$row->id.'/missing-requirement',['requirement'=>'Duly accomplished request form','revision'=>0],appointmentHeaders())->assertOk();
+ $this->patchJson('/api/appointments/'.$row->id.'/documents/0',['status'=>'Needs correction','reason'=>'Upload a clear signed copy','revision'=>1],appointmentHeaders())->assertOk();
+ $rows=DB::table('notification_outbox')->whereIn('kind',['requirement-missing','document-correction'])->orderBy('id')->get();
+ expect($rows)->toHaveCount(2)->and($rows->last()->status)->toBe('pending')->and($rows->first()->status)->toBe('superseded');
+ $message=\App\Support\PrivateNotification::read($rows->last());
+ expect($message['body'])->toContain('Duly accomplished request form','Valid School ID','Upload this required document','Upload a clear signed copy')->and(substr_count($message['body'],'Requirements to address:'))->toBe(1);
+ $html=\App\Support\OfficeMail::html('Action required: appointment requirements update',$message['body']);
+ expect($html)->toContain('<h2 style="margin:16px 0 6px;font-size:15px;color:#600000">Requirements to address</h2>','<ul','<li','Duly accomplished request form','Valid School ID');
 });
 function requirementsLifecycleAppointment(): array {
  config(['services.appointment_lifecycle_integration'=>true]);
@@ -1833,9 +1932,9 @@ it('records failed and successful transport separately from applicant receipt',f
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'].'/request-status',['status'=>'Declined','reason'=>'Not eligible','revision'=>0,'supervisorId'=>'supervisor','supervisorApprovalReference'=>'Written approval record 123'],appointmentHeaders())->assertOk();
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
- \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('transport down'));
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->andThrow(new \Symfony\Component\Mailer\Exception\UnexpectedResponseException('SMTP temporary rejection',451));
  $this->artisan('notifications:send')->assertSuccessful();$row=DB::table('notification_outbox')->where('kind','service-disapproved')->first();
- expect($row->status)->toBe('pending')->and($row->attempts)->toBe(1)->and($row->last_error)->toBe('Mail transport failed. Check SMTP configuration.')->and($row->sent_at)->toBeNull();
+ expect($row->status)->toBe('pending')->and($row->attempts)->toBe(1)->and($row->last_error)->toBe('SMTP explicitly rejected the message.')->and($row->sent_at)->toBeNull();
  \Illuminate\Support\Facades\Mail::shouldReceive('html')->once()->withArgs(fn($html,$callback)=>str_contains($html,'Service request disapproved')&&str_contains($html,'Not eligible')&&str_contains($html,$a['requestReference'])&&is_callable($callback))->andReturnNull();
  $this->artisan('notifications:send')->assertSuccessful();$row=DB::table('notification_outbox')->where('id',$row->id)->first();expect($row->status)->toBe('sent')->and($row->attempts)->toBe(2)->and($row->sent_at)->not->toBeNull()->and($row->compliance_deadline)->toBeNull()->and($row->compliance_timing_status)->toBe('deadline_unavailable');
 });
@@ -2166,12 +2265,32 @@ it('returns only visitor tracking fields for walk-in queue creation and lookup',
  $this->getJson('/api/visits/'.$created['visitId'],['X-Visitor-Token'=>VisitorAccess::token('other@gmail.com')])->assertForbidden();
  $this->getJson('/api/visits/'.$created['visitId'],['X-Visitor-Token'=>$token])->assertOk()->assertJsonPath('queue.visitId',$created['visitId'])->assertJsonPath('queue.missingRequirements.0','Signed application')->assertJsonPath('queue.requirementsSnapshot.requirements.0','ID')->assertJsonMissingPath('queue.requirementsSnapshot.privateMemo')->assertJsonMissingPath('queue.requestStatusHistory')->assertJsonMissingPath('queue.serviceHistory.0.adminName')->assertJsonMissingPath('queue.email')->assertJsonMissingPath('queue.idNumber')->assertJsonMissingPath('queue.assignmentKey')->assertJsonPath('queue.processingDeadline.status','unavailable');
 });
+it('delivers a walk-in ticket email with its generated PDF attachment',function(){
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $token=VisitorAccess::token('student@gmail.com');
+ $response=$this->postJson('/api/visits',['visitorType'=>'Student','serviceKey'=>'good_moral','serviceLabel'=>'Good Moral','name'=>'Student Name','idType'=>'Student ID','idNumber'=>'2026-00123','contact'=>'09123456789','email'=>'student@gmail.com'],['X-Visitor-Token'=>$token])->assertCreated()->assertJsonPath('ticketEmailStatus','sent');
+ $queue=$response->json('queue');$mail=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->last()->getOriginalMessage();$attachment=$mail->getAttachments()[0];
+ expect($mail->getSubject())->toBe('Walk-in Ticket Pass')->and(array_values($mail->getTo())[0]->getAddress())->toBe('student@gmail.com')->and($mail->getAttachments())->toHaveCount(1)->and($attachment->getFilename())->toBe('UniServe-'.$queue['visitId'].'-ticket.pdf')->and($attachment->getContentType())->toBe('application/pdf')->and($attachment->getBody())->toStartWith('%PDF-1.4')->toContain($queue['visitId'],$queue['number']);
+});
 it('publishes only verified Citizen Charter service information',function(){
  $row=DB::table('service_catalog')->where('key','good_moral')->first();$service=json_decode($row->payload,true);
- $service['arta']=['standardsVerified'=>true,'standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00','classification'=>'Simple','processingTime'=>2,'processingUnit'=>'Working Days','charterReference'=>'Citizen Charter, page 4','effectiveDate'=>'2026-01-01','procedures'=>"Apply at OSS\nReceive the certificate",'fees'=>'No fee recorded','extensionRules'=>['evidence'=>'protected'],'personnel'=>'Internal staff metadata'];
+ $charter=['documentTitle'=>'OSS Citizen Charter','edition'=>'2026 edition','effectiveDate'=>'2026-01-01','verified'=>true,'verifiedAt'=>'2026-01-01T00:00:00+08:00','officialUrl'=>'https://oss.example.gov/charter'];
+ $settings=json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true)?:[];$settings['citizensCharter']=$charter;
+ DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($settings)]);
+ $service['confidential']=true;
+ $procedures="UniServeProcedureSteps:v2\n".json_encode([['procedure'=>'Apply at OSS','personnel'=>'OSS Records Officer','durationComponents'=>['workingDays'=>0,'hours'=>0,'minutes'=>20]],['procedure'=>'Receive the certificate','personnel'=>'Releasing Officer','durationComponents'=>['workingDays'=>0,'hours'=>0,'minutes'=>10]]]);
+ $service['arta']=['standardsVerified'=>true,'standardsVerificationSource'=>'official','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00','classification'=>'Simple','processingTime'=>2,'processingUnit'=>'Working Days','charterReference'=>'Citizen Charter, page 4','effectiveDate'=>'2026-01-01','charterDocumentSnapshot'=>$charter,'procedures'=>$procedures,'fees'=>'No fee recorded','extensionRules'=>['evidence'=>'protected'],'personnel'=>'Internal staff metadata'];
  DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
- $services=$this->getJson('/api/services')->assertOk()->json('services');$published=collect($services)->firstWhere('key','good_moral');
- expect($published['arta']['processingTime'])->toBe(2)->and($published['arta']['procedures'])->toBe("Apply at OSS\nReceive the certificate")->and(array_key_exists('extensionRules',$published['arta']))->toBeFalse()->and(array_key_exists('personnel',$published['arta']))->toBeFalse();
+ $publicResponse=$this->getJson('/api/services')->assertOk();$services=$publicResponse->json('services');$published=collect($services)->firstWhere('key','good_moral');
+ expect($published['arta']['processingTime'])->toBe(2)->and($published['arta']['procedures'])->toBe($procedures)->and($published['arta']['personnel'])->toBe("1. OSS Records Officer\n2. Releasing Officer")->and(array_key_exists('extensionRules',$published['arta']))->toBeFalse()->and(array_key_exists('confidential',$published))->toBeFalse();
+ expect($publicResponse->getContent())->not->toContain('Internal staff metadata');
+ $staffServices=$this->getJson('/api/services',appointmentHeaders())->assertOk()->json('services');$staffService=collect($staffServices)->firstWhere('key','good_moral');
+ expect($staffService['arta']['personnel'])->toBe('Internal staff metadata')->and($staffService['arta']['extensionRules'])->toBe(['evidence'=>'protected']);
+ DB::table('staff_users')->insert(['id'=>'super-public','full_name'=>'Super Admin','role'=>'SUPER_ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true]);
+ $superHeaders=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','super-public')->first())];
+ $superServices=$this->getJson('/api/services',$superHeaders)->assertOk()->json('services');$superService=collect($superServices)->firstWhere('key','good_moral');
+ expect($superService['arta']['personnel'])->toBe('Internal staff metadata');
+ $this->getJson('/api/services',['Authorization'=>'Bearer not-a-valid-staff-token'])->assertUnauthorized();
  $service['arta']['standardsVerified']=false;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
  $services=$this->getJson('/api/services')->assertOk()->json('services');$published=collect($services)->firstWhere('key','good_moral');expect(array_key_exists('arta',$published))->toBeFalse();
 });

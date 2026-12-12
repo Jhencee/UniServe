@@ -18,8 +18,10 @@ class SendDigitalDocument implements ShouldQueue,ShouldBeEncrypted
   // Claim before the external operation. A second worker or a stale job cannot send.
   if(!$this->updateStatus('Processing',['Queued']))return;
   try {
-   $html=OfficeMail::html('Your requested document','Your requested document is attached. Contact OSS if you have questions.');
-   Mail::html($html,function($mail){$mail->to($this->email)->subject('Your requested document')->attachData(base64_decode($this->content,true),$this->name,['mime'=>$this->mime]);});
+   $body='Your requested document is attached. Contact OSS if you have questions.';
+   $html=OfficeMail::html('Your requested document',$body);
+   $text=OfficeMail::text('Your requested document',$body);
+   Mail::html($html,function($mail)use($text){$mail->to($this->email)->subject('Your requested document')->text($text)->attachData(base64_decode($this->content,true),$this->name,['mime'=>$this->mime]);});
   } catch(\Throwable $error) {
    // An SMTP error cannot prove whether the remote server accepted the message.
    $this->updateStatus('Uncertain',['Processing'],true);

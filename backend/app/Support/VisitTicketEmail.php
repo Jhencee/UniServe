@@ -10,7 +10,8 @@ class VisitTicketEmail
         $visitId=(string)($queue['visitId']??'');
         if($visitId===''||empty($queue['email']))return 'unavailable';
         $body='Hi '.($queue['name']??'Visitor').",\n\nYour walk-in visit is registered. Keep this pass and present it at the OSS counter when your queue number is called.\n\nService: ".($queue['serviceLabel']??'')."\nVisit ID: ".$visitId."\nQueue number: ".($queue['number']??'')."\n\nOffice of Student Services";
-        return self::insert($visitId,$queue['email'],'Walk-in Ticket Pass',$body,'walkin-ticket');
+        $attachment=['name'=>'UniServe-'.$visitId.'-ticket.pdf','mime'=>'application/pdf','content'=>VisitTicketPdf::walkIn($queue)];
+        return self::insert($visitId,$queue['email'],'Walk-in Ticket Pass',$body,'walkin-ticket',$attachment);
     }
 
     public static function queueAppointment(array $appointment): string
@@ -39,13 +40,14 @@ class VisitTicketEmail
             if(!empty($appointment['requestReference']))$details.="\nRequest reference: ".$appointment['requestReference'];
         }
         $body='Hi '.($appointment['name']??'Visitor').",\n\n".$intro."\n\n".$details."\n\nOffice of Student Services";
-        return self::insert($visitId,$appointment['email'],$scheduled?'Appointment Ticket Pass':'Appointment Request Pass',$body,'appointment-ticket');
+        $attachment=['name'=>'UniServe-'.$visitId.'-ticket.pdf','mime'=>'application/pdf','content'=>VisitTicketPdf::appointment($appointment)];
+        return self::insert($visitId,$appointment['email'],$scheduled?'Appointment Ticket Pass':'Appointment Request Pass',$body,'appointment-ticket',$attachment);
     }
 
-    private static function insert(string $visitId,string $email,string $subject,string $body,string $kind): string
+    private static function insert(string $visitId,string $email,string $subject,string $body,string $kind,?array $attachment=null): string
     {
         $dedup=hash('sha256',$kind.'|'.$visitId);
-        DB::table('notification_outbox')->insertOrIgnore(PrivateNotification::fields($email,$subject,$body)+[
+        DB::table('notification_outbox')->insertOrIgnore(PrivateNotification::fields($email,$subject,$body,$attachment)+[
             'visit_id'=>$visitId,'scheduled_at'=>now(),'send_at'=>now(),'kind'=>$kind,'dedup_key'=>$dedup,'actor_id'=>'visitor','created_at'=>now(),'updated_at'=>now(),
         ]);
         return self::status($kind,$visitId);

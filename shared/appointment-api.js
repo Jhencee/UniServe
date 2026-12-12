@@ -361,7 +361,13 @@
         await complete();}catch(e){toast(escapeHtml(e.message),'err');}
     };
     const original=renderAppointments;
-    renderAppointments=async function(keep){try{await Promise.all([request('/appointments?metadata=1').then(cache),typeof loadSharedQueue==='function'?loadSharedQueue():Promise.resolve()]);if(state_view==='appointments')original(keep);}catch(e){if(state_view==='appointments')toast(escapeHtml(e.message),'err');}};
+    renderAppointments=async function(keep){
+      const content=state_view==='appointments'?document.getElementById('content'):null;
+      const hadConfidentialDetails=!!content?.querySelector('.confidential-appointment-row');
+      if(hadConfidentialDetails)content.innerHTML='<div class="card card-pad" role="status">Verifying current appointment access…</div>';
+      try{await Promise.all([request('/appointments?metadata=1').then(cache),typeof loadSharedQueue==='function'?loadSharedQueue():Promise.resolve()]);if(state_view==='appointments')original(keep);}
+      catch(e){if(state_view==='appointments'){if(hadConfidentialDetails){content.innerHTML='<div class="card card-pad"><p role="alert">Could not verify current appointment access. Confidential details were cleared.</p><button type="button" class="btn btn-primary btn-sm" onclick="renderAppointments(true)">Retry</button></div>';}else toast(escapeHtml(e.message),'err');}}
+    };
     adminCheckInAppointment=async function(id){
       const a=loadDB().appointments.find(a=>a.id===id);
       if(!a?.shared){toast('This legacy appointment must be migrated before check-in.','err');return;}

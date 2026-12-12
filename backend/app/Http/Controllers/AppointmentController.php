@@ -79,6 +79,12 @@ class AppointmentController extends Controller {
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
  public function services(Request $request) {
+  // A bearer token selects the staff projection, so validate it before returning
+  // fields intentionally omitted from the visitor projection.
+  if($request->bearerToken()){
+   $staff=StaffAuth::user($request);
+   abort_unless(in_array($staff->role,['ADMIN','SUPER_ADMIN'],true),403,'Staff access required.');
+  }
   // Resolve the current Citizen's Charter once; applicants only see its public details
   // when it is officially verified (never local mock data).
   $currentCharter=null;
@@ -238,16 +244,17 @@ class AppointmentController extends Controller {
    $a['possibleDuplicate']=DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($a['email']))->where('service_key',$d['serviceKey'])->whereIn('status',['Requested','Booked','Checked-in'])->exists();
    DB::table('shared_appointments')->insert(['id'=>$a['id'],'visit_id'=>$visitId,'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$d['serviceKey'],'submission_key'=>$d['submissionKey']??null,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'payload'=>Crypt::encryptString(json_encode($a)),'created_at'=>now(),'updated_at'=>now()]);
    $body='Hi '.$a['name'].",\n\nWe received your appointment request. OSS will review it and email you when it is confirmed or if you need to take another step. This is not a confirmed appointment; please wait for a confirmation email before travelling.\n\nService: ".$a['service']."\nDate: ".CarbonImmutable::parse($d['date'],'Asia/Manila')->format('l, F j, Y')."\nTime: ".CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila')->format('g:i A')."\nRequest reference: ".$visitId."\n\nOffice of Student Services";
-   $emailQueued=(bool)DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($a['email'],'Appointment request received',$body)+['visit_id'=>$visitId,'scheduled_at'=>now(),'send_at'=>now(),'kind'=>'request-received','dedup_key'=>hash('sha256','request-received|'.$visitId),'actor_id'=>'visitor','created_at'=>now(),'updated_at'=>now()]);
+   $requestPass=['name'=>$a['name'],'email'=>$a['email'],'type'=>$a['type']??'Guest','guestClass'=>$a['guestClass']??'','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'service'=>$a['service'],'status'=>'Requested','date'=>$a['date'],'time'=>$a['time'],'requestReference'=>$visitId,'createdAt'=>$a['createdAt']];
+   $attachment=['name'=>'UniServe-'.$visitId.'-ticket.pdf','mime'=>'application/pdf','content'=>\App\Support\VisitTicketPdf::appointment($requestPass)];
+   $emailQueued=(bool)DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($a['email'],'Appointment request received',$body,$attachment)+['visit_id'=>$visitId,'scheduled_at'=>now(),'send_at'=>now(),'kind'=>'request-received','dedup_key'=>hash('sha256','request-received|'.$visitId),'actor_id'=>'visitor','created_at'=>now(),'updated_at'=>now()]);
    SystemAudit::record(null,'Appointments','Appointment request received',$visitId,[['field'=>'Supporting files','from'=>'','to'=>(string)count($files)]]);
 
    return ['appointment'=>self::present(DB::table('shared_appointments')->where('id',$a['id'])->first()),'emailQueued'=>$emailQueued];
   });
-  try{$result['ticketEmailStatus']=\App\Support\VisitTicketEmail::queueAppointment($result['appointment']);}
-  catch(\Throwable $e){report($e);$result['ticketEmailStatus']='unavailable';}
+  $result['ticketEmailStatus']=\App\Support\VisitTicketEmail::status('request-received',$result['appointment']['visitId']??$result['appointment']['requestReference']);
   // Mailbox ownership is verified before accepting the request.
   if(($result['emailQueued']||$result['ticketEmailStatus']==='queued')&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password')){
-   try{\App\Jobs\DeliverAppointmentNotifications::dispatch();$result['ticketEmailStatus']=\App\Support\VisitTicketEmail::status('appointment-ticket',$result['appointment']['visitId']??$result['appointment']['requestReference']);}catch(\Throwable $e){report($e);}
+   try{\App\Jobs\DeliverAppointmentNotifications::dispatch();$result['ticketEmailStatus']=\App\Support\VisitTicketEmail::status('request-received',$result['appointment']['visitId']??$result['appointment']['requestReference']);}catch(\Throwable $e){report($e);}
   }
   return response()->json(['appointment'=>$result['appointment'],'ticketEmailStatus'=>$result['ticketEmailStatus']],201);
  }
@@ -550,7 +557,7 @@ class AppointmentController extends Controller {
     }
    }
    SystemAudit::record($actor,'Appointments','Appointment cancelled',$row->visit_id);
-   \App\Support\AppointmentNotifications::cancellation($row,$actor);
+   \App\Support\AppointmentNotifications::cancellation($row,$actor,$data['reason']??null);
   });return response()->json(['cancelled'=>true,'status'=>DB::table('shared_appointments')->where('id',$id)->value('status')]);
  }
 }

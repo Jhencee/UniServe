@@ -57,20 +57,46 @@ class VisitProcess
     {
         $a = json_decode(Crypt::decryptString($row->payload), true);
         if (empty($a['email'])) return;
-        if ($kind==='document-correction') {
-            $reason=trim(preg_replace('/\s+/u',' ',preg_replace('/^A document needs correction:\s*/u','',$message)));
+        if (in_array($kind,['requirement-missing','document-correction'],true)) {
+            $issues=[];
+            foreach(array_values(array_unique($a['missingRequirements']??[])) as $requirement){
+                $issues[]=['label'=>(string)$requirement,'status'=>'Missing','reason'=>'Upload this required document in Check My Visit.'];
+            }
+            foreach($a['attachments']??[] as $file){
+                $review=$file['review']??[];
+                if(!in_array($review['status']??null,['Needs correction','Invalid'],true))continue;
+                $label=(string)($review['requirement']??$file['name']??'Submitted document');
+                $issues[]=['label'=>$label,'status'=>(string)$review['status'],'reason'=>trim((string)($review['reason']??'Please upload a corrected document in Check My Visit.'))];
+            }
+            $issues=collect($issues)->unique(fn($issue)=>mb_strtolower($issue['label'].'|'.$issue['status'].'|'.$issue['reason']))->sortBy(fn($issue)=>mb_strtolower($issue['label']))->values()->all();
+            if(!$issues){
+                $reason=trim(preg_replace('/\s+/u',' ',preg_replace('/^A document needs correction:\s*/u','',$message)));
+                $issues[]=['label'=>'Document review','status'=>'Needs correction','reason'=>$reason?:'Please review and correct the document in Check My Visit.'];
+            }
+            $lines=array_map(static fn($issue)=>'- '.$issue['label'].' ('.$issue['status'].'): '.$issue['reason'],$issues);
+            $body='Hi '.($a['name']??'Visitor').",\n\nSome appointment requirements need your attention. Open Check My Visit to review the list and submit or correct the requested documents.\n\nRequirements to address:\n".implode("\n",$lines)."\n\n";
             $reference=$a['requestReference']??(str_starts_with($row->visit_id,'APT-')?$row->visit_id:null);
-            $identifiers=($reference?"Request reference: ".$reference."\n":'').(str_starts_with($row->visit_id,'VIS-')?"Visit ID: ".$row->visit_id."\n":'');
-            $body="Hi ".$a['name'].",\n\nYour document needs a correction. Open Check My Visit to upload a corrected file.\n\nCorrection needed: ".$reason."\n".$identifiers."\nOffice of Student Services";
+            if($reference)$body.="Request reference: ".$reference."\n";
+            if(str_starts_with($row->visit_id,'VIS-'))$body.="Visit ID: ".$row->visit_id."\n";
+            $body.="\nOffice of Student Services";
+            $issueHash=hash('sha256',json_encode($issues,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+            $dedup=hash('sha256','requirements-update|'.$row->id.'|'.$issueHash);
+            DB::table('notification_outbox')->where('visit_id',$row->visit_id)->whereIn('kind',['requirement-missing','document-correction'])->whereIn('status',['pending','paused','failed'])->where('dedup_key','!=',$dedup)->update(['status'=>'superseded','updated_at'=>now()]);
         } else {
             $label=str_starts_with($row->visit_id,'APT-')?'Request reference':'Visit ID';
             $body="Hi ".$a['name'].",\n\n".$message."\nOpen My Visit for the latest details and next steps.\n\n".$label.": ".$row->visit_id."\n\nOffice of Student Services";
+        }
+        if(!isset($dedup))$dedup=$kind==='no-show'
+            ?hash('sha256','no-show|'.$row->id.'|'.($a['noShowNotificationRevision']??''))
+            :hash('sha256',$kind.'|'.$row->id.'|'.hash('sha256',preg_replace('/\s+/u',' ',trim($body))));
+        if(!in_array($kind,['requirement-missing','document-correction'],true)){
+            DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind',$kind)->whereIn('status',['pending','paused','failed'])->where('dedup_key','!=',$dedup)->update(['status'=>'superseded','updated_at'=>now()]);
         }
         DB::table('notification_outbox')->insertOrIgnore(PrivateNotification::fields(
             $a['email'], 'Your OSS request: '.$message,
             $body
         ) + ['visit_id'=>$row->visit_id, 'scheduled_at'=>now(), 'send_at'=>now(), 'kind'=>$kind,
-            'dedup_key'=>hash('sha256', $kind.'|'.$row->id.'|'.$row->revision), 'actor_id'=>'system', 'created_at'=>now(), 'updated_at'=>now()]);
+            'dedup_key'=>$dedup, 'actor_id'=>'system', 'created_at'=>now(), 'updated_at'=>now()]);
     }
 
     public static function followUpReminderKey(string $appointmentId, string $taskId, string $dueDate): string

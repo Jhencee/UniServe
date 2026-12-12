@@ -17,7 +17,7 @@ class NotificationController extends Controller
             'date'=>['required','date_format:Y-m-d'],'time'=>['required','date_format:H:i'],
             'kind'=>['required','in:confirmation,rescheduled,reminder']]);
         $scheduled = CarbonImmutable::parse($data['date'].' '.$data['time'],'Asia/Manila');
-        $paymentRequired=false;
+        $paymentRequired=false;$a=[];
         if(\Illuminate\Support\Facades\Schema::hasTable('shared_appointments')){
             $row=DB::table('shared_appointments')->where('visit_id',$data['visitId'])->first();abort_unless($row,404,'Appointment not found.');
             (new AppointmentController)->access($request,$row);
@@ -64,16 +64,19 @@ class NotificationController extends Controller
                     $officeName=trim((string)($data['office']??''));
                     $officeRow=$officeName!==''&&strcasecmp($officeName,'Office of Student Services')!==0?"\nOffice: ".$officeName:'';
                     $body='Hi '.$data['name']."\n\n".$intro."\n\nStatus: ".$status.$officeRow."\nService: ".$data['service']."\nAppointment date: ".$scheduled->format('M j, Y')."\nAppointment time: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nOffice of Student Services";
+                    $appointmentTicket=['visitId'=>$data['visitId'],'requestReference'=>$data['visitId'],'code'=>$data['visitId'],'name'=>$data['name'],'type'=>$a['type']??'Guest','guestClass'=>$a['guestClass']??'','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'service'=>$data['service'],'status'=>'Booked','date'=>$data['date'],'time'=>$data['time'],'office'=>$data['office']??'Office of Student Services','scheduledConfirmedAt'=>now()->toIso8601String()];
+                    $attachment=['name'=>'UniServe-'.$data['visitId'].'-ticket.pdf','mime'=>'application/pdf','content'=>\App\Support\VisitTicketPdf::appointment($appointmentTicket)];
                 } else {
                 $body = 'Hi '.$data['name'].",\n\nYour appointment ".($kind==='rescheduled'?'has been rescheduled.':($kind==='reminder'?'is coming up.':'is confirmed.'))."\n\nOffice: ".($data['office']??'Office of Student Services')."\nService: ".$data['service']."\nDate: ".$scheduled->format('l, F j, Y')."\nTime: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nBring your required documents and show your Visit ID at the OSS counter. An Admin will check you in when you arrive.\n\nOffice of Student Services";
                 }
                 $body=str_replace("\n\nOffice of Student Services","\n\nArrival Guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
-                $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body)+['visit_id'=>$data['visitId'],
+                $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body,$ticketUpdate?$attachment:null)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>$sendAt->utc(),'kind'=>$kind,'dedup_key'=>hash('sha256',$snapshot.'|'.$kind),'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
                 $count+=DB::table('notification_outbox')->where('dedup_key',hash('sha256',$snapshot.'|'.$kind))->where('status','failed')->update(['status'=>'pending','attempts'=>0,'last_error'=>null,'updated_at'=>now()]);
             }
             if($queuePaymentReminder){
                 $paymentBody='Hi '.$data['name']."\n\nPayment is required for your UniServe appointment. Please settle the payment through the authorized OSS payment process before check-in. OSS personnel will record your payment when they receive it. UniServe does not process online payments, and you do not need to upload proof of payment.\n\nService: ".$data['service']."\nAppointment date: ".$scheduled->format('M j, Y')."\nAppointment time: ".$scheduled->format('g:i A')."\n\nOffice of Student Services";
+                    if (!empty($row->visit_id)) $paymentBody=str_replace("\n\nOffice of Student Services", "\nVisit ID: ".$row->visit_id."\n\nOffice of Student Services", $paymentBody);
                 $paymentKey=hash('sha256',$snapshot.'|payment-reminder');
                 $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],'Payment Reminder – Your UniServe Appointment',$paymentBody)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>CarbonImmutable::now(),'kind'=>'payment-reminder','dedup_key'=>$paymentKey,'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
@@ -95,6 +98,41 @@ class NotificationController extends Controller
         abort_unless($row,404,'Appointment not found.');
         (new AppointmentController)->access($request,$row);
         return response()->json(['notifications'=>DB::table('notification_outbox')->where('visit_id',$data['visitId'])->orderByDesc('id')->get(['id','kind','status','send_at','sent_at','attempts'])]);
+    }
+    public function retryUncertain(Request $request)
+    {
+        $actor=StaffAuth::user($request,'ADMIN');
+        $data=$request->validate(['id'=>['required','integer'],'reason'=>['required','string','min:10','max:500']]);
+        $result=DB::transaction(function()use($request,$actor,$data){
+            $notice=DB::table('notification_outbox')->where('id',$data['id'])->lockForUpdate()->first();
+            abort_unless($notice&&$notice->status==='uncertain',409,'Only an uncertain email can be retried.');
+            abort_unless(in_array($notice->kind,['request-received','confirmation','rescheduled','reminder','payment-reminder','payment-receipt-confirmed','cancelled','calendar-change','request-expired','no-show','no-show-corrected','appointment-declined','request-compliance','requirement-missing','document-correction','service-disapproved','walkin-ticket','appointment-ticket','follow-up-task','follow-up-reminder','document-ready','pickup-ready','feedback-required','arta-extension-effective','arta-suspension'],true),409,'This email type must be reviewed through its workflow.');
+            $appointment=DB::table('shared_appointments')->where('visit_id',$notice->visit_id)->orWhere('id',$notice->visit_id)->first();
+            if($appointment){
+                (new AppointmentController)->access($request,$appointment);
+            } else {
+                $queue=DB::table('queues')->where('visit_id',$notice->visit_id)->first();
+                abort_unless($queue,404,'Visit not found.');
+                $queueData=\App\Support\QueueData::read($queue->portal_payload);
+                abort_unless(\App\Support\CaseAccess::canHandleQueue($actor,$queueData),403,'An assigned confidential case is required.');
+            }
+            $message=\App\Support\PrivateNotification::read($notice);
+            abort_unless(filter_var($message['recipient']??'',FILTER_VALIDATE_EMAIL),409,'The saved email recipient cannot be verified.');
+            if($notice->kind==='payment-reminder'){
+                $appointmentData=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($appointment->payload),true);
+                $paymentState=\App\Support\PaymentReceiptEvidence::state('appointment:'.$appointment->id,$appointment->service_key,$appointmentData);
+                if($paymentState['status']==='received'){
+                    DB::table('notification_outbox')->where('id',$notice->id)->update(['status'=>'superseded','last_error'=>null,'updated_at'=>now()]);
+                    return ['superseded'=>true,'id'=>$notice->id];
+                }
+                abort_unless($paymentState['status']==='pending',409,'Payment evidence needs review; the reminder cannot be retried.');
+            }
+            DB::table('notification_outbox')->where('id',$notice->id)->where('status','uncertain')->update(['status'=>'pending','send_at'=>now(),'attempts'=>0,'last_error'=>'Explicit staff retry; duplicate delivery is possible.','updated_at'=>now()]);
+            \App\Support\SystemAudit::record($actor,'Appointments','Uncertain email queued for explicit retry',$notice->visit_id,[['field'=>'Email type','from'=>'uncertain','to'=>$notice->kind],['field'=>'Reason','from'=>'','to'=>trim($data['reason'])]]);
+            return ['superseded'=>false,'id'=>$notice->id];
+        });
+        if(!$result['superseded']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))\App\Jobs\DeliverAppointmentNotifications::dispatch();
+        return response()->json(['queued'=>!$result['superseded'],'superseded'=>$result['superseded'],'id'=>$result['id']],$result['superseded']?200:202);
     }
     public function cancel(Request $request)
     {

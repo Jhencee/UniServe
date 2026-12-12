@@ -100,6 +100,7 @@ final class ApplicantResponse
         $safe = array_intersect_key($service, array_flip(['key','label','desc','icon','announcement','requirements','walkinRequirements','appointmentRequirements','walkinOptionalRequirements','appointmentOptionalRequirements','templates','examples']));
         $arta = $service['arta'] ?? null;
         if (!is_array($arta) || ($arta['standardsVerified'] ?? false) !== true || empty($arta['standardsVerifiedAt'])
+            || ($arta['standardsVerificationSource'] ?? null) !== 'official'
             || empty($arta['charterReference']) || mb_strlen(trim((string) $arta['charterReference'])) < 10
             || !is_string($arta['effectiveDate'] ?? null)
             || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $arta['effectiveDate'])
@@ -107,12 +108,34 @@ final class ApplicantResponse
             || $arta['effectiveDate'] > CarbonImmutable::now('Asia/Manila')->toDateString()
             || !in_array($arta['classification'] ?? null, ['Simple','Complex','Highly Technical'], true)
             || !($duration = ArtaDuration::normalize($arta['processingDuration'] ?? null, $arta['processingTime'] ?? null, $arta['processingUnit'] ?? null))
-            || !ArtaDuration::isPositive($duration)) return $safe;
+            || !ArtaDuration::isPositive($duration)
+            || !$currentCharter
+            || !ArtaReadiness::charterSnapshotMatches($arta['charterDocumentSnapshot'] ?? null, $currentCharter)) return $safe;
         $arta['processingDuration'] = $duration;
-        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','whoMayAvail','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
+        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','whoMayAvail','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','procedures','fees']));
+        // The top-level personnel value is free text. Publish only designations
+        // encoded in the officially verified structured procedure steps.
+        $personnel = self::verifiedProcedurePersonnel($arta['procedures'] ?? null);
+        if ($personnel !== null) $safe['arta']['personnel'] = $personnel;
         $document = self::publicCharterDocument($arta['charterDocumentSnapshot'] ?? null, $currentCharter);
         if ($document) $safe['arta']['charterDocument'] = $document;
         return $safe;
+    }
+
+    private static function verifiedProcedurePersonnel(mixed $procedures): ?string
+    {
+        foreach (["UniServeProcedureSteps:v1\n", "UniServeProcedureSteps:v2\n"] as $prefix) {
+            if (!is_string($procedures) || !str_starts_with($procedures, $prefix)) continue;
+            $steps = json_decode(substr($procedures, strlen($prefix)), true);
+            if (!is_array($steps) || !array_is_list($steps) || !$steps) return null;
+            $designations = [];
+            foreach ($steps as $step) {
+                if (!is_array($step) || !is_string($step['personnel'] ?? null) || trim($step['personnel']) === '') return null;
+                $designations[] = (count($designations) + 1).'. '.trim($step['personnel']);
+            }
+            return implode("\n", $designations);
+        }
+        return null;
     }
 
     /**

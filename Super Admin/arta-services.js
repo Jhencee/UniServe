@@ -173,7 +173,7 @@ function artaAuthorityItem(label,flag,readinessKey){
 }
 function renderArtaReadinessPopover(){
  const definitions=[['citizensCharter','Service Standards'],['prescribedDeadline','Deadline Calculation'],['statutoryLimit','Processing Limits'],['extensionEligibility','Extension Eligibility'],['extensionCalculation','Extension Calculation']];
- const rows=definitions.map(([key,label])=>{
+ const rows=definitions.filter(([key])=>!['statutoryLimit','extensionEligibility','extensionCalculation'].includes(key)).map(([key,label])=>{
   const counts=artaCapabilityCounts(key);let status,state,detail;
   if(key==='citizensCharter'){
    status=counts.catalog===0?'Unavailable':counts.ready===counts.catalog?'Ready':counts.ready?`${counts.ready} of ${counts.catalog} Verified`:'Not Configured';

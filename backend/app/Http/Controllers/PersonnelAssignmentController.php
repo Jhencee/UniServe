@@ -744,14 +744,16 @@ class PersonnelAssignmentController extends Controller {
   return response()->json($result);
  }
  private function queuePaymentReceiptConfirmation(array $s,array $data,string $kind,int $transferRevision): bool {
-  $email=strtolower(trim((string)($data['email']??'')));
-  if(!filter_var($email,FILTER_VALIDATE_EMAIL))return false;
   $appointment=null;
   $appointmentId=$data['appointmentId']??(str_starts_with($s['key'],'appointment:')?substr($s['key'],12):null);
   if($appointmentId){
    $row=DB::table('shared_appointments')->where('id',$appointmentId)->first();
-   if($row){$appointment=json_decode(Crypt::decryptString($row->payload),true);$email=strtolower(trim((string)($appointment['email']??$email)));}
+   if($row){
+    $appointment=json_decode(Crypt::decryptString($row->payload),true);
+    DB::table('notification_outbox')->where('visit_id',$row->visit_id)->where('kind','payment-reminder')->whereIn('status',['pending','paused','failed','uncertain'])->update(['status'=>'superseded','updated_at'=>now()]);
+   }
   }
+  $email=strtolower(trim((string)($appointment['email']??$data['email']??'')));
   if(!filter_var($email,FILTER_VALIDATE_EMAIL))return false;
   $reference=$appointment['visitId']??$appointment['requestReference']??$appointment['code']??$data['visitId']??$data['code']??$s['reference'];
   $appointmentDetails='';

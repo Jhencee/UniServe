@@ -128,6 +128,7 @@ Route::get('/audit', [AuditController::class, 'index'])->middleware('throttle:12
 Route::post('/audit', [AuditController::class, 'store'])->middleware('throttle:120,1,api-route-26');
 Route::get('/notifications', [NotificationController::class, 'index'])->middleware('throttle:60,1,api-route-27');
 Route::post('/notifications', [NotificationController::class, 'store'])->middleware('throttle:20,1,api-route-28');
+Route::post('/notifications/retry-uncertain', [NotificationController::class, 'retryUncertain'])->middleware('throttle:10,1,notification-retry');
 Route::delete('/notifications', [NotificationController::class, 'cancel'])->middleware('throttle:20,1,api-route-29');
 Route::post('/notifications/cancel-token', [NotificationController::class,'cancelToken'])->middleware('throttle:20,1,api-route-30');
 

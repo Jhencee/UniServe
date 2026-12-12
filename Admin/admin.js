@@ -773,15 +773,25 @@ function restoreStaffView(key) {
 let staffNavigationVersion=0;
 // Keep only previously rendered page HTML in this tab, never in browser storage.
 const staffPageSnapshots=new Map();
+function staffHasAuthorizedConfidentialAppointments() {
+  try {
+    const db=loadDB();
+    return (db.appointments||[]).some(appointment=>!appointment.restricted&&isConfidentialService((db.services||[]).find(service=>service.key===(appointment.serviceKey||appointment.service))||{key:appointment.serviceKey||appointment.service}));
+  } catch (_) { return true; }
+}
 function saveStaffPageSnapshot(key,content) {
   if(!['dashboard','queue','appointments','calendar','logbook','transactions','messages','feedback','services','announcements','reports','notifications'].includes(key))return;
   if(!content.cloneNode||content.querySelector('.staff-page-pending, [role="alert"], .err-box'))return;
+  // A snapshot can outlive the assignment or capability that allowed its content to render.
+  // Do not retain staff-page HTML while any confidential appointment is currently authorized.
+  if(staffHasAuthorizedConfidentialAppointments()||content.querySelector('.confidential-appointment-row')){staffPageSnapshots.clear();return;}
   const clone=content.cloneNode(true);
   // An inactive copy must not be mistaken for the active page by renderers.
   clone.querySelectorAll('[id]').forEach(element=>element.removeAttribute('id'));
   staffPageSnapshots.set(key,clone.innerHTML);
 }
 function showStaffPageSnapshot(key) {
+  if(staffHasAuthorizedConfidentialAppointments()){staffPageSnapshots.clear();return false;}
   const html=staffPageSnapshots.get(key);if(!html)return false;
   document.getElementById('content').innerHTML='<div class="staff-page-pending staff-page-snapshot"><span class="staff-refresh-indicator" role="status" aria-label="Previously loaded data is being updated" title="Previously loaded data is being updated">&#8635;</span><div inert>'+html+'</div></div>';
   return true;
@@ -1474,7 +1484,8 @@ function renderApptTable() {
     const linkedQ = r.queueId ? db.queues.find(x => x.id === r.queueId) : null;
     const readiness=appointmentReadiness(db,r);
     const attentionClass=r.restricted?'':r.status==='Requested'?'appointment-awaiting-review':r.status==='Booked'&&readiness.status!=='READY'?'appointment-requirements-attention':'';
-    return `<tr${attentionClass ? ' class="'+attentionClass+'"' : ''}><td class="row-num appointment-select-cell">${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'&&r.date===approvalDate?`<input type="checkbox" class="bulk-appointment" data-id="${escapeHtml(r.id)}" data-revision="${Number(r.revision)}" data-date="${escapeHtml(r.date)}" aria-label="Select appointment ${escapeHtml(r.code)}" onchange="syncAppointmentSelection()">`:i+1}</td>
+    const rowClasses=[attentionClass,!r.restricted&&isConfidentialService((db.services||[]).find(service=>service.key===(r.serviceKey||r.service))||{key:r.serviceKey||r.service})?'confidential-appointment-row':''].filter(Boolean).join(' ');
+    return `<tr${rowClasses ? ' class="'+rowClasses+'"' : ''}><td class="row-num appointment-select-cell">${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'&&r.date===approvalDate?`<input type="checkbox" class="bulk-appointment" data-id="${escapeHtml(r.id)}" data-revision="${Number(r.revision)}" data-date="${escapeHtml(r.date)}" aria-label="Select appointment ${escapeHtml(r.code)}" onchange="syncAppointmentSelection()">`:i+1}</td>
     <td class="mono">${escapeHtml(r.visitId || '—')}${r.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${r.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${r.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}<div class="muted" style="font-size:.68rem;">${escapeHtml(r.code)}</div></td>
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>

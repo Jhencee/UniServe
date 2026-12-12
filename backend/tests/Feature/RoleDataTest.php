@@ -17,21 +17,21 @@ beforeEach(function(){
 afterEach(function(){CarbonImmutable::setTestNow();foreach(['confidential_requests','confidential_cases','queues','staff_users','office_calendar','calendar_audit','system_audit','notification_outbox','shared_appointments','shared_transactions','shared_visitor_log','shared_chats','shared_system_settings','service_catalog'] as $table)Schema::dropIfExists($table);});
 function roleDataHeaders($id){$headers=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];if($id==='super')test()->postJson('/api/password/confirm',['password'=>'RoleFixturePassword42!'],$headers)->assertOk();return $headers;}
 
-it('requires an active edit grant and unlock for confidential appointment editing',function(){
+it('uses capability and permanent assignment for confidential appointment viewing and editing',function(){
  $user=DB::table('staff_users')->where('id','admin')->first();
  $appointment=(object)['id'=>'edit-test','service_key'=>'incident_report','queue_id'=>null,'status'=>'Booked'];
- DB::table('confidential_cases')->insert(['id'=>'appointment:edit-test','code'=>'VIS-EDIT','assigned_admin_id'=>'head']);
+ DB::table('confidential_cases')->insert(['id'=>'appointment:edit-test','code'=>'VIS-EDIT','assigned_admin_id'=>'admin']);
  DB::table('confidential_requests')->insert(['id'=>'edit-grant','case_id'=>'appointment:edit-test','requester_id'=>'admin','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(5)]);
- Cache::put('conf-unlock:admin:appointment:edit-test:view',true,300);
  expect(\App\Support\CaseAccess::canViewAppointment($user,$appointment))->toBeTrue()
+  ->and(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeTrue();
+ DB::table('confidential_cases')->where('id','appointment:edit-test')->update(['assigned_admin_id'=>'head']);
+ expect(\App\Support\CaseAccess::canViewAppointment($user,$appointment))->toBeFalse()
   ->and(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
- DB::table('confidential_requests')->where('id','edit-grant')->update(['scope'=>'edit']);
- expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeTrue();
- Cache::forget('conf-unlock:admin:appointment:edit-test:view');
- expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
- Cache::put('conf-unlock:admin:appointment:edit-test:view',true,300);
- DB::table('confidential_requests')->where('id','edit-grant')->update(['expires_at'=>now()->subMinute()]);
- expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
+ DB::table('confidential_cases')->where('id','appointment:edit-test')->update(['assigned_admin_id'=>'admin']);
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $user=DB::table('staff_users')->where('id','admin')->first();
+ expect(\App\Support\CaseAccess::canViewAppointment($user,$appointment))->toBeFalse()
+  ->and(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
 });
 
 it('identifies locked visitor log cases and reveals details only after Head Admin unlock',function(){
@@ -71,18 +71,17 @@ it('routes access decisions and mail failures to authorized recipients only',fun
  expect(json_encode($super))->not->toContain('VIS-PRIVATE')->not->toContain('owner@gmail.com')->not->toContain('PRIVATE BODY');
 });
 
-it('keeps approved viewers read only while assigned staff can edit unlocked tasks',function(){
+it('denies unassigned viewers despite legacy grants and lets the assigned Admin edit without a record unlock',function(){
  roleAuditAppointment();
  DB::table('staff_users')->insert(['id'=>'viewer','full_name'=>'Viewer','role'=>'ADMIN','password_hash'=>'test','is_active'=>true,'confidential_access'=>true,'confidential_approver'=>false]);
  DB::table('confidential_requests')->insert(['id'=>'view-grant','case_id'=>'private-case','requester_id'=>'viewer','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(5)]);
  Cache::put('conf-unlock:viewer:private-case:view',true,300);
- $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('viewer'))->assertOk()->assertJsonPath('appointment.permissions.editFollowUp',false);
- $record=collect($this->getJson('/api/service-records',roleDataHeaders('viewer'))->assertOk()->json('transactions'))->firstWhere('id','private-case');expect($record['permissions']['editCase'])->toBeFalse();
+ $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('viewer'))->assertForbidden();
+ $record=collect($this->getJson('/api/service-records',roleDataHeaders('viewer'))->assertOk()->json('transactions'))->firstWhere('id','private-case');expect($record['restricted'])->toBeTrue()->and(array_key_exists('permissions',$record))->toBeFalse();
  $task=['text'=>'Unauthorized replacement','dueDate'=>'2026-10-14','completed'=>true,'completionNotes'=>'Completed by assigned staff','revision'=>0];
  $this->patchJson('/api/appointments/private-appt/follow-up-task',$task,roleDataHeaders('viewer'))->assertForbidden();
  $this->patchJson('/api/service-records/private-case',['escalation'=>'Resolved'],roleDataHeaders('viewer'))->assertForbidden();
- $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('viewer'))->assertJsonPath('appointment.followUpTask.text','PRIVATE TASK')->assertJsonPath('appointment.revision',0);
- Cache::put('conf-unlock:admin:private-case:view',true,300);
+ $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('viewer'))->assertForbidden();
  $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertJsonPath('appointment.permissions.editFollowUp',true);
  $this->patchJson('/api/appointments/private-appt/follow-up-task',$task,roleDataHeaders('admin'))->assertOk()->assertJsonPath('appointment.followUpTask.text','Unauthorized replacement');
 });
@@ -135,25 +134,16 @@ it('restricts nested confidential queue data using a safe field list',function()
  }
 });
 
-it('enforces case permissions and unlock expiry on completed confidential appointments',function(){
+it('enforces assignment and capability on completed confidential appointments without record-wide unlocks',function(){
  roleAuditAppointment();
- foreach(['admin','head'] as $user){
-  $record=$this->getJson('/api/appointments',roleDataHeaders($user))->assertOk()->json('appointments.0');expect($record['restricted'])->toBeTrue();
-  foreach(['email','ticketHtml','followUpTask'] as $field)expect(array_key_exists($field,$record))->toBeFalse();
-  $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders($user))->assertForbidden();
-  $this->patchJson('/api/appointments/private-appt/follow-up-task',['text'=>'Updated task','dueDate'=>'2026-10-14','completed'=>false,'revision'=>0],roleDataHeaders($user))->assertForbidden();
- }
- Cache::put('conf-unlock:admin:private-case:view',true,300);
+ $record=$this->getJson('/api/appointments',roleDataHeaders('head'))->assertOk()->json('appointments.0');expect($record['restricted'])->toBeTrue();
+ foreach(['email','ticketHtml','followUpTask'] as $field)expect(array_key_exists($field,$record))->toBeFalse();
+ $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('head'))->assertForbidden();
+ $this->patchJson('/api/appointments/private-appt/follow-up-task',['text'=>'Updated task','dueDate'=>'2026-10-14','completed'=>false,'revision'=>0],roleDataHeaders('head'))->assertForbidden();
  $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertOk()->assertJsonPath('appointment.name','Private Visitor')->assertJsonPath('queue.name','Private Visitor');
- Cache::forget('conf-unlock:admin:private-case:view');
- $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertForbidden();
+ $task=['text'=>'Updated by assigned Admin','dueDate'=>'2026-10-14','completed'=>false,'revision'=>0];
+ $this->patchJson('/api/appointments/private-appt/follow-up-task',$task,roleDataHeaders('admin'))->assertOk()->assertJsonPath('appointment.followUpTask.text','Updated by assigned Admin');
  DB::table('confidential_cases')->where('id','private-case')->update(['assigned_admin_id'=>null]);
- Cache::put('conf-unlock:admin:private-case:view',true,300);
- DB::table('confidential_requests')->insert(['id'=>'audit-grant','case_id'=>'private-case','requester_id'=>'admin','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(5)]);
- $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertOk();
- DB::table('confidential_requests')->where('id','audit-grant')->update(['expires_at'=>now()->subMinute()]);
- $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertForbidden();
- DB::table('confidential_requests')->where('id','audit-grant')->update(['expires_at'=>now()->addMinutes(5),'status'=>'Revoked']);
  $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('admin'))->assertForbidden();
  $this->getJson('/api/appointments/visit/VIS-PRIVATE',['X-Visitor-Token'=>VisitorAccess::token('owner@gmail.com')])->assertOk();
  $this->getJson('/api/appointments/visit/VIS-PRIVATE',roleDataHeaders('super'))->assertForbidden();

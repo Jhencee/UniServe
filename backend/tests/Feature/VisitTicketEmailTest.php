@@ -39,6 +39,12 @@ it('loads the UniServe logo from HTTPS without inline embedding',function(){
  expect($message->getHtmlBody())->toContain('https://oss.uniserve.vercel.app/Landing/uniserve.png')->not->toContain('cid:');
  expect($message->getAttachments())->toHaveCount(0);
 });
+it('sends a readable plain-text alternative with the same content and footer',function(){
+ config(['mail.default'=>'array']);
+ OfficeMail::send('visitor@gmail.com','Appointment update',"Hi Visitor,\n\nYour appointment is confirmed.\n\nService: Student ID\n\nArrival Guidelines\nArrive on time.\nBring your valid ID.\n\nOffice of Student Services");
+ $message=Mail::mailer('array')->getSymfonyTransport()->messages()->last()->getOriginalMessage();
+ expect($message->getTextBody())->toContain('Appointment update','Hi Visitor','Student ID','Arrival Guidelines','• Arrive on time.','• Bring your valid ID.','Office of Student Services')->not->toContain('<html','<li');
+});
 it('uses a readable email brand block with the original UniServe logo',function(){
  $html=OfficeMail::html('Appointment confirmation','Your appointment is confirmed.');
  expect($html)->toContain('Landing/uniserve.png','width="64" height="64"','font-size:12px;line-height:18px','color:#475467','Office of Student Services')->not->toContain('uniserve-outlined');
