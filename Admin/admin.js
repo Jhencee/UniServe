@@ -2740,9 +2740,12 @@ function transactionTypeLabel(value){return ({G2C:'G2C — Government to Citizen
 function artaServiceReadout(a) {
   if (!a) return '<p class="service-processing-empty">No processing requirements configured.</p>';
   // Read-only for Admin; official standards are managed and verified by the Super Admin.
-  const procedures=globalThis.UniServeProcedures?UniServeProcedures.html(a.procedures,{agencyLabel:'Agency:',invalidText:'Procedure steps could not be read. Ask the Super Admin to review this service.'}):'';
-  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Who may avail',a.whoMayAvail||''],['Processing time',artaDurationDisplay(a.processingDuration,a.processingTime,a.processingUnit)],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
-  return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div${value===null?' class="service-editor-procedures"':''}><dt>${escapeHtml(label)}</dt><dd>${value===null?(procedures||'Not specified'):escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
+  // Same layout as the visitor's Service standards: label and value rows, then numbered service steps.
+  const procedures=globalThis.UniServeProcedures?UniServeProcedures.html(a.procedures,{agencyLabel:'Office:',invalidText:'Procedure steps could not be read. Ask the Super Admin to review this service.'}):'';
+  const lines=value=>String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const text=value=>{const items=lines(value);return items.length?items.map(line=>'<p>'+escapeHtml(line)+'</p>').join(''):'<p class="service-procedure-empty">Not specified</p>';};
+  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Who may avail',a.whoMayAvail],['Processing time',artaDurationDisplay(a.processingDuration,a.processingTime,a.processingUnit)],['Fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
+  return `<dl class="service-standards-facts service-editor-standards">${rows.map(([label,value])=>`<div><dt>${escapeHtml(label)}</dt><dd>${text(value)}</dd></div>`).join('')}</dl><h5 class="service-standards-subheading">Service steps</h5>${procedures||'<p class="service-procedure-empty">Not specified</p>'}`;
 }
 let svcEditing = null;
 let serviceConfidentialityPermissionFresh = false;
