@@ -717,7 +717,9 @@ function checkPortalHours() {
   if(visitorHubOpen)return;
   if (sessionStorage.getItem('oss_activeAppointmentId')) { refreshAppointmentPass(); return; }
   if (myActiveQueueId) { renderQueueTicket(); return; }
-  navigateVisitor(visitorView);
+  // Re-render the same page after an open/closed change; keep the service a visitor had opened
+  // on Requirements & Forms instead of sending them back to the service list.
+  navigateVisitor(visitorView, visitorView==='documents'?documentsServiceKey:'');
 }
 setInterval(checkPortalHours, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPortalHours(); });
