@@ -21,31 +21,34 @@ class AuditController extends Controller
     public function index(Request $request)
     {
         StaffAuth::user($request,'SUPER_ADMIN');
-        $data = $request->validate(['q'=>['nullable','string','max:100'],'category'=>['nullable','string','max:50'],'actor'=>['nullable','string','max:100'],
+        $data = $request->validate(['q'=>['nullable','string','max:100'],'category'=>['nullable','string','max:50'],'actor'=>['nullable','string','max:100'], 'role'=>['nullable','in:ADMIN,SUPER_ADMIN'],
             'from'=>['nullable','date_format:Y-m-d'],'to'=>['nullable','date_format:Y-m-d'],'page'=>['nullable','integer','min:1'],
             'review'=>['nullable','in:failed,structure'],'review_from'=>['nullable','date'],'review_to'=>['nullable','date'],
             'review_ids'=>['sometimes','array','max:30'],'review_ids.*'=>['string','max:80'],'review_locate'=>['sometimes','boolean']]);
-        $query = DB::table('system_audit')->orderByDesc('created_at')->orderByDesc('id');
+        $query = DB::table('system_audit as a')->leftJoin('staff_users as staff','staff.id','=','a.actor_id')
+            ->select('a.*')->selectRaw('COALESCE(a.actor_role, staff.role) AS resolved_actor_role')
+            ->orderByDesc('a.created_at')->orderByDesc('a.id');
         // Retain raw old synchronization checks in storage; they are not new business actions.
-        $query->whereNotIn('action',['Imported 0 legacy browser records','POST api/import-browser']);
+        $query->whereNotIn('a.action',['Imported 0 legacy browser records','POST api/import-browser']);
         $allRecords=clone $query;
         if (!empty($data['review'])) {
             $until=isset($data['review_to'])?\Carbon\CarbonImmutable::parse($data['review_to'])->utc():now()->toImmutable();
-            $query->where('created_at','<=',$until);
+            $query->where('a.created_at','<=',$until);
             if ($data['review']==='failed') {
                 $since=isset($data['review_from'])?\Carbon\CarbonImmutable::parse($data['review_from'])->utc():$until->subDay();
-                $query->where('source','server')->where('created_at','>=',$since)
-                    ->where(fn($q)=>$q->where('action','like','%failed%')->orWhere('action','Access denied')->orWhere('action','like','%blocked%'));
+                $query->where('a.source','server')->where('a.created_at','>=',$since)
+                    ->where(fn($q)=>$q->where('a.action','like','%failed%')->orWhere('a.action','Access denied')->orWhere('a.action','like','%blocked%'));
             } else {
                 $ids=DB::table('system_audit')->where('created_at','<=',$until)->orderByDesc('created_at')->orderByDesc('id')->limit(1000)->get(['id','changes'])
                     ->filter(fn($entry)=>!is_array(json_decode($entry->changes,true)))->pluck('id')->all();
-                $query->whereIn('id',$ids);
+                $query->whereIn('a.id',$ids);
             }
         }
-        if (!empty($data['category'])) $query->where('category',$data['category']);
-        if (!empty($data['actor'])) $query->where('actor_name','like','%'.addcslashes(trim($data['actor']),'\\%_').'%');
-        if (!empty($data['from'])) $query->where('created_at','>=',\Carbon\CarbonImmutable::parse($data['from'],'Asia/Manila')->utc());
-        if (!empty($data['to'])) $query->where('created_at','<',\Carbon\CarbonImmutable::parse($data['to'],'Asia/Manila')->addDay()->utc());
+        if (!empty($data['category'])) $query->where('a.category',$data['category']);
+        if (!empty($data['actor'])) $query->where('a.actor_id',$data['actor']);
+        if (!empty($data['role'])) $query->whereRaw('COALESCE(a.actor_role, staff.role) = ?',[$data['role']]);
+        if (!empty($data['from'])) $query->where('a.created_at','>=',\Carbon\CarbonImmutable::parse($data['from'],'Asia/Manila')->utc());
+        if (!empty($data['to'])) $query->where('a.created_at','<',\Carbon\CarbonImmutable::parse($data['to'],'Asia/Manila')->addDay()->utc());
         // Same behavior as the portal list search: trimmed, case-insensitive, partial, and every word must match one of
         // the visible fields. Text is matched literally (% and _ are not wildcards) through bound parameters.
         if (!empty($data['q'])) {
@@ -53,19 +56,31 @@ class AuditController extends Controller
                 $like = '%'.addcslashes($term, '\\%_').'%';
                 $legacy = self::legacyActionPatterns($term);
                 $query->where(function ($q) use ($like, $legacy) {
-                    $q->where('action', 'like', $like)->orWhere('target', 'like', $like)->orWhere('actor_name', 'like', $like);
-                    foreach ($legacy as $pattern) $q->orWhere('action', 'like', $pattern);
+                    $q->where('a.action', 'like', $like)->orWhere('a.target', 'like', $like)->orWhere('a.actor_name', 'like', $like)
+                        ->orWhere('a.actor_id','like',$like)->orWhere('a.actor_email','like',$like)->orWhere('staff.email','like',$like)
+                        ->orWhereRaw('COALESCE(a.actor_role, staff.role) LIKE ?',[$like])->orWhere('a.changes','like',$like);
+                    foreach ($legacy as $pattern) $q->orWhere('a.action', 'like', $pattern);
                 });
             }
         }
-        if (!empty($data['review']) && isset($data['review_ids'])) $query->whereIn('id',$data['review_ids']);
-        $page = $query->paginate(30); $page->getCollection()->transform(function($row){$changes=json_decode($row->changes,true);$row->changes=is_array($changes)?$changes:[];return $row;});
+        if (!empty($data['review']) && isset($data['review_ids'])) $query->whereIn('a.id',$data['review_ids']);
+        $page = $query->paginate(30); $page->getCollection()->transform(function($row){$changes=json_decode($row->changes,true);$row->changes=is_array($changes)?$changes:[];$row->actor_role=$row->resolved_actor_role;unset($row->resolved_actor_role);return $row;});
         $response=$page->toArray();
+        $counts=DB::table('system_audit')->select('actor_id')->selectRaw('COUNT(*) AS activity_count')->whereNotNull('actor_id')
+            ->whereNotIn('action',['Imported 0 legacy browser records','POST api/import-browser'])->groupBy('actor_id');
+        $response['actors']=DB::table('staff_users as staff')->leftJoinSub($counts,'audit_counts',fn($join)=>$join->on('audit_counts.actor_id','=','staff.id'))
+            ->whereIn('staff.role',['ADMIN','SUPER_ADMIN'])->orderBy('staff.full_name')->get(['staff.id','staff.full_name as name','staff.email','staff.role','audit_counts.activity_count'])
+            ->map(fn($user)=>['id'=>$user->id,'name'=>$user->name,'email'=>$user->email,'role'=>$user->role,'activityCount'=>(int)($user->activity_count??0),'currentAccount'=>true])->values();
+        $knownIds=DB::table('staff_users')->pluck('id')->all();
+        $historical=DB::table('system_audit')->whereNotNull('actor_id')->whereNotIn('action',['Imported 0 legacy browser records','POST api/import-browser'])->when($knownIds,fn($q)=>$q->whereNotIn('actor_id',$knownIds))
+            ->select('actor_id')->selectRaw('MAX(actor_name) AS name, MAX(actor_email) AS email, MAX(actor_role) AS role, COUNT(*) AS activity_count')
+            ->groupBy('actor_id')->get()->map(fn($user)=>['id'=>$user->actor_id,'name'=>$user->name,'email'=>$user->email,'role'=>$user->role,'activityCount'=>(int)$user->activity_count,'currentAccount'=>false]);
+        $response['actors']=$response['actors']->concat($historical)->values();
         if (!empty($data['review'])) {
             $response['reviewScope']=['kind'=>$data['review'],'from'=>$data['review']==='failed'?$since->toIso8601String():null,'to'=>$until->toIso8601String()];
             if (!empty($data['review_locate'])) {
                 $first=(clone $query)->first();
-                $response['reviewScope']['page']=$first?intdiv((clone $allRecords)->where(fn($q)=>$q->where('created_at','>',$first->created_at)->orWhere(fn($q)=>$q->where('created_at',$first->created_at)->where('id','>',$first->id)))->count(),30)+1:null;
+                $response['reviewScope']['page']=$first?intdiv((clone $allRecords)->where(fn($q)=>$q->where('a.created_at','>',$first->created_at)->orWhere(fn($q)=>$q->where('a.created_at',$first->created_at)->where('a.id','>',$first->id)))->count(),30)+1:null;
             }
         }
         return response()->json($response);

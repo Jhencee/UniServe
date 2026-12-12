@@ -32,7 +32,7 @@ class RecordSystemAudit
         if(in_array($request->method(), ['GET','HEAD','OPTIONS']) || $request->is('api/audit*','api/realtime/*','api/chats/*/read') || $request->attributes->get('system_audit_recorded'))return $response;
         if($request->is('api/session/activity'))return $response;
         $body = json_decode($response->getContent(), true) ?? [];
-        if ($request->is('api/login') && isset($body['user'])) $actor = (object) ['id'=>$body['user']['id'], 'full_name'=>$body['user']['fullName']];
+        if ($request->is('api/login') && isset($body['user'])) $actor = (object) ['id'=>$body['user']['id'], 'full_name'=>$body['user']['fullName'], 'email'=>$body['user']['email']??null, 'role'=>$body['user']['role']??null];
         if ($request->is('api/password') && !$actor) {
             $actor = \App\Support\StaffAuth::findForSignIn((string) ($request->input('email') ?? $request->input('username') ?? ''));
         }
