@@ -259,7 +259,9 @@
     modalSelectObserver.observe(overlay,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','required','hidden','data-loading','aria-invalid']});
     for(const element of document.body.children){if(element===overlay||['SCRIPT','STYLE','LINK'].includes(element.tagName)||element.hasAttribute('aria-live')||element.id==='toastContainer')continue;inertBackground.set(element,element.inert);element.inert=true;}
     const dismiss=()=>{if(overlay.dataset.busy!=='true')closeUnifiedModal();};
-    overlay.querySelector('.close-x').onclick=dismiss;overlay.onclick=e=>{if(e.target===overlay)dismiss();};
+    // A text selection dragged out of a field ends with a click on the backdrop; only a press that starts there closes the dialog.
+    let pressStartedOnBackdrop=false;overlay.addEventListener('pointerdown',e=>{pressStartedOnBackdrop=e.target===overlay;});
+    overlay.querySelector('.close-x').onclick=dismiss;overlay.onclick=e=>{const started=pressStartedOnBackdrop;pressStartedOnBackdrop=false;if(e.target===overlay&&started)dismiss();};
     visibleButtons.forEach(({button,index:i})=>{overlay.querySelector(`[data-modal-action="${i}"]`).onclick=async event=>{
       if(overlay.dataset.busy==='true')return;overlay.dataset.busy='true';
       const controls=[...overlay.querySelectorAll('.modal-foot button,.close-x')];controls.forEach(b=>b.disabled=true);

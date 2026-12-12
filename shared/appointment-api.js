@@ -294,7 +294,7 @@
     const originalCalendar=renderCalendar;
     renderCalendar=async function(){try{cache(await request('/appointments?metadata=1'));if(state_view==='calendar')originalCalendar();}catch(e){if(state_view==='calendar')toast(escapeHtml(e.message),'err');}};
     const originalServices=renderServicesManage;
-    renderServicesManage=async function(){try{await services(true);if(state_view==='services')originalServices();}catch(e){if(state_view==='services')toast(escapeHtml(e.message),'err');}};
+    renderServicesManage=async function(){const editorOpens=typeof svcEditorOpenCount==='number'?svcEditorOpenCount:0;try{await services(true);if(state_view==='services'&&editorOpens===(typeof svcEditorOpenCount==='number'?svcEditorOpenCount:0))originalServices();}catch(e){if(state_view==='services')toast(escapeHtml(e.message),'err');}};
     let recordRefreshPromise=null;
     async function records() {
       if(recordRefreshPromise)return recordRefreshPromise;

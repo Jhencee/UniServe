@@ -261,7 +261,11 @@ async function openArtaService(index) {
  // Procedure fields are single-line inputs, which drop line breaks from older multi-line text; compare
  // what the field can actually hold so an untouched legacy procedure is not treated as edited.
  const sameProcedureText=(left,right)=>String(left||'').replace(/[\r\n]/g,'')===String(right||'').replace(/[\r\n]/g,'');
- let procedureRows=procedureState.steps.map(step=>({...step,expanded:false}));
+ const draftKey='uniserve_arta_service_draft:'+(currentUser?.id||'')+':'+service.key,draftBase=JSON.stringify(a);
+ let serviceDraft=null;try{serviceDraft=JSON.parse(sessionStorage.getItem(draftKey)||'null');}catch(_){}
+ if(serviceDraft&&(serviceDraft.base!==draftBase||!serviceDraft.fields||!Array.isArray(serviceDraft.procedures))){serviceDraft=null;try{sessionStorage.removeItem(draftKey);}catch(_){}}
+ const clearServiceDraft=()=>{try{sessionStorage.removeItem(draftKey);}catch(_){}};
+ let procedureRows=serviceDraft?serviceDraft.procedures.map(step=>({clientAction:String(step.clientAction||''),procedure:String(step.procedure||''),personnel:String(step.personnel||''),durationComponents:Object.fromEntries(['workingDays','hours','minutes'].map(key=>[key,Number(step.durationComponents?.[key]||0)])),expanded:true})):procedureState.steps.map(step=>({...step,expanded:false}));
  const initialProcessingDuration=normalizeArtaDuration(a.processingDuration,a.processingTime,a.processingUnit)||{workingDays:0,hours:0,minutes:0};
  const select=(id,values,current)=>'<select id="'+id+'"><option value="">Select</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'"'+(value===current?' selected':'')+'>'+escapeHtml(value==='Working Days'?'Working days':value)+'</option>').join('')+'</select>';
  const actionField=(index,kind,label,value,maxLength,required=false)=>{
@@ -323,7 +327,7 @@ async function openArtaService(index) {
   '<div class="field arta-verification arta-standards-confirmation" hidden><label class="calendar-check arta-confirmation-check"><input id="artaStandardsVerified" type="checkbox" '+(initialConfirmation?'checked':'')+' disabled aria-describedby="artaStandardsConfirmationHint"> <span>I confirm these standards match the approved Citizen&#39;s Charter.</span></label><p class="field-hint arta-confirmation-hint" id="artaStandardsConfirmationHint">Complete all required service standards to enable confirmation.</p></div>',
   '</form>'
  ].join(''); openModal('<span class="arta-service-modal-heading"><span>Edit Service Standards</span><small>'+escapeHtml(service.label)+'</small></span>',body,[
-  {label:'Cancel',cls:'btn-arta-outline',action:closeModal},
+  {label:'Cancel',cls:'btn-arta-outline',action:()=>{clearServiceDraft();closeModal();}},
   {label:'Save Changes',cls:'btn-primary',action:async()=>{
    const form=document.querySelector('#activeModal .arta-service-form');
    if(!form)return;
@@ -396,7 +400,7 @@ async function openArtaService(index) {
    }
    const saveMessage=result.verified===true?'Service standards saved and verified.':result.localMock===true?'Draft saved for local testing; standards remain unverified.':'Draft saved; standards remain unverified.';
    const finalMessage=(result.limitComparison==='exceeds_statutory_limit'?saveMessage+' The verified Charter period exceeds the statutory working-day limit.':result.limitComparison==='requires_authoritative_review'?saveMessage+' Compound duration was recorded, but statutory comparison and deadline calculation need an officially confirmed counting rule.':result.limitComparison==='requires_policy_confirmation'?saveMessage+' Statutory limit comparison for this unit still needs policy verification.':saveMessage)+(extensionConfigurationSkipped?' Incomplete extension changes were not saved.':'');
-   closeModal();await renderArtaServices();toast(finalMessage,'ok');
+   clearServiceDraft();closeModal();await renderArtaServices();toast(finalMessage,'ok');
   }}
  ]);
  const modal=document.querySelector('#activeModal .modal');
@@ -533,7 +537,24 @@ async function openArtaService(index) {
   form.addEventListener('change',invalidateStandardsConfirmation);
  const extensionStatusField=form.querySelector('#artaExtensionStatus'),extensionDetails=form.querySelector('#artaExtensionDetails'),extensionNoticeField=form.querySelector('#artaExtensionNoticeField');
  const updateExtensionDetails=()=>{const status=extensionStatusField.value,recorded=status!=='not_configured',eligible=status==='eligible';extensionDetails.hidden=!recorded;extensionNoticeField.hidden=!eligible;extensionDetails.querySelectorAll('input').forEach(input=>input.required=recorded);form.querySelector('#artaExtensionNotice').required=eligible;};
-  extensionStatusField.addEventListener('change',updateExtensionDetails);updateExtensionDetails();reevaluateStandardsConfirmation();
+  extensionStatusField.addEventListener('change',updateExtensionDetails);updateExtensionDetails();
+  // Unsaved edits are kept for this browser tab so an interrupted edit can be continued. The confirmation
+  // box is never restored: verification stays an explicit action.
+  const draftFields=()=>[...form.querySelectorAll('input[id],select[id],textarea[id]')].filter(field=>field.id!=='artaStandardsVerified'&&!field.closest('.arta-procedure-row')&&field.type!=='file');
+  if(serviceDraft){
+   const stepText=step=>[step.clientAction,step.procedure,step.personnel].map(value=>String(value||'').replace(/[\r\n]/g,'')).join('|')+'|'+['workingDays','hours','minutes'].map(key=>Number(step.durationComponents?.[key]||0)).join(',');
+   let restored=serviceDraft.procedures.length!==procedureState.steps.length||serviceDraft.procedures.some((step,index)=>stepText(step)!==stepText(procedureState.steps[index]));
+   draftFields().forEach(field=>{if(!Object.prototype.hasOwnProperty.call(serviceDraft.fields,field.id))return;const saved=serviceDraft.fields[field.id];if(field.type==='checkbox'||field.type==='radio'){if(field.checked!==Boolean(saved)){field.checked=Boolean(saved);restored=true;field.dispatchEvent(new Event('change',{bubbles:true}));}}else if(field.value!==String(saved)){field.value=String(saved);restored=true;field.dispatchEvent(new Event('change',{bubbles:true}));}});
+   if(!restored){clearServiceDraft();serviceDraft=null;}
+  }
+  if(serviceDraft){
+   verification.checked=false;
+   content?.insertAdjacentHTML('afterbegin','<p class="field-hint arta-draft-notice" role="status">Unsaved changes restored. <button type="button" class="btn btn-ghost btn-sm" data-discard-draft>Discard</button></p>');
+   content?.querySelector('[data-discard-draft]')?.addEventListener('click',()=>{clearServiceDraft();closeModal();openArtaService(index);});
+  }
+  const saveServiceDraft=()=>{if(!form.isConnected)return;try{sessionStorage.setItem(draftKey,JSON.stringify({base:draftBase,fields:Object.fromEntries(draftFields().map(field=>[field.id,field.type==='checkbox'||field.type==='radio'?field.checked:field.value])),procedures:readProcedureRows().map(({expanded,...step})=>step)}));}catch(_){}};
+  form.addEventListener('input',saveServiceDraft);form.addEventListener('change',saveServiceDraft);form.addEventListener('click',event=>{if(event.target.closest('[data-add-procedure],[data-remove-procedure]'))saveServiceDraft();});
+  reevaluateStandardsConfirmation();
 }
 
 async function openArtaCalendar(restoredDraft=null) {

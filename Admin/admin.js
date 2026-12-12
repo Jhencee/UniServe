@@ -2639,6 +2639,7 @@ function hasActiveServiceAppointments(db,key) {
 }
 function renderSvcManageGrid() {
   const db = loadDB(), grid = document.getElementById('svcManageGrid');
+  if (!grid) return;
   if (!db.services.length) { grid.innerHTML = `<div class="helper-empty">${icon('folder', 30)}<p>No services yet. Create one to get started.</p></div>`; return; }
   const services=db.services.filter(service=>UniServeUX.matchesSearch([service.label,service.desc],svcManageSearch));
   if(!services.length){grid.innerHTML='<div class="helper-empty service-catalog-empty"><p>No matching services.</p></div>';return;}
@@ -2748,6 +2749,29 @@ function artaServiceReadout(a) {
   return `<dl class="service-standards-facts service-editor-standards">${rows.map(([label,value])=>`<div><dt>${escapeHtml(label)}</dt><dd>${text(value)}</dd></div>`).join('')}</dl><h5 class="service-standards-subheading">Service steps</h5>${procedures||'<p class="service-procedure-empty">Not specified</p>'}`;
 }
 let svcEditing = null;
+let svcEditorOpenCount = 0;
+// Unsaved editor text is kept for this browser tab, so an interrupted edit can be continued. Attachments are not kept.
+const SERVICE_DRAFT_FIELDS=['mSvcLabel','mSvcDesc','mSvcNotice','mSvcWalkinReq','mSvcAppointmentReq'];
+function serviceDraftKey(key){return 'uniserve_service_draft:'+(currentUser?.id||'')+':'+(key||'new');}
+function clearServiceDraft(key){try{sessionStorage.removeItem(serviceDraftKey(key));}catch(_){}}
+function saveServiceDraft(){
+  const form=document.getElementById('serviceEditorForm');if(!form)return;
+  const fields=Object.fromEntries(SERVICE_DRAFT_FIELDS.map(id=>[id,document.getElementById(id)?.value??'']));
+  fields.icon=form.querySelector('input[name="mSvcIcon"]:checked')?.value||'';
+  try{sessionStorage.setItem(serviceDraftKey(svcEditing?.key),JSON.stringify({fields,savedAt:Date.now()}));}catch(_){}
+}
+function restoreServiceDraft(){
+  const form=document.getElementById('serviceEditorForm');if(!form)return;
+  let draft=null;try{draft=JSON.parse(sessionStorage.getItem(serviceDraftKey(svcEditing?.key))||'null');}catch(_){}
+  const fields=draft?.fields;if(!fields||typeof fields!=='object')return;
+  let changed=false;
+  for(const id of SERVICE_DRAFT_FIELDS){const field=document.getElementById(id);if(field&&typeof fields[id]==='string'&&field.value!==fields[id]){field.value=fields[id];changed=true;}}
+  const iconInput=fields.icon?[...form.querySelectorAll('input[name="mSvcIcon"]')].find(input=>input.value===fields.icon):null;
+  if(iconInput&&!iconInput.checked){iconInput.checked=true;iconInput.dispatchEvent(new Event('change',{bubbles:true}));changed=true;}
+  if(!changed){clearServiceDraft(svcEditing?.key);return;}
+  form.insertAdjacentHTML('afterbegin','<p class="field-hint service-draft-notice" role="status">Unsaved changes restored. <button type="button" class="btn btn-ghost btn-sm" onclick="discardServiceDraft()">Discard</button></p>');
+}
+function discardServiceDraft(){clearServiceDraft(svcEditing?.key);const editing=svcEditing;renderServiceEditor();if(!editing)svcEditing=null;}
 let serviceConfidentialityPermissionFresh = false;
 async function refreshServiceConfidentialityPermission() {
   serviceConfidentialityPermissionFresh = false;
@@ -2782,7 +2806,9 @@ async function openServiceForm(key) {
     }catch(error){toast(escapeHtml(error.message||'Could not load the service. Please try again.'),'err');return;}
   }
   svcEditing=editing;svcFormTemplates=(editing?.templates||[]).map(file=>({...file}));svcFormExamples=(editing?.examples||[]).map(file=>({...file}));
+  svcEditorOpenCount++;
   renderServiceEditor();
+  restoreServiceDraft();
 }
 function renderServiceEditor() {
   const content=document.getElementById('content');if(!content)return;
@@ -2797,8 +2823,10 @@ function renderServiceEditor() {
     </form></div></div>`;
   for(const id of ['mSvcWalkinReq','mSvcAppointmentReq']){const field=document.getElementById(id);field.addEventListener('input',event=>numberServiceRequirements(event.currentTarget,event));field.addEventListener('blur',event=>compactServiceRequirements(event.currentTarget));}
   renderSvcTplList();renderServiceExamples();
+  const editorForm=document.getElementById('serviceEditorForm');
+  editorForm.addEventListener('input',saveServiceDraft);editorForm.addEventListener('change',saveServiceDraft);
 }
-function cancelServiceEditor(){svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();}
+function cancelServiceEditor(){clearServiceDraft(svcEditing?.key);svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();}
 async function saveServiceForm() {
   const editing=svcEditing,key=editing?.key||'',label=document.getElementById('mSvcLabel').value.trim();
   if(!label){toast('Service name is required.','err');document.getElementById('mSvcLabel').focus();return;}
@@ -2812,6 +2840,7 @@ async function saveServiceForm() {
   const saveButton=document.querySelector('.service-editor-actions button[type="submit"]'),restoreSaveButton=saveButton?UniServeUX.setButtonLoading(saveButton,'Saving…'):()=>{};
   try{await SharedAppointments.request('/services/'+encodeURIComponent(serviceKey),'PUT',{label,desc,announcement,requirements:reqs,walkinRequirements,appointmentRequirements,icon:iconVal,templates:svcFormTemplates,examples:svcFormExamples,...(canChangePrivacy?{confidential}:{})});saveDB(db2);}
   catch(error){if(saveButton?.isConnected)restoreSaveButton();toast(escapeHtml(error.message),'err');return;}
+  clearServiceDraft(key);
   svcEditing=null;svcFormTemplates=[];svcFormExamples=[];renderServicesManage();renderSidebar();toast(editing?'Service updated.':'Service created.','ok');
 }
 async function deleteService(key) {
