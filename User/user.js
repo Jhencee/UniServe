@@ -757,7 +757,7 @@ function renderHubOfficeNotice() {
   if (!notice) return;
   notice.hidden = false;
   const state=OfficeCalendar.status(), officers=OfficeCalendar.dutyOfficers();
-  notice.innerHTML = `<div class="visitor-office-status"><span class="visitor-office-status-label">Office status</span><strong class="visitor-office-state">${state.open?'Open':state.lunch?'On Break':'Closed'}</strong>${state.open?'':`<span class="visitor-office-next">Next opening: ${escapeHtml(state.nextLabel)}</span>`}</div><div class="visitor-office-duty"><span class="visitor-office-duty-label">Personnel on duty</span>${officers.length?`<ol>${officers.map(name=>`<li>${escapeHtml(name)}</li>`).join('')}</ol>`:'<span>Not assigned</span>'}</div>`;
+  notice.innerHTML = `<div class="visitor-office-status"><span class="visitor-office-status-label">Office status</span><strong class="visitor-office-state">${state.open?'Open':state.lunch?'On Break':'Closed'}</strong>${state.open?'':`<span class="visitor-office-next">Next opening: ${escapeHtml(state.nextLabel)}</span>`}</div>${state.open||state.lunch?`<div class="visitor-office-duty"><span class="visitor-office-duty-label">Personnel on duty</span>${officers.length?`<ol>${officers.map(name=>`<li>${escapeHtml(name)}</li>`).join('')}</ol>`:'<span>Not assigned</span>'}</div>`:''}`;
 }
 function updateVisitorBackButton() {
   const button=document.querySelector('#visitorSectionBar button');
