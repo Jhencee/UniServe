@@ -77,7 +77,6 @@
     if(role==='admin'){
      const activityGrid=document.getElementById('adminServiceActivityGrid'),qualityGrid=document.getElementById('adminServiceQualityGrid');
      activityGrid?.querySelectorAll('.arta-admin-performance-injected').forEach(element=>element.remove());qualityGrid?.querySelectorAll('.arta-admin-performance-injected,.arta-admin-performance-error').forEach(element=>element.remove());
-     if(activityGrid)activityGrid.insertAdjacentHTML('afterbegin',card('Workload','Transaction volume',workloadChart,'arta-admin-performance-injected',true));
      if(qualityGrid&&requestScope==='performance')qualityGrid.insertAdjacentHTML('afterbegin',card('Processing performance','Deadline timeliness under the applicable policy',processing,'arta-admin-performance-injected arta-admin-processing-card',true)+card('Service performance','Completed transactions within and beyond applicable deadline',performance,'arta-admin-performance-injected arta-admin-service-card',true));
     }
    panel.classList.toggle('arta-super-dashboard',role==='super');

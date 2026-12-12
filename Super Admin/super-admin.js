@@ -562,11 +562,7 @@ function renderDashboard() {
       card('Activity over time','Daily actions &middot; Last 14 days',activityChart(),'','super-activity-chart-card')+
       '<section id="artaCurrentDeadlines" class="card arta-current-deadlines" aria-label="Current deadlines" aria-live="polite"><div class="card-head"><div><h3>Current deadlines</h3></div></div><div class="card-pad"><p class="field-hint" role="status">Loading current deadlines</p></div></section>'+
       card('Sign-ins and blocked access','Last 14 days',outcomes.some(r=>r.count)?dashboardBarChart(outcomes,'Successful sign-ins, failed sign-ins and denied access'):emptyChart('No sign-in or access events recorded.'))+
-      card('Staff roles','Current accounts',users.length?superComparisonChart(roleNames,roleSeries,'stacked','Staff accounts by role'):emptyChart('No staff accounts available.'))+
       card('Confidential access','Active service administrators',admins.length?dashboardChart(chartRows(access),'donut','Active service administrators by confidential access',['var(--super-chart-1)','var(--super-chart-2)','var(--super-chart-3)']):emptyChart('No active service administrators.'))+
-      card('Configuration and account changes','Previous 7 days and latest 7 days',(settings.length||entries.some(e=>(e.category||inferCategory(e.action))==='Accounts'))?superComparisonChart(['Previous 7 days','Latest 7 days'],[{label:'Settings',values:settingsByWeek.map(row=>row.count)},{label:'Accounts',values:[dates.slice(0,7),dates.slice(7)].map(days=>entries.filter(e=>days.includes(reportDateKey(e.ts))&&(e.category||inferCategory(e.action))==='Accounts').length)}],'grouped','Settings and account changes by week'):emptyChart('No configuration or account changes recorded.'))+
-      card('Actions by category','Recorded actions &middot; Last 14 days',categorySummary.length?dashboardBarChart(categorySummary,'Audit events by category'):emptyChart())+
-      card('When activity happens','Weekday and hour &middot; Philippine time &middot; Last 14 days',entries.length?superActivityHeatmap(entries):emptyChart())+
     '</div></section>'+
     '<section class="dash-section super-service-insights" id="superServiceInsights" aria-label="Transaction, ARTA compliance, and service evaluation insights"><div id="artaPerformanceSlot"></div></section></div>';
   const overview=document.querySelector('.system-overview');
