@@ -673,7 +673,9 @@ class PersonnelAssignmentController extends Controller {
   $timing=$this->transactionTiming($r,$kind,$id)->getData(true)['artaTiming'];
    $requirementsSnapshot=$s['data']['requirementsSnapshot']??null;
    $requirementsCount=is_array($requirementsSnapshot)&&is_array($requirementsSnapshot['requirements']??null)?count($requirementsSnapshot['requirements']):null;
-   return response()->json(['revision'=>(int)($row->receipt_evidence_revision??0),'history'=>$payload['history'],'legacyPending'=>$pending,'conflicts'=>$conflicts,'needsReview'=>$needsReview,'transferRevision'=>(int)($s['data']['transferRevision']??0),'serviceKey'=>$s['serviceKey'],'paymentRequirement'=>$s['snapshot']['paymentRequirement']??'unverified','requirementsCount'=>$requirementsCount,'artaTiming'=>$timing])->header('Cache-Control','no-store, private');
+   $paymentRequirement=($s['snapshot']['serviceKey']??null)===$s['serviceKey']?($s['snapshot']['paymentRequirement']??'unverified'):'unverified';
+   $paymentState=$paymentRequirement==='required'?\App\Support\PaymentReceiptEvidence::state($s['key'],$s['serviceKey'],$s['data']):['status'=>$paymentRequirement==='not_required'?'not_required':'unverified','receivedAt'=>null];
+   return response()->json(['revision'=>(int)($row->receipt_evidence_revision??0),'history'=>$payload['history'],'legacyPending'=>$pending,'conflicts'=>$conflicts,'needsReview'=>$needsReview,'transferRevision'=>(int)($s['data']['transferRevision']??0),'serviceKey'=>$s['serviceKey'],'paymentRequirement'=>$paymentRequirement,'paymentStatus'=>$paymentState['status'],'paymentReceivedAt'=>$paymentState['receivedAt'],'requirementsCount'=>$requirementsCount,'artaTiming'=>$timing])->header('Cache-Control','no-store, private');
  }
  public function reconcileEvidence(Request $r,string $kind,string $id){
   $actor=StaffAuth::user($r,'ADMIN');$d=$r->validate(['revision'=>'required|integer|min:0']);
@@ -734,8 +736,35 @@ class PersonnelAssignmentController extends Controller {
    $auditChanges=[['field'=>'Event time','from'=>'','to'=>$eventAt->toIso8601String()]];if(isset($d['correctionOf']))$auditChanges[]=['field'=>'Corrects evidence index','from'=>'','to'=>(string)$d['correctionOf']];
     $auditAction=match($d['kind']){'payment'=>'Recorded payment evidence','acceptance'=>'Recorded acceptance for a service with no documentary requirements',default=>'Recorded complete requirements receipt'};
     SystemAudit::record($actor,'Transactions',$auditAction,$reference,$auditChanges);
-   return ['saved'=>true,'revision'=>$d['revision']+1];
-  });return response()->json($result);
+   $emailQueued=false;
+   if($d['kind']==='payment'&&!isset($d['correctionOf']))$emailQueued=$this->queuePaymentReceiptConfirmation($s,$data,$d['kind'],$transferRevision);
+   return ['saved'=>true,'revision'=>$d['revision']+1,'emailQueued'=>$emailQueued];
+  });
+  if($result['emailQueued']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))try{\App\Jobs\DeliverAppointmentNotifications::dispatch();}catch(\Throwable $e){report($e);}
+  return response()->json($result);
+ }
+ private function queuePaymentReceiptConfirmation(array $s,array $data,string $kind,int $transferRevision): bool {
+  $email=strtolower(trim((string)($data['email']??'')));
+  if(!filter_var($email,FILTER_VALIDATE_EMAIL))return false;
+  $appointment=null;
+  $appointmentId=$data['appointmentId']??(str_starts_with($s['key'],'appointment:')?substr($s['key'],12):null);
+  if($appointmentId){
+   $row=DB::table('shared_appointments')->where('id',$appointmentId)->first();
+   if($row){$appointment=json_decode(Crypt::decryptString($row->payload),true);$email=strtolower(trim((string)($appointment['email']??$email)));}
+  }
+  if(!filter_var($email,FILTER_VALIDATE_EMAIL))return false;
+  $reference=$appointment['visitId']??$appointment['requestReference']??$appointment['code']??$data['visitId']??$data['code']??$s['reference'];
+  $appointmentDetails='';
+  if(is_array($appointment)&&!empty($appointment['date'])&&!empty($appointment['time'])){
+   try{$scheduled=\Carbon\CarbonImmutable::parse($appointment['date'].' '.$appointment['time'],'Asia/Manila');$appointmentDetails="\nAppointment date: ".$scheduled->format('M j, Y')."\nAppointment time: ".$scheduled->format('g:i A');}catch(\Throwable){}
+  }
+  $name=trim((string)($appointment['name']??$data['name']??'Visitor'));
+  $service=$appointment['service']??$s['service']??$data['service']??'the requested service';
+  $body='Hi '.$name.",\n\nOSS has received and recorded your payment for ".$service.".\n".$appointmentDetails."\nReference: ".$reference."\n\nOffice of Student Services";
+  $key=hash('sha256','payment-receipt-confirmed|'.$s['key'].'|'.$s['serviceKey'].'|'.$transferRevision);
+  return (bool)DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($email,'Payment received and recorded',$body)+[
+   'visit_id'=>$reference,'scheduled_at'=>now(),'send_at'=>now(),'kind'=>'payment-receipt-confirmed','dedup_key'=>$key,'actor_id'=>'system','created_at'=>now(),'updated_at'=>now()
+  ]);
  }
  public function index(Request $r){
   $u=StaffAuth::user($r);abort_unless(in_array($u->role,['ADMIN','SUPER_ADMIN'],true),403);

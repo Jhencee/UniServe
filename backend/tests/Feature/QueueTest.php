@@ -223,6 +223,8 @@ it('automatically freezes an evidenced synthetic deadline for the original walk-
  $d=['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Requirements receipt ledger 123','revision'=>0];$this->postJson($url,$d,$h)->assertOk();
  $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
  $d=['kind'=>'payment','eventAt'=>now()->toIso8601String(),'evidence'=>'Payment receipt reference 456','revision'=>1];$this->postJson($url,$d,$h)->assertOk();
+ $receiptNotice=DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->first();
+ expect($receiptNotice)->not->toBeNull()->and(\App\Support\PrivateNotification::read($receiptNotice)['body'])->toContain('recorded your payment')->not->toContain('Appointment date:','Appointment time:');
  $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.status','calculated')->assertJsonPath('artaTiming.originalDeadline','2026-10-13T17:00:00+08:00');
  $row=DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->first();$saved=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->receipt_evidence_payload),true);expect($saved['originalDeadline']['input']['policy'])->toMatchArray(['version'=>'arta-counting-test-synthetic-v1','verified'=>true,'startRule'=>$policy['startRule'],'outsideHours'=>$policy['outsideHours'],'workingDayRule'=>$policy['workingDayRule'],'timeUnitRule'=>$policy['timeUnitRule'],'periodLimitVerified'=>true])->and($saved['originalDeadline']['requirementsSnapshot'])->toBe($q['requirementsSnapshot']);
  $calendar['artaCalendars'][0]['weekly'][2]['end']='15:00';DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);$catalog['arta']['processingTime']=2;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
@@ -234,6 +236,15 @@ it('automatically freezes an evidenced synthetic deadline for the original walk-
  $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.overdue',true)->assertJsonPath('artaTiming.overdueWorkingSeconds',3600);
  $this->postJson($url,['kind'=>'requirements','eventAt'=>$q['receivedAt'],'evidence'=>'Corrected receipt ledger 123','revision'=>2,'correctionOf'=>0,'reason'=>'Correct receipt evidence'],$h)->assertOk();
  $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.status','review_required')->assertJsonPath('artaTiming.originalDeadline','2026-10-13T17:00:00+08:00');
+});
+it('confirms recorded payment for a non-appointment visit without inventing appointment details',function(){
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');
+ $payload=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ $payload['artaSnapshot']=['serviceKey'=>'good_moral','paymentRequirement'=>'required'];
+ DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($payload)]);
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'payment','eventAt'=>now()->toIso8601String(),'evidence'=>'Official payment receipt 345','revision'=>0],outcomeQueueHeaders())->assertOk()->assertJsonPath('emailQueued',true);
+ $notice=DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->first();$body=\App\Support\PrivateNotification::read($notice)['body'];
+ expect($body)->toContain('recorded your payment','Good Moral')->not->toContain('Appointment date:','Appointment time:');
 });
 it('freezes ARTA timing at recorded cancellation and disapproval timestamps',function($status,$terminalAt,$nowAt,$isOverdue){
  useSyntheticArtaCountingPolicy();

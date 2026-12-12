@@ -216,7 +216,7 @@ class AppointmentController extends Controller {
    $svc=DB::table('service_catalog')->where('key',$d['serviceKey'])->first();
    $catalog=json_decode($svc->payload,true)??[];
    $requirements=array_map('trim',\App\Support\ServiceRequirements::forVisit($catalog,'appointment'));
-   if(!array_key_exists('appointmentRequirements',$catalog)&&empty($d['attachments']))throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload at least one supporting document.']);
+   if(!array_key_exists('appointmentRequirements',$catalog)&&empty($d['attachments'])&&!\App\Support\ServiceRequirements::onlyPaymentProofRequirements($catalog,'appointment'))throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload at least one supporting document.']);
    $files=[];$totalBytes=0;$requirementCounts=[];
    foreach($d['attachments']??[] as $f){
     abort_unless(preg_match('~^data:(application/pdf|image/png|image/jpeg);base64,([A-Za-z0-9+/=]+)$~',$f['dataUrl'],$m),422,'Upload PDF, PNG or JPEG files only.');
@@ -472,6 +472,13 @@ class AppointmentController extends Controller {
    $row=DB::table('shared_appointments')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$this->access($r,$row);
    if($row->queue_id&&$row->status==='Checked-in'){request()->attributes->set('system_audit_recorded',true);return ['appointment'=>self::present($row),'queue'=>\App\Support\QueueData::forStaff(\App\Support\QueueData::read(DB::table('queues')->where('id',$row->queue_id)->value('portal_payload')),StaffAuth::user($r,'ADMIN'))];}
    abort_unless($row->status==='Booked',409,'Only confirmed appointments can check in.');
+   $capturedSnapshot = $a = self::present($row);
+   $snapshot = $capturedSnapshot['artaSnapshot'] ?? null;
+   if (is_array($snapshot) && ($snapshot['serviceKey'] ?? null) === $row->service_key && ($snapshot['paymentRequirement'] ?? null) === 'required') {
+    $payment = \App\Support\PaymentReceiptEvidence::state($capturedSnapshot['assignmentKey'] ?? ('appointment:'.$row->id), $row->service_key, $capturedSnapshot);
+    $paymentError=match($payment['status']){'review','unavailable'=>'Payment receipt records could not be verified. OSS personnel must review them before check-in.',default=>'Payment must first be received and recorded by OSS personnel before check-in.'};
+    abort_unless($payment['status'] === 'received',409,$paymentError);
+   }
    abort_unless($row->date===CarbonImmutable::now('Asia/Manila')->toDateString(),409,'Check in on your appointment day.');
    abort_unless(OfficeCalendar::status(CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila'))['open'],409,'Your appointment needs rescheduling.');
    $at=CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila');

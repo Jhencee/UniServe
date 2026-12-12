@@ -355,8 +355,14 @@ function findService(db, key) { return db.services.find(x => x.key === key) || d
 function serviceLabel(db, key) { const s = db.services.find(x => x.key === key); return s ? s.label : key; }
 function serviceQueueLabel(db, e) { return e.serviceLabel || (e.serviceKey ? serviceLabel(db, e.serviceKey) : 'General Concern'); }
 
-function serviceOptionalRequirements(svc, type) { const list=type==='appointment'?svc?.appointmentOptionalRequirements:svc?.walkinOptionalRequirements;return Array.isArray(list)?list.map(item=>String(item).trim()).filter(Boolean):[]; }
-function serviceRequirements(svc, type) { return (type==='appointment'?svc?.appointmentRequirements:svc?.walkinRequirements)??svc?.requirements??[]; }
+function isVisitorPaymentProofRequirement(label) { return /^(proof of (?:payment|fee payment)|payment (?:proof|receipt|confirmation)|receipt of payment|official receipt)(\s*(\(|:|-).*?)?$/i.test(String(label).trim().replace(/\s+/g,' ')); }
+function appointmentHasOnlyPaymentProofRequirements(svc) { const list=svc?.appointmentRequirements??svc?.requirements;if(!Array.isArray(list))return false;const required=list.map(item=>String(item).trim()).filter(Boolean);return required.length>0&&required.every(isVisitorPaymentProofRequirement); }
+function serviceOptionalRequirements(svc, type) { const list=type==='appointment'?svc?.appointmentOptionalRequirements:svc?.walkinOptionalRequirements;return Array.isArray(list)?list.map(item=>String(item).trim()).filter(Boolean).filter(label=>type!=='appointment'||!isVisitorPaymentProofRequirement(label)):[]; }
+function serviceRequirements(svc, type) {
+  const requirements=(type==='appointment'?svc?.appointmentRequirements:svc?.walkinRequirements)??svc?.requirements??[];
+  if(type!=='appointment'||!Array.isArray(requirements))return requirements;
+  return requirements.filter(label=>!isVisitorPaymentProofRequirement(label));
+}
 function computeReadiness(svc, attachments) {
   const requirements=[...new Set(serviceRequirements(svc,'appointment').map(label=>String(label).trim()).filter(Boolean))], required=requirements.length, files=attachments||[];
   const accepted=files.filter(file=>file.review?.status==='Accepted');
@@ -1155,10 +1161,10 @@ function renderVisitScheduleForm() {
         <div class="field" id="fwBkContact"><label for="bkContact">Contact number ${uxReq}</label><div class="ph-phone-input"><span class="ph-phone-prefix" title="Philippines (+63)"><span class="ph-phone-flag" aria-hidden="true"><svg viewBox="0 0 30 20" width="24" height="16"><path fill="#0038a8" d="M0 0h30v10H0z"/><path fill="#ce1126" d="M0 10h30v10H0z"/><path fill="#fff" d="M0 0l17 10L0 20z"/><g fill="#fcd116"><circle cx="5.5" cy="10" r="2.2"/><path d="M5 6h1v8H5zM1.5 9.5h8v1h-8zM2.3 7.3l.7-.7 5.7 5.7-.7.7zM2.3 12.7L8 7l.7.7L3 13.4z"/><circle cx="2.4" cy="3.2" r=".8"/><circle cx="2.4" cy="16.8" r=".8"/><circle cx="13" cy="10" r=".8"/></g></svg></span><span class="sr-only">Philippines country code +63</span></span><input id="bkContact" type="tel" inputmode="tel" autocomplete="tel" maxlength="17" placeholder="+63 917 123 4567" aria-label="Philippine mobile number, country code +63" onfocus="if (!this.value) this.value='+63'" oninput="formatContactInput(this)"></div><div class="field-error"></div></div>
         <div class="field" id="fwBkEmail"><label for="bkEmail">Email address ${uxReq}</label><input id="bkEmail" type="email" autocomplete="email" placeholder="name@example.com"><div class="field-error"></div></div>
       </div>
-      </fieldset><fieldset class="visitor-form-section"><legend>Upload requirements ${reqs.length||!Array.isArray(svc.appointmentRequirements)?'<span class="req" aria-hidden="true">*</span>':'(optional)'}</legend>
+      </fieldset><fieldset class="visitor-form-section"><legend>Upload requirements ${reqs.length||(!Array.isArray(svc.appointmentRequirements)&&!appointmentHasOnlyPaymentProofRequirements(svc))?'<span class="req" aria-hidden="true">*</span>':'(optional)'}</legend>
       <div class="field">
-        ${reqs.length?'<p class="field-hint">Upload at least one file for each requirement. OSS will review each file.</p><div id="bkRequirementUploads"></div>':`
-        <span class="visit-upload-label">Supporting documents ${Array.isArray(svc.appointmentRequirements)?'(optional)':'<span aria-hidden="true">*</span>'}</span>
+        ${reqs.length ? '<p class="field-hint">Upload at least one file for each requirement. OSS will review each file.</p><div id="bkRequirementUploads"></div>' : appointmentHasOnlyPaymentProofRequirements(svc) ? '<p class="field-hint">No supporting documents need to be uploaded for this appointment.</p>' : `
+        <span class="visit-upload-label">Supporting documents ${Array.isArray(svc.appointmentRequirements)||appointmentHasOnlyPaymentProofRequirements(svc)?'(optional)':'<span aria-hidden="true">*</span>'}</span>
       <label class="dropzone" for="bkFiles" ondragover="event.preventDefault(); this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="uxDropFiles(event)">
           ${icon('upload',20)}<span><b>Choose files</b> or drag them here</span><small>PDF, JPG or PNG &middot; 5 MB each, 40 MB total</small>
         </label>
@@ -1230,7 +1236,7 @@ async function confirmSchedulePrompt() {
   if (!vals) return;
   const office=document.getElementById('bkOffice').value,date=document.getElementById('bkDate').value,time=document.getElementById('bkTime').value;
   if(!office||!date||!time){toast('Choose your date and an available time slot.','err');return;}
-  if(!scheduleAttachments.length&&!Array.isArray(svc.appointmentRequirements)){toast('Upload at least one supporting document.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
+  if(!scheduleAttachments.length&&!Array.isArray(svc.appointmentRequirements)&&!appointmentHasOnlyPaymentProofRequirements(svc)){toast('Upload at least one supporting document.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   const missingRequirements=missingAppointmentRequirements(svc,scheduleAttachments);
   if(missingRequirements.length){toast('Upload a file for each requirement: '+escapeHtml(missingRequirements.join(', '))+'.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   Object.assign(vals,{office,date,time});

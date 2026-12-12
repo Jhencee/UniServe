@@ -285,6 +285,11 @@ function appointmentInput(){
  while(!$slots){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
  $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
  return ['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Student Name','email'=>'student@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','isPWD'=>true,'attachments'=>[['name'=>'id.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID'],['name'=>'form.pdf','dataUrl'=>$pdf,'requirement'=>'Duly accomplished request form']]];}
+function setAppointmentPaymentRequirement(string $id,string $requirement): void {
+ $row=DB::table('shared_appointments')->where('id',$id)->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ $data['artaSnapshot']=['serviceKey'=>$row->service_key,'paymentRequirement'=>$requirement];
+ DB::table('shared_appointments')->where('id',$id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);
+}
 it('requires an upload for each service requirement',function(){
  $input=appointmentInput();array_pop($input['attachments']);
  $this->verifiedPostJson('/api/appointments',$input)->assertUnprocessable()->assertJsonValidationErrors('attachments');
@@ -915,6 +920,86 @@ it('schedules a reminder for an appointment confirmed within one day',function()
  expect($reminder)->not->toBeNull();
  expect(CarbonImmutable::parse($reminder->send_at,'UTC')->isFuture())->toBeTrue();
  expect(CarbonImmutable::parse($reminder->send_at,'UTC')->lessThan(CarbonImmutable::parse($reminder->scheduled_at,'UTC')))->toBeTrue();
+});
+it('does not require an appointment visitor to upload proof of payment',function(){
+ $service=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);
+ $service['requirements']=['Proof of Payment','Valid School ID'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
+ $input=appointmentInput();$input['attachments']=array_slice($input['attachments'],0,1);$input['attachments'][0]['requirement']='Valid School ID';
+ $this->verifiedPostJson('/api/appointments',$input)->assertCreated()->assertJsonPath('appointment.requirementsSnapshot.requirements',['Valid School ID']);
+ $service['requirements']=['Proof of Payment'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
+ $input=appointmentInput();$input['attachments']=[];$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->assertJsonPath('appointment.requirementsSnapshot.requirements',[]);
+ expect(\App\Support\ServiceRequirements::forVisit($service,'walkin'))->toContain('Proof of Payment');
+});
+it('blocks payment-required appointment check-in until a current payment receipt is recorded',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();
+ $a=appointmentInput();$appointment=$this->verifiedPostJson('/api/appointments',$a)->assertCreated()->json('appointment');
+ setAppointmentPaymentRequirement($appointment['id'],'required');$h=appointmentHeaders();
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk();
+ $this->postJson('/api/appointments/'.$appointment['id'].'/check-in',[],$h)->assertConflict()->assertJsonPath('message','Payment must first be received and recorded by OSS personnel before check-in.');
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:10','Asia/Manila'));
+ $this->postJson('/api/receipt-evidence/appointment/'.$appointment['id'],['kind'=>'payment','eventAt'=>'2026-10-13T10:05:00+08:00','evidence'=>'Official payment receipt 456','revision'=>0],$h)->assertOk()->assertJsonPath('emailQueued',true);
+ $this->getJson('/api/receipt-evidence/appointment/'.$appointment['id'],$h)->assertOk()->assertJsonPath('paymentStatus','received')->assertJsonPath('paymentReceivedAt','2026-10-13T10:05:00+08:00');
+ $this->postJson('/api/receipt-evidence/appointment/'.$appointment['id'],['kind'=>'payment','eventAt'=>'2026-10-13T10:06:00+08:00','evidence'=>'Corrected official payment receipt 456','revision'=>1,'correctionOf'=>0,'reason'=>'Correct the receipt timestamp'], $h)->assertOk()->assertJsonPath('emailQueued',false);
+ $this->getJson('/api/receipt-evidence/appointment/'.$appointment['id'],$h)->assertOk()->assertJsonPath('paymentStatus','received')->assertJsonPath('paymentReceivedAt','2026-10-13T10:06:00+08:00');
+ expect(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->count())->toBe(1);
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));
+ $h=appointmentHeaders();
+ $this->postJson('/api/appointments/'.$appointment['id'].'/check-in',[],$h)->assertOk()->assertJsonPath('appointment.status','Checked-in');
+});
+it('allows no-fee check-in without recording payment',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ setAppointmentPaymentRequirement($appointment['id'],'not_required');$h=appointmentHeaders();
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk();
+ CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:30','Asia/Manila'));
+ $h=appointmentHeaders();
+ $this->postJson('/api/appointments/'.$appointment['id'].'/check-in',[],$h)->assertOk()->assertJsonPath('appointment.status','Checked-in');
+});
+it('does not accept another appointment or service period payment evidence for check-in',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();
+ $other=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');
+ setAppointmentPaymentRequirement($other['id'],'required');
+ $this->patchJson('/api/appointments/'.$other['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],$h)->assertOk();
+ $this->postJson('/api/receipt-evidence/appointment/'.$other['id'],['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'Receipt for another visit 456','revision'=>0],$h)->assertOk();
+ $target=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($target['id'],'required');
+ $this->patchJson('/api/appointments/'.$target['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],$h)->assertOk();
+ $this->postJson('/api/appointments/'.$target['id'].'/check-in',[],$h)->assertConflict();
+ $targetRow=DB::table('shared_appointments')->where('id',$target['id'])->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($targetRow->payload),true);
+ $key='appointment:'.$target['id'];$entry=['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','recordedAt'=>'2026-10-13T10:00:00+08:00','recordedBy'=>'admin','evidence'=>'Old service period receipt 987','serviceKey'=>'good_moral','transferRevision'=>1,'requirementsSnapshot'=>$data['requirementsSnapshot']];
+ DB::table('personnel_assignments')->insert(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','receipt_evidence_payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode(['version'=>1,'key'=>$key,'history'=>[$entry]])),'receipt_evidence_revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
+ $this->postJson('/api/appointments/'.$target['id'].'/check-in',[],$h)->assertConflict();
+});
+it('queues payment reminders only for confirmed fee-required appointments and refreshes rescheduled details',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');$h=appointmentHeaders();
+ $first=$this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],$h)->assertOk()->json('appointment');
+ $confirmation=DB::table('notification_outbox')->where('kind','confirmation')->first();$message=\App\Support\PrivateNotification::read($confirmation);
+ expect($message['body'])->toContain('Payment reminder','authorized OSS payment process','OSS personnel will record the payment receipt','do not need to upload proof of payment');
+ $second=$this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-15','time'=>'11:30','revision'=>$first['revision']],$h)->assertOk()->json('appointment');
+ $latest=DB::table('notification_outbox')->where('visit_id',$second['visitId'])->where('kind','rescheduled')->where('status','pending')->first();
+ expect($latest)->not->toBeNull()->and(\App\Support\PrivateNotification::read($latest)['body'])->toContain('Oct 15, 2026','11:30 AM');
+ expect(DB::table('notification_outbox')->where('kind','confirmation')->where('status','superseded')->exists())->toBeTrue();
+});
+it('does not send payment reminders for services that do not require payment',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'not_required');
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
+ $confirmation=DB::table('notification_outbox')->where('kind','confirmation')->first();
+ expect(\App\Support\PrivateNotification::read($confirmation)['body'])->not->toContain('Payment reminder');
+});
+it('queues one private payment receipt confirmation only after a successful staff receipt record',function(){
+ (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
+ $path='/api/receipt-evidence/appointment/'.$appointment['id'];
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'bad','revision'=>0],$h)->assertUnprocessable();
+ expect(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->count())->toBe(0);
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'official receipt reference 765','revision'=>0],$h)->assertOk()->assertJsonPath('emailQueued',true);
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'official receipt reference 765','revision'=>0],$h)->assertConflict();
+ expect(DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->count())->toBe(1);
+ $notice=DB::table('notification_outbox')->where('kind','payment-receipt-confirmed')->first();$body=\App\Support\PrivateNotification::read($notice)['body'];
+ expect($body)->toContain('recorded your payment','Good Moral Character','Appointment date:')->not->toContain('Admin');
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'bad','revision'=>1],[])->assertUnauthorized();
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'visitor cannot record this','revision'=>1],['X-Visitor-Token'=>VisitorAccess::token('student@gmail.com')])->assertUnauthorized();
+ DB::table('staff_users')->insert(['id'=>'super','full_name'=>'Super Admin','role'=>'SUPER_ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true]);
+ $super=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','super')->first())];
+ $this->postJson($path,['kind'=>'payment','eventAt'=>'2026-10-13T10:00:00+08:00','evidence'=>'unauthorized staff cannot record','revision'=>1],$super)->assertForbidden();
 });
 it('checks in once and completes log and transaction together',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');

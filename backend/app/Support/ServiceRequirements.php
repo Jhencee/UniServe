@@ -31,6 +31,21 @@ class ServiceRequirements {
  }
  public static function forVisit(array $service, string $type): array {
   $field = $type === 'appointment' ? 'appointmentRequirements' : 'walkinRequirements';
-  return $service[$field] ?? $service['requirements'] ?? [];
+  $requirements = $service[$field] ?? $service['requirements'] ?? [];
+  if ($type !== 'appointment' || !is_array($requirements)) return $requirements;
+  return array_values(array_filter($requirements, fn($label) => !self::isVisitorPaymentProofRequirement($label)));
+ }
+ public static function onlyPaymentProofRequirements(array $service, string $type): bool {
+  if ($type !== 'appointment') return false;
+  $field='appointmentRequirements';$requirements=$service[$field]??$service['requirements']??null;
+  if (!is_array($requirements)) return false;
+  $requirements=array_values(array_filter(array_map(fn($label)=>is_string($label)?trim($label):'', $requirements),fn($label)=>$label!==''));
+  return count($requirements)>0&&!count(array_filter($requirements,fn($label)=>!self::isVisitorPaymentProofRequirement($label)));
+ }
+ /** Payment receipts are recorded by OSS staff, never uploaded by appointment visitors. */
+ private static function isVisitorPaymentProofRequirement(mixed $label): bool {
+  if (!is_string($label)) return false;
+  $normalized = mb_strtolower(trim(preg_replace('/\\s+/u', ' ', $label)));
+  return (bool) preg_match('/^(?:proof of (?:payment|fee payment)|payment (?:proof|receipt|confirmation)|receipt of payment|official receipt)(?:\\s*(?:\\(|:|-).*?)?$/u', $normalized);
  }
 }

@@ -17,12 +17,14 @@ class NotificationController extends Controller
             'date'=>['required','date_format:Y-m-d'],'time'=>['required','date_format:H:i'],
             'kind'=>['required','in:confirmation,rescheduled,reminder']]);
         $scheduled = CarbonImmutable::parse($data['date'].' '.$data['time'],'Asia/Manila');
+        $paymentRequired=false;
         if(\Illuminate\Support\Facades\Schema::hasTable('shared_appointments')){
             $row=DB::table('shared_appointments')->where('visit_id',$data['visitId'])->first();abort_unless($row,404,'Appointment not found.');
             (new AppointmentController)->access($request,$row);
             $a=AppointmentController::present($row);
             abort_unless($row->status==='Booked'&&$row->date===$data['date']&&$row->time===$data['time']&&$a['email']===$data['email'],409,'Refresh the appointment before sending its pass.');
             $data['name']=$a['name'];$data['service']=$a['service'];$data['office']=$a['office']??'Office of Student Services';
+            $paymentRequired=($a['artaSnapshot']['serviceKey']??null)===$row->service_key&&($a['artaSnapshot']['paymentRequirement']??null)==='required';
         }
         abort_unless($scheduled->isFuture(),422,'Choose an upcoming appointment time.');
         $calendar = \App\Support\OfficeCalendar::status($scheduled);
@@ -37,9 +39,10 @@ class NotificationController extends Controller
             'If you have not been checked in '.$threshold.' minutes after your scheduled time, your appointment may be marked as No-Show. Contact OSS to arrange a new schedule.',
             'If you cannot attend, cancel through Check My Visit before check-in, or contact OSS to request rescheduling.',
         ];
-        $queued=DB::transaction(function() use($data,$actor,$scheduled,$snapshot,$rules) {
+        $queued=DB::transaction(function() use($data,$actor,$scheduled,$snapshot,$rules,$paymentRequired) {
             $count=0;
-            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->where('kind','!=','service-disapproved')->whereIn('status',['pending','paused'])->where(fn($q)=>$q->where('scheduled_at','!=',$scheduled->utc())->orWhere('recipient','!=',\App\Support\EmailIndex::key($data['email'])))->update(['status'=>'superseded','updated_at'=>now()]);
+            $currentKeys=array_map(fn($kind)=>hash('sha256',$snapshot.'|'.$kind),[$data['kind'],'reminder']);
+            DB::table('notification_outbox')->where('visit_id',$data['visitId'])->whereIn('kind',['confirmation','rescheduled','reminder'])->whereIn('status',['pending','paused','failed'])->whereNotIn('dedup_key',$currentKeys)->update(['status'=>'superseded','updated_at'=>now()]);
             foreach ([$data['kind'], 'reminder'] as $kind) {
                 $now = CarbonImmutable::now();
                 $sendAt = $kind === 'reminder' ? $scheduled->subDay() : $now;
@@ -59,6 +62,7 @@ class NotificationController extends Controller
                 } else {
                 $body = 'Hi '.$data['name'].",\n\nYour appointment ".($kind==='rescheduled'?'has been rescheduled.':($kind==='reminder'?'is coming up.':'is confirmed.'))."\n\nOffice: ".($data['office']??'Office of Student Services')."\nService: ".$data['service']."\nDate: ".$scheduled->format('l, F j, Y')."\nTime: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nBring your required documents and show your Visit ID at the OSS counter. An Admin will check you in when you arrive.\n\nOffice of Student Services";
                 }
+                if($paymentRequired)$body=str_replace("\n\nOffice of Student Services","\n\nPayment reminder\nPayment is required for this service. Please settle the required fee through the authorized OSS payment process before check-in. OSS personnel will record the payment receipt when they receive your payment. UniServe does not accept online payments, and you do not need to upload proof of payment.\n\nOffice of Student Services",$body);
                 $body=str_replace("\n\nOffice of Student Services","\n\nArrival guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
                 $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>$sendAt->utc(),'kind'=>$kind,'dedup_key'=>hash('sha256',$snapshot.'|'.$kind),'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
