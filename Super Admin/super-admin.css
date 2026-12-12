@@ -3646,6 +3646,9 @@ html[data-theme="dark"] .arta-status-badge.is-local-test { background:rgba(96,16
 .arta-requirements-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
 .arta-requirements-columns > section { min-width:0; }
 .arta-requirements-columns h5 { margin:0 0 6px; color:var(--text); font-size:.78rem; font-weight:600; }
+.arta-requirements-group { margin:12px 0 8px; color:var(--text-soft); font-size:.72rem; font-weight:600; }
+.arta-requirements-group:first-of-type { margin-top:4px; }
+dd > .arta-requirements-group:first-child { margin-top:0; }
 .arta-requirements-columns p { margin:0; color:var(--text-soft); font-size:.78rem; line-height:1.55; }
 #activeModal .arta-service-modal [aria-invalid="true"] { border-color:var(--danger,#dc2626) !important; box-shadow:0 0 0 2px color-mix(in srgb,var(--danger,#dc2626) 18%,transparent); }
 .arta-form-requirements { padding:0; margin:14px 0 0; border:0; font-size:.78rem; }
