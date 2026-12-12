@@ -15,9 +15,10 @@ class SystemAudit
         $entry=['id'=>$id ?? (string) Str::uuid(), 'actor_id'=>$actor?->id,
             'actor_name'=>$actor?->full_name ?? 'Visitor', 'category'=>$category, 'action'=>$action,
             'target'=>$target, 'changes'=>json_encode($changes), 'source'=>$source, 'created_at'=>now()];
+        // Stand-in actors (failed sign-ins, unverified visitors) carry only id and name; ?? keeps missing properties null.
         self::$auditColumns ??= \Illuminate\Support\Facades\Schema::getColumnListing('system_audit');
-        if(in_array('actor_email',self::$auditColumns,true))$entry['actor_email']=$actor?->email;
-        if(in_array('actor_role',self::$auditColumns,true))$entry['actor_role']=$actor?->role;
+        if(in_array('actor_email',self::$auditColumns,true))$entry['actor_email']=$actor->email ?? null;
+        if(in_array('actor_role',self::$auditColumns,true))$entry['actor_role']=$actor->role ?? null;
         DB::table('system_audit')->insertOrIgnore($entry);
         if(app()->bound('request'))request()->attributes->set('system_audit_recorded',true);
         if(config('broadcasting.default')==='reverb'){
