@@ -3745,6 +3745,8 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 .documents-service-heading { margin-bottom:20px; }
 .documents-service-heading h3 { margin:0; font-size:1rem; color:var(--text); overflow-wrap:anywhere; }
 .documents-service-heading p { margin:6px 0 0; font-size:.8rem; line-height:1.5; color:var(--text-soft); }
+/* The service list shortens descriptions to one line; the opened service shows the full text. */
+.documents-service-heading .documents-service-description { white-space:pre-line; overflow-wrap:anywhere; }
 .service-standards .kv { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px; }
 .service-standards .kv > span:first-child::after { content:":"; }
 .documents-examples { margin:0 0 20px; }

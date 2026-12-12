@@ -1,6 +1,8 @@
 /* Read-only service procedure steps (visitor Requirements & Forms, Admin services and transactions). */
 .service-procedure-steps { display:grid; gap:12px; margin:0; padding:0; list-style:none; }
-.service-procedure-step { display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; gap:10px; margin:0; }
+.service-procedure-step { position:relative; display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; gap:10px; margin:0; }
+/* Thin line joining the numbered markers, as in Visit progress (layout only, not completion status). */
+.service-procedure-steps > .service-procedure-step:not(:last-child)::after { content:''; position:absolute; top:26px; bottom:-8px; left:11px; width:1px; background:var(--border); }
 .service-procedure-number { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:color-mix(in srgb,var(--accent) 10%,var(--surface)); color:var(--accent-strong,var(--accent)); font-size:.7rem; font-weight:600; line-height:1; }
 .service-procedure-body { display:grid; gap:2px; min-width:0; }
 .service-procedure-body p { margin:0; overflow-wrap:anywhere; }
