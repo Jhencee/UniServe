@@ -107,6 +107,7 @@ Route::get('/confidential/notifications', [ConfidentialAccessController::class,'
 Route::get('/confidential/approvals', [ConfidentialAccessController::class,'approvals'])->middleware('throttle:60,1,admin-access-approvals');
 Route::get('/confidential/cases/{id}/status', [ConfidentialAccessController::class,'status']);
 Route::get('/confidential/cases/{id}/history', [ConfidentialAccessController::class,'history']);
+Route::post('/confidential/cases/{id}/viewed', [ConfidentialAccessController::class,'recordView'])->middleware('throttle:60,1,confidential-case-view');
 Route::post('/confidential/cases', [ConfidentialAccessController::class,'register'])->middleware('throttle:60,1,api-route-20');
 Route::patch('/confidential/cases/{id}', [ConfidentialAccessController::class,'assign']);
 Route::post('/confidential/requests', [ConfidentialAccessController::class,'store'])->middleware('throttle:20,1,api-route-21');

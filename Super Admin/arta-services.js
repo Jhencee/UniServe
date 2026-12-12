@@ -190,17 +190,20 @@ function renderArtaReadinessPopover(){
   }else{
    const pending=counts.entries.filter(entry=>entry.status==='pending_policy').length;
    const notAssessed=counts.entries.filter(entry=>entry.status==='not_assessed').length;
+   const charterLimitCheck=key==='statutoryLimit'&&counts.entries.some(entry=>entry.status==='not_assessed'&&/agency-prescribed Highly Technical limit/i.test(String(entry.reason||'')));
    const notApplicable=counts.entries.filter(entry=>entry.status==='not_applicable').length;
    const exceeds=counts.entries.filter(entry=>entry.status==='exceeds_cap').length;
    if(counts.ready===counts.total){status=key==='extensionEligibility'&&notApplicable===counts.total?'Not Applicable':'Ready';state='ready';}
    else if(key==='statutoryLimit'&&exceeds){status=exceeds===1?'Exceeds Limit':`${exceeds} Exceed Limit`;state='missing';}
-   else if(key==='statutoryLimit'&&notAssessed){status='Not Assessed';state='missing';}
+   else if(key==='statutoryLimit'&&notAssessed){status=charterLimitCheck?'Check Charter':'Not Assessed';state='missing';}
    else if(pending===counts.missing){status='Pending Policy';state='missing';}
    else if(key==='extensionEligibility') {status=`${counts.ready} of ${counts.total} Verified`;state='missing';}
    else if(counts.ready){status=`${counts.ready} of ${counts.total} Assessed`;state='missing';}
    else {status='Unavailable';state='unavailable';}
    const operational=key==='prescribedDeadline'&&counts.entries.some(entry=>entry.policyScope==='operational');
-   const explanation=counts.reasons.slice(0,2).join(' ');
+   const explanation=charterLimitCheck
+    ?'Highly Technical services have a general 20-working-day ceiling. Check the approved Citizen’s Charter for any shorter service-specific limit.'
+    :counts.reasons.slice(0,2).join(' ');
    const confirmedIneligible=key==='extensionCalculation'?artaCapabilityCounts('extensionEligibility').notApplicable:0;
    detail=`Applies to ${counts.total} verified service${counts.total===1?'':'s'}; ${counts.ready} assessed as ready.${operational?' Deadlines use the documented office-calendar operating rules; this is not an official ARTA interpretation or statutory compliance assessment.':''}${counts.unconfigured?` ${counts.unconfigured} catalog service${counts.unconfigured===1?' is':'s are'} not configured and excluded.`:''}${counts.excludedVerified?` ${counts.excludedVerified} verified service${counts.excludedVerified===1?' lacks':'s lack'} the duration or classification needed here.`:''}${notApplicable?` ${notApplicable} are not applicable.`:''}${confirmedIneligible?` ${confirmedIneligible} officially confirmed service${confirmedIneligible===1?' is':'s are'} not eligible for extension.`:''}${explanation?' '+explanation:''}`;
   }

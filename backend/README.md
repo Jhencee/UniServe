@@ -49,9 +49,15 @@ After configuration changes, clear/rebuild the deployment config cache as approp
 
 ## Data and access
 
-The backend is the source of truth for shared records. Visitor access requires verified Gmail or an applicable visit-scoped token; a Visit ID alone does not grant access. Staff permissions and confidential access are enforced server-side. Head Admin is an Admin with confidential-approver permission; Super Admin manages system/accounts and receives restricted operational data.
+The backend is the source of truth for shared records. Visitor access requires verified Gmail or an applicable visit-scoped token; a Visit ID alone does not grant access. Staff permissions and confidential access are enforced server-side. Super Admin manages system/accounts, assigns confidential cases, decides file-specific access requests, and receives restricted operational data.
 
-Confidential appointment intake before service uses the staff confidential-access permission. Once linked to a completed case, appointment details and notification actions require the same case permission and active unlock as queue and transaction records. Restricted queue responses use a safe-field list. Super Admin feedback is aggregate-only, including rating distribution and comment counts; visitor identities and comment text are excluded.
+Confidential appointment intake before service uses the staff confidential-access permission. Once linked to a case, appointment details, notification actions, and queue and transaction records follow the case rule below.
+
+Implemented confidential case rule: an Admin can open a confidential case's details only when the account has the confidential-access permission and is the case's permanently assigned Admin (`CaseAccess::canView`). No second unlock is required; the earlier password unlock and record-wide approval endpoints return 410. Unassigned Admins, Admins without the permission, and Super Admin (who is not the assigned Admin) are denied. Temporary file grants approved by Super Admin cover only the specific file, for the session they were granted in, and never give access to transaction details or other cases. Each time an assigned Admin opens a confidential case in Admin Transaction Details, the backend re-checks the assignment and records a "Confidential case viewed" audit entry with the Admin, case code, time and action only, with repeat opens of the same case within 60 seconds recorded once. Listing records that include an authorized confidential case is separately audited as "Confidential record viewed". Confidential queue and appointment detail views are not yet audited individually.
+
+Policy status: this describes the implemented system behavior. A formal OSS approval of this confidentiality rule (for example by the OSS Head or Data Protection Officer) is not documented in this repository; confirm it and keep the approval reference with the office's records.
+
+Restricted queue responses use a safe-field list. Super Admin feedback is aggregate-only, including rating distribution and comment counts; visitor identities and comment text are excluded.
 
 Private payloads and uploads are encrypted. Browser caches retain sanitized metadata; private records stay in tab memory. Keep shared privacy/cache/realtime scripts and their HTML loading order. API/UI helpers load before page scripts, and synchronization wrappers load after them. Asset changes require a query-string version update.
 

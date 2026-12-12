@@ -1,1 +1,29 @@
 kind: wasmer.io/App.v0
+
+# Host-side jobs for the Laravel API (Wasmer Edge "jobs", five-field cron, 1-minute platform minimum).
+# The commands use the same `bash -lc 'cd /app && ...'` form as the Anybuild after_deploy step.
+# Laravel's own withoutOverlapping() locks (database cache store) prevent duplicate task runs,
+# so host retries stay at 0. Requires a shared CACHE_STORE (database or redis), never file or array. Verify both jobs in the Wasmer dashboard job logs after deploying.
+jobs:
+  # Runs every scheduled Laravel task: arta:monitor, notifications:send, appointment no-shows,
+  # confidential access expiry, walk-in cutoff, queue-day closure and the scheduler heartbeat.
+  - name: laravel-scheduler
+    trigger: '* * * * *'
+    # Tasks run one after another; locks expire after 10 minutes (routes/console.php) if a run is stopped.
+    timeout: 5m
+    retries: 0
+    max_schedule_drift: 2m
+    action:
+      execute:
+        command: bash
+        cli_args: ["-lc", "cd /app && php artisan schedule:run"]
+  # Drains queued mail and realtime jobs, then exits; it never runs as an always-on worker.
+  - name: laravel-queue
+    trigger: '* * * * *'
+    timeout: 2m
+    retries: 0
+    max_schedule_drift: 2m
+    action:
+      execute:
+        command: bash
+        cli_args: ["-lc", "cd /app && php artisan queue:work --queue=mail-verification,realtime,default --stop-when-empty --max-time=45 --sleep=1 --tries=3 --timeout=30"]

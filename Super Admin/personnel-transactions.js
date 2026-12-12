@@ -51,7 +51,7 @@ function renderPersonnelRows(){
  const rows=personnelTransactions.map((t,i)=>({t,i,monitor:superArtaMonitor.find(m=>(t.key&&m.key===t.key)||(m.kind===t.kind&&m.id===t.id))})).filter(({t,monitor})=>
   (sourceFilter==='all'||String(t.source||'')===sourceFilter)&&
   (filter==='all'||(filter==='assigned'?!!t.assignedId:filter==='unassigned'?!t.assignedId:t.assignedId===filter.slice(7)))&&
-  (timingFilter==='all'||(monitor?.state||'unavailable')===timingFilter)&&
+  (timingFilter==='all'||((monitor?.state||'unavailable')===timingFilter&&!(['approaching','due_today','overdue'].includes(timingFilter)&&monitor?.current===false)))&&
   UniServeUX.matchesSearch([t.reference,t.service,t.assignedName],query)
  );
  const count=rows.length,pages=Math.max(1,Math.ceil(count/PERSONNEL_TXN_PAGE_SIZE));personnelTxnPage=Math.min(personnelTxnPage,pages);const start=(personnelTxnPage-1)*PERSONNEL_TXN_PAGE_SIZE,visible=rows.slice(start,start+PERSONNEL_TXN_PAGE_SIZE);

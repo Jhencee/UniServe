@@ -74,12 +74,8 @@ return new class extends Migration
 
     private function ensureIndex(string $tableName, string $indexName, array $columns, bool $unique = false): void
     {
-        $exists = DB::table('information_schema.statistics')
-            ->where('table_schema', DB::getDatabaseName())
-            ->where('table_name', $tableName)
-            ->where('index_name', $indexName)
-            ->exists();
-        if ($exists) return;
+        // Database-neutral check (MySQL in production, SQLite in tests); same result as information_schema on MySQL.
+        if (Schema::hasIndex($tableName, $indexName)) return;
 
         Schema::table($tableName, function (Blueprint $table) use ($columns, $indexName, $unique) {
             if ($unique) $table->unique($columns, $indexName);

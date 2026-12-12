@@ -56,6 +56,28 @@ class ConfidentialAccessController extends Controller {
         abort_unless($this->permitted($u,$id,$scope),403,'Case access expired or was revoked.');
         return response()->json(['allowed'=>true]);
     }
+    /**
+     * Audit an assigned Admin opening confidential case details. Authorization uses the unchanged
+     * CaseAccess rule (confidential-access permission plus permanent assignment) before anything is
+     * recorded; nothing from the case is returned or stored. Repeat calls within a minute are recorded once.
+     */
+    public function recordView(Request $r,string $id) {
+        $u=StaffAuth::user($r,'ADMIN');
+        abort_unless(\App\Support\CaseAccess::canView($u,$id),403,'Confidential case assignment is required.');
+        $dedupeKey='audit-case-opened:'.$u->id.':'.$id;
+        if(\Illuminate\Support\Facades\Cache::add($dedupeKey,true,60)){
+            // Release the suppression key if the entry cannot be written, so a retry records it
+            // instead of being treated as a duplicate; the failure still surfaces as a server error.
+            try{
+                $code=DB::table('confidential_cases')->where('id',$id)->value('code');
+                SystemAudit::record($u,'Confidential','Confidential case viewed',$code?:$id);
+            }catch(\Throwable $exception){
+                \Illuminate\Support\Facades\Cache::forget($dedupeKey);
+                throw $exception;
+            }
+        }else $r->attributes->set('system_audit_recorded',true);
+        return response()->noContent();
+    }
     public function history(Request $r,string $id) {
         $u=$this->actor($r,true);
         abort_unless($this->permitted($u,$id,'view'),403);

@@ -2214,6 +2214,8 @@ function openTxnDetail(id) {
   const db = loadDB(), r = db.transactions.find(x => x.id === id);
   if (!r) return;
   if (isTxnLocked(r)) { requestConfidentialFileAccess(r, () => openTxnDetail(id)); return; }
+  // Audit the opening of an authorized confidential case; the server re-checks the assignment and records it.
+  if (isConfidentialTxn(r) && r.confidentialRecordAuthorized === true) UniServeUX.request('/confidential/cases/'+encodeURIComponent(id)+'/viewed','POST').catch(()=>{});
   const sensitive = isConfidentialTxn(r), linkedQueue = r.queueId ? db.queues.find(x => x.id === r.queueId) : null, linkedAppt = r.appointmentId ? db.appointments.find(x => x.id === r.appointmentId) : null;
   const files = txnRequirements(db, r), isVisit = !!(linkedQueue || r.visitId), canEscalate = r.permissions?.editCase===true && ESCALATABLE_SERVICES.includes(r.service);
   const assignment=assignmentForTransaction(id);

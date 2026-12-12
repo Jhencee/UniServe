@@ -126,11 +126,11 @@ class PersonnelAssignmentController extends Controller {
     $extended=$extension['request']['proposedDeadline'];
     if((int)($extension['request']['evidenceRevision']??-1)!==$revision||(int)($extension['request']['correctionRevision']??-1)!==(int)($payload['correctionRevision']??0))$review=true;
     $extendedInput=$input;if($suspensionDeadline!==null)$extendedInput['suspensionIntervals']=array_map(fn($entry)=>['startAt'=>$entry['startAt']??null,'endAt'=>$entry['endAt']??null],$suspensionHistory);
-    $extendedLive=\App\Support\ArtaDeadlineCalculator::extendedTiming($extendedInput,$live['processingStart']??$stored['result']['processingStart'],$extended);
+    $extendedLive=\App\Support\ArtaDeadlineCalculator::extendedTiming($extendedInput,$live['processingStart']??$stored['result']['processingStart']??'',(string)$extended);
     if(($extendedLive['status']??null)!=='calculated')$review=true;else $live=array_merge($live,$extendedLive);
    }
    $countingScope=$live['countingPolicyScope']??$stored['result']['countingPolicyScope']??null;
-   return ['status'=>$review?'review_required':'calculated','reason'=>$review?'The transaction evidence or calculation needs review.':null,'originalDeadline'=>$stored['result']['deadline'],'prescribedDeadlineStatus'=>'calculated','correctedDeadline'=>$current['result']['deadline']??null,'suspensionAdjustedDeadline'=>$suspensionDeadline,'extendedDeadline'=>$extended,'applicableDeadline'=>$extended??$suspensionDeadline??($current['result']['deadline']??$stored['result']['deadline']),'originalOverdue'=>$originalLive['overdue']??null,'originalOverdueWorkingSeconds'=>$originalLive['overdueWorkingSeconds']??null,'statutoryLimitAssessment'=>$live['statutoryLimitAssessment']??$stored['result']['statutoryLimitAssessment']??null,'countingPolicyScope'=>$countingScope,'deadlineBasis'=>$countingScope==='operational'?'office_operational_policy':null,'processingStart'=>$live['processingStart']??$stored['result']['processingStart'],'classification'=>$stored['input']['service']['classification'],'processingTime'=>$stored['input']['service']['processingTime'],'processingUnit'=>$stored['input']['service']['processingUnit'],'processingDuration'=>$stored['input']['service']['processingDuration']??null,'completedAt'=>$terminal?null:($data['serviceFulfilledAt']??null),'terminalAt'=>$terminal['at']??null,'terminalStatus'=>$terminal['status']??null,'timingStopped'=>(bool)$terminal,'elapsedWorkingSeconds'=>$live['elapsedWorkingSeconds']??null,'remainingWorkingSeconds'=>$live['remainingWorkingSeconds']??null,'overdueWorkingSeconds'=>$live['overdueWorkingSeconds']??null,'overdue'=>$live['overdue']??null];
+   return ['status'=>$review?'review_required':'calculated','reason'=>$review?'The transaction evidence or calculation needs review.':null,'originalDeadline'=>$stored['result']['deadline']??null,'prescribedDeadlineStatus'=>'calculated','correctedDeadline'=>$current['result']['deadline']??null,'suspensionAdjustedDeadline'=>$suspensionDeadline,'extendedDeadline'=>$extended,'applicableDeadline'=>$extended??$suspensionDeadline??($current['result']['deadline']??$stored['result']['deadline']??null),'originalOverdue'=>$originalLive['overdue']??null,'originalOverdueWorkingSeconds'=>$originalLive['overdueWorkingSeconds']??null,'statutoryLimitAssessment'=>$live['statutoryLimitAssessment']??$stored['result']['statutoryLimitAssessment']??null,'countingPolicyScope'=>$countingScope,'deadlineBasis'=>$countingScope==='operational'?'office_operational_policy':null,'processingStart'=>$live['processingStart']??$stored['result']['processingStart']??null,'classification'=>$stored['input']['service']['classification']??null,'processingTime'=>$stored['input']['service']['processingTime']??null,'processingUnit'=>$stored['input']['service']['processingUnit']??null,'processingDuration'=>$stored['input']['service']['processingDuration']??null,'completedAt'=>$terminal?null:($data['serviceFulfilledAt']??null),'terminalAt'=>$terminal['at']??null,'terminalStatus'=>$terminal['status']??null,'timingStopped'=>(bool)$terminal,'elapsedWorkingSeconds'=>$live['elapsedWorkingSeconds']??null,'remainingWorkingSeconds'=>$live['remainingWorkingSeconds']??null,'overdueWorkingSeconds'=>$live['overdueWorkingSeconds']??null,'overdue'=>$live['overdue']??null];
   }
   if((int)($data['transferRevision']??0)>0)return ['status'=>'review_required','reason'=>'Transfer processing rules require confirmation.'];
   if(!is_array($service)||($service['serviceKey']??null)!==$s['serviceKey'])return ['status'=>'unavailable','reason'=>'Service configuration is unverified.'];
@@ -298,15 +298,37 @@ class PersonnelAssignmentController extends Controller {
    $duration=is_array($s['snapshot']??null)?($s['snapshot']['processingDuration']??\App\Support\ArtaDuration::normalize(null,$s['snapshot']['processingTime']??null,$s['snapshot']['processingUnit']??null)):null;
    $assessment=is_array($s['snapshot']??null)?\App\Support\ArtaReadiness::statutoryAssessmentForService($s['snapshot']['classification']??null,$duration):null;
    $row=DB::table('personnel_assignments')->where('id',$s['key'])->first();
-   if(!$row)return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
+   if(!$row)return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','unavailableReason'=>'not_started','statutoryLimitAssessment'=>$assessment];
    try{$payload=$this->evidencePayload($row,$s['key']);$timing=$this->subjectTiming($s,$payload,(int)$row->receipt_evidence_revision);}
-   catch(\Throwable){return ['status'=>'unavailable'];}
+   catch(\Throwable){return ['status'=>'unavailable','unavailableReason'=>'not_available'];}
    $assessment=$timing['statutoryLimitAssessment']??$assessment;
-   if(($timing['status']??null)!=='calculated'||in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true))return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
+   if(($timing['status']??null)!=='calculated'||in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true))return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','unavailableReason'=>$this->applicantUnavailableReason($s,$timing),'statutoryLimitAssessment'=>$assessment];
    $deadline=$timing['applicableDeadline']??$timing['correctedDeadline']??$timing['originalDeadline']??null;
-   if(!is_string($deadline)||$deadline==='')return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','statutoryLimitAssessment'=>$assessment];
+   if(!is_string($deadline)||$deadline==='')return ['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','unavailableReason'=>'not_available','statutoryLimitAssessment'=>$assessment];
    return ['status'=>'calculated','deadline'=>$deadline,'extended'=>!empty($timing['extendedDeadline'])&&$deadline===$timing['extendedDeadline'],'prescribedDeadlineStatus'=>'calculated','countingPolicyScope'=>$timing['countingPolicyScope']??null,'deadlineBasis'=>$timing['deadlineBasis']??null,'statutoryLimitAssessment'=>$assessment];
   });
+ }
+ /**
+  * A fixed, applicant-safe explanation code. Internal staff reasons are never sent to visitors.
+  * not_started: complete requirements (and any required payment) have not been recorded as received.
+  */
+ private function applicantUnavailableReason(array $s,array $timing): string {
+  if(in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true)||in_array($s['transactionStatus']??null,['Cancelled','Declined','Disapproved'],true))return 'ended';
+  if(($timing['status']??null)==='review_required')return 'under_review';
+  $reason=(string)($timing['reason']??'');
+  if(preg_match('/requirements receipt evidence is unavailable|payment receipt evidence is unavailable|awaiting establishment|No established processing deadline/i',$reason))return 'not_started';
+  return 'not_available';
+ }
+ /**
+  * Completed, cancelled and disapproved work is never currently due or overdue; reports keep its historical outcome.
+  * current: not completed and not ended. Matches the scheduled monitor's notification rule, so records saved before
+  * lifecycle statuses existed still count while open. active: also has a recognised open lifecycle status (report totals).
+  */
+ private function lifecycleFlags(array $s,array $timing): array {
+  $completed=!empty($timing['completedAt'])||($s['transactionStatus']??null)==='Completed';
+  $terminal=in_array($s['transactionStatus']??null,['Cancelled','Declined','Disapproved'],true)||in_array($s['status']??null,['Cancelled','Declined'],true)||!empty($timing['timingStopped']);
+  $active=!$completed&&!$terminal&&in_array($s['transactionStatus']??null,['Pending','Awaiting Requirements','Under Review','In Progress','Approved','Ready for Release'],true);
+  return ['completed'=>$completed,'terminal'=>$terminal,'active'=>$active,'current'=>!$completed&&!$terminal];
  }
  private function monitoringState(array $timing): string {
   if(($timing['status']??null)==='review_required')return 'review_required';
@@ -363,7 +385,7 @@ class PersonnelAssignmentController extends Controller {
     $s=$this->monitoringSubject($row->id);if(!$s)continue;
     $this->evidenceSubject($actor,$s['kind'],$s['id']);
     $payload=$this->evidencePayload($row,$row->id);$had=isset($payload['originalDeadline']);$timing=$this->subjectTiming($s,$payload,(int)$row->receipt_evidence_revision);if(!$had&&isset($payload['originalDeadline'])){$timing=['status'=>'unavailable','reason'=>'The original deadline is awaiting establishment.'];unset($payload['originalDeadline']);}$state=$this->monitoringState($timing);$version=$this->monitorVersion($payload);
-    $items[]=['key'=>$row->id,'kind'=>$s['kind'],'id'=>$s['id'],'reference'=>$s['reference'],'state'=>$state,'timing'=>$timing,'assignedId'=>$row->staff_id,'actions'=>$this->actionEligibility($s,$payload,$timing)];
+    $items[]=['key'=>$row->id,'kind'=>$s['kind'],'id'=>$s['id'],'reference'=>$s['reference'],'state'=>$state,'current'=>$this->lifecycleFlags($s,$timing)['current'],'timing'=>$timing,'assignedId'=>$row->staff_id,'actions'=>$this->actionEligibility($s,$payload,$timing)];
     foreach($payload['monitorEvents']??[] as $event){if(($event['recipientId']??null)!==$actor->id)continue;if($actor->role==='ADMIN'&&$row->staff_id!==$actor->id)continue;
      $eventCurrent=empty($timing['timingStopped'])&&(($event['event']??null)===$state||(($event['event']??null)==='overdue_unassigned'&&$state==='overdue'&&!$row->staff_id));
      if(($event['event']??null)==='review_required')$eventCurrent=$eventCurrent&&($event['evidenceRevision']??-1)===(int)$row->receipt_evidence_revision&&($event['correctionRevision']??-1)===(int)($payload['correctionRevision']??0);
@@ -397,13 +419,16 @@ class PersonnelAssignmentController extends Controller {
    $cohortInstant=null;$cohortDateSource=null;foreach([['receivedAt','receipt'],['createdAt','creation']] as [$field,$source]){if(empty($originData[$field]))continue;try{$cohortInstant=\Carbon\CarbonImmutable::parse($originData[$field])->setTimezone('Asia/Manila');$cohortDateSource=$source;break;}catch(\Throwable $e){}}
    $date=$cohortInstant?->toDateString();$unknownCohortDate=$date===null;
    $classification=$s['snapshot']['classification']??null;if(!empty($filters['classification'])&&$classification!==$filters['classification'])continue;if(!empty($filters['service'])&&$s['serviceKey']!==$filters['service'])continue;
-   $payload=$this->evidencePayload($assignment,$key);$had=isset($payload['originalDeadline']);$timing=$this->subjectTiming($s,$payload,(int)($assignment->receipt_evidence_revision??0));if(!$had&&isset($payload['originalDeadline']))$timing=['status'=>'unavailable'];$state=$this->monitoringState($timing);if(!empty($filters['timing'])&&$state!==$filters['timing'])continue;
+   $payload=$this->evidencePayload($assignment,$key);$had=isset($payload['originalDeadline']);$timing=$this->subjectTiming($s,$payload,(int)($assignment->receipt_evidence_revision??0));if(!$had&&isset($payload['originalDeadline']))$timing=['status'=>'unavailable'];$state=$this->monitoringState($timing);['completed'=>$completed,'terminal'=>$terminal,'active'=>$active,'current'=>$current]=$this->lifecycleFlags($s,$timing);
+   // Cancelled, disapproved and completed transactions keep their historical timing outcome in report rows,
+   // but they are never currently due or overdue: the dashboard counters and their filtered lists share this rule.
+   $currentTimingState=in_array($state,['approaching','due_today','overdue'],true);
+   if(!empty($filters['timing'])&&($state!==$filters['timing']||($currentTimingState&&!$current)))continue;
    // Current deadline attention spans the selected reporting period. Build it during
    // this same deadline pass instead of rescanning every transaction in a second API call.
-   if(in_array($state,['due_today','overdue','review_required'],true))$currentCounts[$state]++;
+   if($state==='review_required'||($current&&in_array($state,['due_today','overdue'],true)))$currentCounts[$state]++;
    if($unknownCohortDate){$counts['unknownReceivedDate']++;$counts['unknownCohortDate']++;if(!empty($filters['from'])||!empty($filters['to'])){$counts['excludedUnknownDate']++;continue;}}
    if(!empty($filters['from'])&&$date<$filters['from']||!empty($filters['to'])&&$date>$filters['to'])continue;
-   $completed=!empty($timing['completedAt'])||($s['transactionStatus']??null)==='Completed';$terminal=in_array($s['transactionStatus']??null,['Cancelled','Declined','Disapproved'],true)||in_array($s['status']??null,['Cancelled','Declined'],true);$active=!$completed&&!$terminal&&in_array($s['transactionStatus']??null,['Pending','Awaiting Requirements','Under Review','In Progress','Approved','Ready for Release'],true);
    $cancelled=($s['transactionStatus']??null)==='Cancelled';$disapproved=in_array($s['transactionStatus']??null,['Declined','Disapproved'],true);$measurableCompleted=$completed&&in_array($state,['completed_within_deadline','completed_beyond_deadline'],true);$originalOutcomeAvailable=($timing['status']??null)==='calculated'&&array_key_exists('originalOverdue',$timing)&&$timing['originalOverdue']!==null;
    $statutoryAssessment=$timing['statutoryLimitAssessment']??null;
    if(!is_array($statutoryAssessment))$counts['statutoryLimitNotAssessed']++;

@@ -1362,7 +1362,8 @@ function processingDeadlineHtml(record) {
     rows.push(`<p class="processing-deadline"><strong>${label}:</strong> ${escapeHtml(String(fmtDateTime(timing.deadline)).replace(/&middot;/g,' '+String.fromCharCode(183)+' '))}</p>`);
     if(operational)rows.push('<p class="field-hint">Calculated from the office working calendar for operational monitoring; this is not an official ARTA interpretation or statutory compliance decision.</p>');
   } else {
-    rows.push('<p class="processing-deadline"><strong>Prescribed deadline:</strong> Unavailable; contact the office for current timing information.</p>');
+    const reasons={not_started:'Not started yet. The processing period begins once the office records your complete requirements and any required payment.',under_review:'The office is verifying the processing timeline.',ended:'Not applicable. This request is no longer being processed.',not_available:'Not available for this service yet. Contact the office for timing information.'};
+    rows.push(`<p class="processing-deadline"><strong>Processing deadline:</strong> ${escapeHtml(reasons[timing.unavailableReason]||reasons.not_available)}</p>`);
   }
   const assessment=timing.statutoryLimitAssessment;
   if(assessment){

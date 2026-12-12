@@ -744,3 +744,78 @@ it('requires assigned confidential access before staff cancel a confidential tra
  $this->patchJson('/api/queue/'.$q['id'],['status'=>'Cancelled','scope'=>'transaction','closureReason'=>'Client requested cancellation'],$h)->assertForbidden();
  expect(DB::table('transaction_lifecycles')->count())->toBe(0)->and(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting');
 });
+
+/** Synthetic records under the registered office operational policy used in production (not institutional data). */
+function useOperationalArtaPolicyFixture(string $serviceKey,int $workingDays): void {
+ config(['services.arta_counting_policy_version'=>'office-calendar-operational-v1','services.arta_local_mock_data'=>false]);
+ $document=['documentTitle'=>'Synthetic test Charter','edition'=>'Test edition','effectiveDate'=>'2026-01-01','officialUrl'=>'https://example.test/charter.pdf','verifiedAt'=>'2026-01-02T08:00:00+08:00'];
+ $settings=json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload')??'{}',true)?:[];$settings['citizensCharter']=$document+['verified'=>true];
+ if(DB::table('shared_system_settings')->where('id',1)->exists())DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($settings)]);else DB::table('shared_system_settings')->insert(['id'=>1,'payload'=>json_encode($settings)]);
+ $catalog=json_decode(DB::table('service_catalog')->where('key',$serviceKey)->value('payload'),true);$catalog['arta']=['classification'=>'Simple','processingDuration'=>['workingDays'=>$workingDays,'hours'=>0,'minutes'=>0],'processingTime'=>$workingDays,'processingUnit'=>'Working Days','paymentRequirement'=>'not_required','standardsVerified'=>true,'standardsVerifiedAt'=>'2026-01-03T08:00:00+08:00','charterReference'=>'Synthetic fixture Charter, page 1','effectiveDate'=>'2026-01-01','charterDocumentSnapshot'=>$document];DB::table('service_catalog')->where('key',$serviceKey)->update(['payload'=>json_encode($catalog)]);
+ $calendar=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$work=['open'=>true,'start'=>'09:00','end'=>'17:00'];$closed=['open'=>false,'start'=>null,'end'=>null];$calendar['artaCalendars']=[['effectiveDate'=>'2026-01-01','verified'=>true,'verificationSource'=>'official','timezone'=>'Asia/Manila','weekly'=>[$closed,$work,$work,$work,$work,$work,$closed],'breaks'=>[],'days'=>[]]];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+}
+
+it('never counts cancelled or disapproved transactions as currently overdue',function($terminalStatus){
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);
+ DB::table('staff_users')->insert(['id'=>'terminal-overdue-head','username'=>'terminal.overdue.head','full_name'=>'Terminal Overdue Head','role'=>'SUPER_ADMIN','password_hash'=>\Illuminate\Support\Facades\Hash::make('FixturePassword123'),'is_active'=>true]);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$admin=outcomeQueueHeaders();
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$admin)->assertOk();
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Synthetic receipt ledger 789','revision'=>0],$admin)->assertOk();
+ $this->artisan('arta:monitor')->assertExitCode(0);
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-15 10:00','Asia/Manila'));
+ $head=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','terminal-overdue-head')->first())];
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','overdue')->assertJsonPath('transactions.0.current',true);
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('currentCounts.overdue',1)->assertJsonPath('counts.overdue',1);
+ // Cancel or disapprove after the deadline has passed.
+ $queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));$queue['requestStatus']=$terminalStatus;$queue['requestStatusHistory'][]=['from'=>'Under Review','to'=>$terminalStatus,'by'=>'Synthetic test','at'=>now()->toIso8601String()];DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($queue)]);
+ $record=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();if($record){$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($record->payload),true);$data['requestStatus']=$terminalStatus;$data['requestStatusHistory'][]=['from'=>'Under Review','to'=>$terminalStatus,'by'=>'Synthetic test','at'=>now()->toIso8601String()];DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);}
+ $before=DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload');
+ $this->artisan('arta:monitor')->assertExitCode(0);
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('currentCounts.overdue',0)->assertJsonPath('currentCounts.due_today',0)->assertJsonPath('counts.overdue',0);
+ $this->getJson('/api/arta-dashboard?timing=overdue',$head)->assertOk()->assertJsonPath('counts.total',0);
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.current',false)->assertJsonPath('transactions.0.timing.timingStopped',true);
+ // The historical timing outcome stays in the report record instead of being erased.
+ $this->postJson('/api/arta-report',['format'=>'preview'],$head)->assertOk()->assertJsonPath('counts.total',1)->assertJsonPath('counts.overdue',0)->assertJsonPath('records.0.timingStatus','overdue');
+ expect(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload'))->not->toBeNull()->and($before)->not->toBeNull();
+})->with(['Cancelled','Disapproved']);
+
+it('excludes completed work from current overdue counts but keeps open records saved without a lifecycle status',function($case){
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);
+ DB::table('staff_users')->insert(['id'=>'completion-overdue-head','username'=>'terminal.overdue.head','full_name'=>'Completion Overdue Head','role'=>'SUPER_ADMIN','password_hash'=>\Illuminate\Support\Facades\Hash::make('FixturePassword123'),'is_active'=>true]);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$admin=outcomeQueueHeaders();
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$admin)->assertOk();
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Synthetic receipt ledger 789','revision'=>0],$admin)->assertOk();
+ $this->artisan('arta:monitor')->assertExitCode(0);
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-15 10:00','Asia/Manila'));
+ $head=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','completion-overdue-head')->first())];
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','overdue')->assertJsonPath('transactions.0.current',true);
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('currentCounts.overdue',1)->assertJsonPath('counts.overdue',1);
+ $queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ if($case==='completed'){$queue['requestStatus']='Completed';$queue['serviceFulfilledAt']=now()->toIso8601String();}
+ else unset($queue['requestStatus']);
+ DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($queue)]);
+ $record=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();if($record){$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($record->payload),true);if($case==='completed'){$data['requestStatus']='Completed';$data['serviceFulfilledAt']=now()->toIso8601String();}else unset($data['requestStatus']);DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);}
+ $expected=$case==='completed'?0:1;
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('currentCounts.overdue',$expected);
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.current',$case!=='completed');
+ if($case==='completed')$this->getJson('/api/arta-monitor',$head)->assertJsonPath('transactions.0.state','completed_beyond_deadline');
+})->with(['completed','legacy-open']);
+
+it('explains an unavailable visitor deadline with a fixed code and never sends staff reasons',function(){
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$admin=outcomeQueueHeaders();
+ $visitor=['X-Visitor-Token'=>\App\Support\VisitorAccess::token(walkInData()['email'])];
+ // Before complete requirements are recorded: the period has not started.
+ $before=$this->getJson('/api/visits/'.$q['visitId'],$visitor)->assertOk()->assertJsonPath('queue.processingDeadline.status','unavailable')->assertJsonPath('queue.processingDeadline.unavailableReason','not_started');
+ expect($before->json('queue.processingDeadline'))->not->toHaveKey('reason');
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$admin)->assertOk();
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Private receipt ledger 4242','revision'=>0],$admin)->assertOk();
+ $this->getJson('/api/visits/'.$q['visitId'],$visitor)->assertOk()->assertJsonPath('queue.processingDeadline.status','calculated')->assertJsonPath('queue.processingDeadline.deadline','2026-10-13T17:00:00+08:00')
+  ->assertJsonPath('queue.processingDeadline.deadlineBasis','office_operational_policy')->assertJsonPath('queue.processingDeadline.statutoryLimitAssessment.status','within_limit')->assertDontSee('Private receipt ledger 4242');
+ // After cancellation the visitor sees that processing ended, not an internal reason.
+ $queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));$queue['requestStatus']='Cancelled';$queue['requestStatusHistory'][]=['from'=>'Pending','to'=>'Cancelled','by'=>'Synthetic test','reason'=>'Private staff note 777','at'=>now()->toIso8601String()];DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($queue)]);
+ $this->getJson('/api/visits/'.$q['visitId'],$visitor)->assertOk()->assertJsonPath('queue.processingDeadline.status','unavailable')->assertJsonPath('queue.processingDeadline.unavailableReason','ended')->assertDontSee('Private staff note 777')->assertDontSee('terminal transaction');
+});
