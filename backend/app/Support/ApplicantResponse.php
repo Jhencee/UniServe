@@ -109,7 +109,7 @@ final class ApplicantResponse
             || !($duration = ArtaDuration::normalize($arta['processingDuration'] ?? null, $arta['processingTime'] ?? null, $arta['processingUnit'] ?? null))
             || !ArtaDuration::isPositive($duration)) return $safe;
         $arta['processingDuration'] = $duration;
-        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
+        $safe['arta'] = array_intersect_key($arta, array_flip(['classification','transactionType','whoMayAvail','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','procedures','fees','personnel']));
         $document = self::publicCharterDocument($arta['charterDocumentSnapshot'] ?? null, $currentCharter);
         if ($document) $safe['arta']['charterDocument'] = $document;
         return $safe;

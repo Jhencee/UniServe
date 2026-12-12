@@ -466,6 +466,7 @@ function serviceStandardsHtml(service) {
   if(standards.classification)facts.push(['Classification',escapeHtml(standards.classification)]);
   const transactionType=({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[standards.transactionType];
   if(transactionType)facts.push(['Type of transaction',escapeHtml(transactionType)]);
+  const whoMayAvail=lines(standards.whoMayAvail);if(whoMayAvail.length)facts.push(['Who may avail',whoMayAvail.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   if(period)facts.push(['Processing time',escapeHtml(period)]);
   const fees=lines(standards.fees);if(fees.length)facts.push(['Fees',fees.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   const personnel=lines(standards.personnel);if(personnel.length)facts.push(['Responsible personnel',personnel.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);

@@ -17,6 +17,8 @@ class ArtaServiceController extends Controller {
    'classification'=>'sometimes|nullable|in:Simple,Complex,Highly Technical',
    // Citizen's Charter "Type of Transaction"; recorded only from the official charter, never inferred.
    'transactionType'=>'sometimes|nullable|in:G2C,G2B,G2G',
+   // Citizen's Charter "Who may avail"; free text copied from the official charter. Optional for verification.
+   'whoMayAvail'=>'sometimes|nullable|string|max:1000',
    'processingTime'=>'sometimes|nullable|integer|min:1|max:9007199254740991',
    'processingUnit'=>'sometimes|nullable|in:Minutes,Hours,Working Days',
    'processingDuration'=>'sometimes|array:workingDays,hours,minutes',
@@ -55,6 +57,7 @@ class ArtaServiceController extends Controller {
    if($eligibility['eligible']??false){abort_unless(in_array($eligibility['noticeMethod']??null,['signed','alternative'],true),422,'Choose the required notice route.');$data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];}
    else $data['extensionEligibility']=['eligible'=>false,'ineligibleConfirmed'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+  if(array_key_exists('whoMayAvail',$data)){$who=trim((string)($data['whoMayAvail']??''));$data['whoMayAvail']=$who===''?null:$who;}
   if(array_key_exists('processingDuration',$data)){
    $components=\App\Support\ArtaDuration::normalize($data['processingDuration']);
    if($components===null)throw ValidationException::withMessages(['processingDuration'=>'Enter whole-number duration components of zero or more.']);
@@ -64,7 +67,7 @@ class ArtaServiceController extends Controller {
    $components=\App\Support\ArtaDuration::normalize(null,$data['processingTime']??null,$data['processingUnit']??null);
    if($components!==null){$data['processingDuration']=$components;[$data['processingTime'],$data['processingUnit']]=\App\Support\ArtaDuration::legacyPair($components);}
   }
-  $standardFields=['classification','transactionType','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','standardsVerified'];
+  $standardFields=['classification','transactionType','whoMayAvail','processingTime','processingUnit','processingDuration','charterReference','charterPageReference','effectiveDate','standardsVerified'];
   $hasStandards=(bool)array_intersect(array_keys($data),$standardFields);
   $verificationRequested=($data['standardsVerified']??false)===true;
   if($hasStandards){
@@ -120,7 +123,7 @@ class ArtaServiceController extends Controller {
     $data['standardsVerificationSource']=\App\Support\ArtaReadiness::isLocalMockMode()?'local_mock':'unverified';
    }
    $changes=[];
-   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','processingTime'=>'Processing time','processingUnit'=>'Time unit','processingDuration'=>'Processing time','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
+   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','whoMayAvail'=>'Who may avail','processingTime'=>'Processing time','processingUnit'=>'Time unit','processingDuration'=>'Processing time','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
    $labels['effectiveDate']='Standards effective date';
    foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
    if(!$changes)return;
@@ -136,7 +139,7 @@ class ArtaServiceController extends Controller {
   $beforeDuration=\App\Support\ArtaDuration::normalize($old['processingDuration']??null,$old['processingTime']??null,$old['processingUnit']??null);
   $afterDuration=\App\Support\ArtaDuration::normalize($data['processingDuration']??null,$data['processingTime']??null,$data['processingUnit']??null);
   if($beforeDuration!==$afterDuration)return true;
-  foreach(['classification','transactionType','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
+  foreach(['classification','transactionType','whoMayAvail','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
    if(!array_key_exists($field,$data))continue;
    $before=$old[$field]??null;$after=$data[$field];
    if($before===''&&$after===null||$before===null&&$after==='')continue;

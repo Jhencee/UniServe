@@ -2741,7 +2741,7 @@ function artaServiceReadout(a) {
   if (!a) return '<p class="service-processing-empty">No processing requirements configured.</p>';
   // Read-only for Admin; official standards are managed and verified by the Super Admin.
   const procedures=globalThis.UniServeProcedures?UniServeProcedures.html(a.procedures,{agencyLabel:'Agency:',invalidText:'Procedure steps could not be read. Ask the Super Admin to review this service.'}):'';
-  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Processing time',artaDurationDisplay(a.processingDuration,a.processingTime,a.processingUnit)],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
+  const rows=[['Classification',a.classification],['Type of transaction',transactionTypeLabel(a.transactionType)],['Who may avail',a.whoMayAvail||''],['Processing time',artaDurationDisplay(a.processingDuration,a.processingTime,a.processingUnit)],['Service procedures',null],['Applicable fees',a.fees],['Responsible personnel',a.personnel],['Extension policy',a.extensionPolicy]];
   return `<dl class="service-editor-processing-list">${rows.map(([label,value])=>`<div${value===null?' class="service-editor-procedures"':''}><dt>${escapeHtml(label)}</dt><dd>${value===null?(procedures||'Not specified'):escapeHtml(value || 'Not specified')}</dd></div>`).join('')}</dl>`;
 }
 let svcEditing = null;

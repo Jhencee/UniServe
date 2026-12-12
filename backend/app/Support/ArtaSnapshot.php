@@ -45,6 +45,7 @@ final class ArtaSnapshot {
   // Copied forward with the snapshot, so later catalog edits never rewrite history.
   $snapshot['procedureSnapshotVersion']=1;
   $snapshot['transactionType']=in_array($a['transactionType']??null,['G2C','G2B','G2G'],true)?$a['transactionType']:null;
+  $snapshot['whoMayAvail']=is_string($a['whoMayAvail']??null)&&trim($a['whoMayAvail'])!==''?trim($a['whoMayAvail']):null;
   foreach(['procedures'=>5000,'fees'=>2000,'personnel'=>2000,'charterPageReference'=>300] as $field=>$max){
    $value=$a[$field]??'';
    $snapshot[$field]=is_string($value)?mb_substr($value,0,$max):'';
