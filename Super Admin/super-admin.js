@@ -545,7 +545,7 @@ function renderDashboard() {
   const admins=users.filter(u=>u.role==='ADMIN'&&u.active);
   const roles=[['Super Admin',users.filter(u=>u.role==='SUPER_ADMIN').length],['Admin',users.filter(u=>u.role==='ADMIN').length]];
   const access=[['Handles confidential visits',admins.filter(u=>u.confidentialAccess).length],['Standard service access',admins.filter(u=>!u.confidentialAccess).length]];
-  const metric=(label,value,note)=>'<div class="stat-card"><div class="lbl dashboard-metric-label">'+dashboardMetricIcon(label)+label+(note==='Last 14 days'?' (last 14 days)':'')+'</div><div class="val">'+value+'</div></div>';
+  const metric=(label,value,note)=>'<div class="stat-card"><div class="lbl dashboard-metric-label">'+dashboardMetricIcon(label)+label+'</div><div class="val">'+value+'</div></div>';
   const chartRows=items=>items.map(([label,count])=>({label,count}));
   const roleNames=['Super Admin','Admin'];
   const roleOf=user=>user.role==='SUPER_ADMIN'?'Super Admin':'Admin';
