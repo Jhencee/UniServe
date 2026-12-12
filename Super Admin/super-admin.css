@@ -4179,3 +4179,8 @@ body #content .arta-report-limitations { text-align:left; }
  #printArea .arta-report-document .rpt-sign-line { height:12mm; margin-bottom:1.5mm; }
  #printArea .arta-report-empty { padding:1mm 0; border:0 !important; font-size:8pt; }
 }
+
+/* Duration boxes take typed whole numbers; hide the browser's up/down arrows. */
+.arta-processing-duration,.arta-procedure-duration { -moz-appearance:textfield; appearance:textfield; }
+.arta-processing-duration::-webkit-inner-spin-button,.arta-processing-duration::-webkit-outer-spin-button,
+.arta-procedure-duration::-webkit-inner-spin-button,.arta-procedure-duration::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
