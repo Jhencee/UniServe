@@ -610,3 +610,11 @@ body #landing #services .svc-preview-grid > .svc-preview-card:hover {
  body #landing #services .svc-preview-grid > .svc-preview-card { transition:none; }
  body #landing #services .svc-preview-grid > .svc-preview-card:hover { transform:none; }
 }
+
+/* Phones: office status takes the full first row; the three queue figures share the row below, top-aligned. */
+@media(max-width:700px) {
+ body #landing .status-bar { grid-template-columns:repeat(3,minmax(0,1fr)); }
+ body #landing .status-bar .status-main { grid-column:1 / -1; border-left:0; border-bottom:1px solid var(--border); }
+ body #landing .status-bar .status-cell:not(.status-main) { justify-content:flex-end; min-height:0; padding:12px 14px; border-left:1px solid var(--border); border-bottom:0; }
+ body #landing .status-bar .status-cell:nth-child(2) { border-left:0; }
+}
