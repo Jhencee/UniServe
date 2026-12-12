@@ -67,7 +67,7 @@ class NotificationController extends Controller
                 } else {
                 $body = 'Hi '.$data['name'].",\n\nYour appointment ".($kind==='rescheduled'?'has been rescheduled.':($kind==='reminder'?'is coming up.':'is confirmed.'))."\n\nOffice: ".($data['office']??'Office of Student Services')."\nService: ".$data['service']."\nDate: ".$scheduled->format('l, F j, Y')."\nTime: ".$scheduled->format('g:i A')."\nVisit ID: ".$data['visitId']."\n\nBring your required documents and show your Visit ID at the OSS counter. An Admin will check you in when you arrive.\n\nOffice of Student Services";
                 }
-                $body=str_replace("\n\nOffice of Student Services","\n\nArrival guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
+                $body=str_replace("\n\nOffice of Student Services","\n\nArrival Guidelines\n".implode("\n",$rules)."\n\nOffice of Student Services",$body);
                 $count+=DB::table('notification_outbox')->insertOrIgnore(\App\Support\PrivateNotification::fields($data['email'],$subject,$body)+['visit_id'=>$data['visitId'],
                     'scheduled_at'=>$scheduled->utc(),'send_at'=>$sendAt->utc(),'kind'=>$kind,'dedup_key'=>hash('sha256',$snapshot.'|'.$kind),'actor_id'=>$actor->id,'created_at'=>now(),'updated_at'=>now()]);
                 $count+=DB::table('notification_outbox')->where('dedup_key',hash('sha256',$snapshot.'|'.$kind))->where('status','failed')->update(['status'=>'pending','attempts'=>0,'last_error'=>null,'updated_at'=>now()]);

@@ -975,6 +975,12 @@ it('queues payment reminders only for confirmed fee-required appointments and re
  $payment=DB::table('notification_outbox')->where('kind','payment-reminder')->where('status','pending')->first();$paymentMessage=\App\Support\PrivateNotification::read($payment);
  expect($message['subject'])->toBe('Appointment Ticket Pass')->and($message['body'])->not->toContain('Payment reminder','authorized OSS payment process','proof of payment');
  expect($payment)->not->toBeNull()->and($paymentMessage['subject'])->toBe('Payment Reminder – Your UniServe Appointment')->and($paymentMessage['body'])->toContain('Hi Student Name','Good Moral Character','Oct 14, 2026','11:00 AM','Payment is required','authorized OSS payment process','OSS personnel will record your payment','does not process online payments','do not need to upload proof of payment');
+ $ticketHtml=\App\Support\OfficeMail::html('Appointment Ticket Pass',$message['body']);$ticketText=html_entity_decode(strip_tags($ticketHtml),ENT_QUOTES|ENT_HTML5,'UTF-8');
+ preg_match('/<h2[^>]*>Arrival Guidelines<\/h2>\s*<ul[^>]*>(.*?)<\/ul>/s',$ticketHtml,$guidelines);
+ expect($ticketHtml)->toContain('Appointment Ticket Pass','Status','Service','Appointment date','Appointment time','Visit ID','Office of Student Services')->and($ticketText)->not->toContain('payment','online payment','proof of payment');
+ expect($guidelines[1]??'')->not->toBe('')->and(preg_match_all('/<li\b/',$guidelines[1]))->toBe(5);
+ $paymentHtml=\App\Support\OfficeMail::html('Payment Reminder',$paymentMessage['body']);$paymentText=html_entity_decode(strip_tags($paymentHtml),ENT_QUOTES|ENT_HTML5,'UTF-8');
+ expect($paymentHtml)->toContain('<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:21px;color:#600000">Payment Reminder</h1>')->and($paymentText)->toContain('Student Name','Good Moral Character','Oct 14, 2026','11:00 AM','authorized OSS payment process','OSS personnel will record your payment','does not process online payments','do not need to upload proof of payment');
  DB::table('notification_outbox')->where('kind','payment-reminder')->update(['status'=>'sent']);
  $this->postJson('/api/notifications',['visitId'=>$first['visitId'],'email'=>'student@gmail.com','name'=>'Student Visitor','service'=>'Good Moral Character','date'=>'2026-10-14','time'=>'11:00','kind'=>'confirmation'],$h)->assertAccepted();
  expect(DB::table('notification_outbox')->where('kind','payment-reminder')->count())->toBe(1)->and(DB::table('notification_outbox')->where('kind','payment-reminder')->value('status'))->toBe('sent')->and(DB::table('notification_outbox')->where('kind','confirmation')->count())->toBe(1);
@@ -1000,6 +1006,16 @@ it('retries failed payment reminder delivery through the notification outbox',fu
  $this->artisan('notifications:send')->assertSuccessful();
  $failed=DB::table('notification_outbox')->where('kind','payment-reminder')->first();
  expect($failed->status)->toBe('pending')->and($failed->attempts)->toBe(1)->and($failed->last_error)->toBe('Mail transport failed. Check SMTP configuration.');
+});
+it('delivers the payment reminder with its own subject and rendered heading',function(){
+ $appointment=$this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated()->json('appointment');setAppointmentPaymentRequirement($appointment['id'],'required');
+ $this->patchJson('/api/appointments/'.$appointment['id'],['date'=>'2026-10-14','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
+ DB::table('notification_outbox')->where('kind','!=','payment-reminder')->update(['status'=>'sent']);
+ config(['mail.default'=>'smtp','mail.mailers.smtp.transport'=>'array','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
+ $this->artisan('notifications:send')->assertSuccessful();
+ $message=\Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport()->messages()->first(fn($queued)=>$queued->getOriginalMessage()->getSubject()==='Payment Reminder – Your UniServe Appointment')?->getOriginalMessage();
+ expect($message)->not->toBeNull();
+ expect($message->getSubject())->toBe('Payment Reminder – Your UniServe Appointment')->and($message->getHtmlBody())->toContain('>Payment Reminder</h1>','Payment is required','authorized OSS payment process','OSS personnel will record your payment','does not process online payments','do not need to upload proof of payment');
 });
 it('queues one private payment receipt confirmation only after a successful staff receipt record',function(){
  (require database_path('migrations/2026_12_05_000003_receipt_evidence_columns.php'))->up();$h=appointmentHeaders();

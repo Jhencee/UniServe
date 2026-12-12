@@ -3,9 +3,9 @@ namespace App\Support;
 
 class OfficeMail
 {
-    public static function send(string $recipient,string $subject,string $body,?string $code=null,?string $codeNotice=null,?array $attachment=null,?array $actionLink=null):void
+    public static function send(string $recipient,string $subject,string $body,?string $code=null,?string $codeNotice=null,?array $attachment=null,?array $actionLink=null,?string $heading=null):void
     {
-        $html=self::html($subject,$body,$code,$codeNotice,$actionLink);
+        $html=self::html($heading??$subject,$body,$code,$codeNotice,$actionLink);
         \Illuminate\Support\Facades\Mail::html($html,function($mail)use($recipient,$subject,$attachment){
             $mail->to($recipient)->subject($subject);
             if($attachment&&isset($attachment['name'],$attachment['content'],$attachment['mime']))$mail->attachData($attachment['content'],$attachment['name'],['mime'=>$attachment['mime']]);
@@ -21,7 +21,7 @@ class OfficeMail
             $closing=trim(substr($body,$last[1]+strlen($last[0])));
         }
         $rules=[];
-        if(preg_match('/\n\nArrival guidelines\n(.+?)\n\nOffice of Student Services/s',$closing,$match)){
+        if(preg_match('/\A\s*Arrival Guidelines\n(.+?)\n\nOffice of Student Services/is',$closing,$match)){
             $rules=explode("\n",$match[1]);$closing=str_replace($match[0],'',$closing);
         }
         $intro=preg_replace('/\n{3,}/',"\n\n",$intro);

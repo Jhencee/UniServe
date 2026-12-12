@@ -36,6 +36,6 @@
 <p style="margin:16px 0 0;font-size:14px;color:#243040">Office of Student Services</p>
 @endif
 @if($closing)@if($ticketPass)<p style="margin:16px 0 0;font-size:14px;line-height:1.5;color:#243040">{{ $closing }}</p>@else<div style="font-size:14px;line-height:1.6">{!! nl2br(e($closing)) !!}</div>@endif @endif
-@if($rules)<h2 style="margin:16px 0 6px;font-size:15px;color:#600000">Arrival guidelines</h2><ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#475467">@foreach($rules as $rule)<li style="margin-bottom:4px">{{ $rule }}</li>@endforeach</ul><p style="margin:14px 0 0;font-size:14px;color:#243040">Office of Student Services</p>@endif
+@if($rules)<h2 style="margin:16px 0 6px;font-size:15px;color:#600000">Arrival Guidelines</h2><ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#475467">@foreach($rules as $rule)<li style="margin-bottom:4px">{{ $rule }}</li>@endforeach</ul><p style="margin:14px 0 0;font-size:14px;color:#243040">Office of Student Services</p>@endif
 </td></tr><tr><td style="padding:12px 0;border-top:1px solid #e4e7ec;font-size:11px;line-height:1.5;color:#667085">This is an automated UniServe email. If you did not request it, you can ignore it.</td></tr>
 </table></td></tr></table></body></html>
