@@ -89,16 +89,42 @@ class PersonnelAssignmentController extends Controller {
   abort_unless(is_array($payload)&&($payload['version']??null)===1&&($payload['key']??null)===$key&&is_array($payload['history']??null),409,'Receipt evidence requires review.');
   return $payload;
  }
- private function derivedRequirements(array $s): array {
+ /** The counter checklist ticks for this subject, or null when the linked visit no longer matches it. */
+ private function derivedChecks(array $s): ?array {
   $data=$s['data'];$queue=$s['kind']==='queue'?$data:null;
   $queueId=$s['kind']==='transaction'?$s['row']->queue_id:($s['kind']==='appointment'?$s['row']->queue_id:null);
   if(!$queue&&$queueId){$row=DB::table('queues')->where('id',$queueId)->first();if($row&&$row->portal_payload)$queue=QueueData::read($row->portal_payload);}
-  if($queue&&(($queue['assignmentKey']??null)!==$s['key']||($queue['serviceKey']??null)!==$s['serviceKey']||($queue['requirementsSnapshot']??null)!==($data['requirementsSnapshot']??null)))return [];
-  $checks=$queue['requirementChecks']??$data['requirementChecks']??[];$attachments=$s['kind']==='appointment'?($data['attachments']??[]):[];
+  if($queue&&(($queue['assignmentKey']??null)!==$s['key']||($queue['serviceKey']??null)!==$s['serviceKey']||($queue['requirementsSnapshot']??null)!==($data['requirementsSnapshot']??null)))return null;
+  return ['queue'=>$queue,'checks'=>$queue['requirementChecks']??$data['requirementChecks']??[]];
+ }
+ private function paymentApplies(array $s): bool {
+  $snapshot=$s['snapshot']??null;
+  return is_array($snapshot)&&($snapshot['serviceKey']??null)===$s['serviceKey']&&($snapshot['paymentRequirement']??null)==='required';
+ }
+ /** Payment receipt from the counter's "Payment received" tick, for services with an applicable fee. */
+ private function derivedPayment(array $s): array {
+  if(!$this->paymentApplies($s))return [];
+  $derived=$this->derivedChecks($s);if(!$derived)return [];
+  foreach($derived['checks'] as $check)if(($check['serviceKey']??null)===$s['serviceKey']&&($check['requirement']??null)===QueueData::PAYMENT_REQUIREMENT&&!empty($check['checked'])&&!empty($check['paymentReceivedAt']))return ['kind'=>'payment','eventAt'=>$check['paymentReceivedAt'],'source'=>'derived'];
+  return [];
+ }
+ private function derivedRequirements(array $s): array {
+  $data=$s['data'];$derived=$this->derivedChecks($s);if(!$derived)return [];$queue=$derived['queue'];
+  $checks=$derived['checks'];$attachments=$s['kind']==='appointment'?($data['attachments']??[]):[];
   $appointmentId=$queue['appointmentId']??$data['appointmentId']??null;
   if($appointmentId){$row=DB::table('shared_appointments')->where('id',$appointmentId)->first();if($row){$appointment=json_decode(Crypt::decryptString($row->payload),true);if(($appointment['assignmentKey']??null)===$s['key'])$attachments=$appointment['attachments']??[];}}
   $files=array_map(fn($f)=>['uploadedAt'=>$f['uploadedAt']??null,'review'=>$f['review']??[]],$attachments);
-  $received=\App\Support\ServiceRequirements::completeReceipt($data['requirementsSnapshot']??null,$s['serviceKey'],$checks,$files);
+  $snapshot=$data['requirementsSnapshot']??null;
+  // When a fee applies, the counter's payment check replaces listed payment-proof documents (QueueData::requirementLabels),
+  // so those labels are proven by the payment receipt instead of a document tick.
+  if($this->paymentApplies($s)&&is_array($snapshot)&&is_array($snapshot['requirements']??null)){
+   $documents=array_values(array_filter($snapshot['requirements'],fn($label)=>!\App\Support\ServiceRequirements::isVisitorPaymentProofRequirement($label)));
+   if(count($documents)!==count($snapshot['requirements'])){
+    if(!$documents){$payment=$this->derivedPayment($s);return $payment?['kind'=>'requirements','eventAt'=>$payment['eventAt'],'source'=>'derived','checks'=>$checks,'attachments'=>$files]:[];}
+    $snapshot['requirements']=$documents;
+   }
+  }
+  $received=\App\Support\ServiceRequirements::completeReceipt($snapshot,$s['serviceKey'],$checks,$files);
   return $received?['kind'=>'requirements','eventAt'=>$received,'source'=>'derived','checks'=>$checks,'attachments'=>$files]:[];
  }
  private function timing(array $s,array &$payload,int $revision): array {
@@ -114,6 +140,7 @@ class PersonnelAssignmentController extends Controller {
    $baseline=$current??$stored;
    $review=(int)($baseline['evidenceRevision']??-1)!==$revision||(int)($data['transferRevision']??0)!==(int)($stored['transferRevision']??0)||($live['status']??null)!=='calculated'||($live['deadline']??null)!==($baseline['result']['deadline']??null)||!empty($payload['deadlineRequest']);
    if(($baseline['evidence']['requirements']['source']??null)==='derived'&&$this->derivedRequirements($s)!==$baseline['evidence']['requirements'])$review=true;
+   if(($baseline['evidence']['payment']['source']??null)==='derived'&&$this->derivedPayment($s)!==$baseline['evidence']['payment'])$review=true;
    $suspensionDeadline=null;$suspended=null;$suspensionHistory=$payload['suspensionHistory']??[];$policy=$input['policy']??[];
     if($suspensionHistory&&($policy['suspensionRule']??null)==='qualifying_statutory_intervals_only'){
     $suspendedInput=$input;$suspendedInput['suspensionIntervals']=array_map(fn($entry)=>['startAt'=>$entry['startAt']??null,'endAt'=>$entry['endAt']??null],$suspensionHistory);
@@ -148,6 +175,7 @@ class PersonnelAssignmentController extends Controller {
    }elseif(in_array($entry['kind']??null,['requirements','payment'],true))$events[$entry['kind']]=$entry;
   }
   if(empty($events['requirements']['eventAt'])&&!$this->hasNoDocumentaryRequirements($data,$s['serviceKey']))$events['requirements']=$this->derivedRequirements($s);
+  if(empty($events['payment']['eventAt'])&&($payment=$this->derivedPayment($s)))$events['payment']=$payment;
   if(empty($events['requirements']['eventAt']))return ['status'=>'unavailable','reason'=>$this->hasNoDocumentaryRequirements($data,$s['serviceKey'])?'An explicit service acceptance event is required because no documents are listed.':'Complete requirements receipt evidence is unavailable.'];
   $input=['service'=>$service,'policy'=>$service['countingPolicy']??null,'evidenceStatus'=>'verified','requirementsReceivedAt'=>$events['requirements']['eventAt'],'paymentReceivedAt'=>$events['payment']['eventAt']??null,'calendarVersions'=>$service['calendarVersions']??[],'deadlineCalculationVersion'=>(int)($service['deadlineCalculationVersion']??$service['countingPolicy']['deadlineCalculationVersion']??2),'asOf'=>now()->toIso8601String(),'completedAt'=>$observedAt];
   $result=\App\Support\ArtaDeadlineCalculator::calculate($input);

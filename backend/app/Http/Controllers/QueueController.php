@@ -271,6 +271,8 @@ class QueueController extends Controller
                 if($previous!==$checked){$entry['checked']=$checked;$entry['checkedAt']=now()->toIso8601String();$entry['checkedBy']=$actor->id;}
                 else $entry['checked']=$checked;
                 if($receipt){$entry['physicalReceivedAt']=now()->toIso8601String();$entry['physicalReceivedBy']=$actor->id;}
+                // The first tick of the payment check is the payment receipt time used to start processing timing.
+                if($data['requirement']===\App\Support\QueueData::PAYMENT_REQUIREMENT&&$checked&&empty($entry['paymentReceivedAt'])){$entry['paymentReceivedAt']=now()->toIso8601String();$entry['paymentReceivedBy']=$actor->id;}
                 if ($index === null) $checks[] = $entry; else $checks[$index] = $entry;
                 $queue['requirementChecks'] = array_values($checks);
                 $queue['requirementsHistory'][]=['requirement'=>$data['requirement'],'checked'=>$checked,'physicalReceipt'=>$receipt,'at'=>now()->toIso8601String(),'by'=>$actor->id];

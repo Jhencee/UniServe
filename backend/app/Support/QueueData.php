@@ -32,9 +32,11 @@ class QueueData {
     foreach($a['attachments']??[] as $file)if(($file['review']['status']??'')==='Accepted'&&($file['review']['serviceKey']??'')===($q['serviceKey']??'')&&!empty($file['review']['requirement']))$accepted[]=$file['review']['requirement'];
    }
   }
+  // A payment receipt already on record (for example, recorded before appointment check-in) satisfies the payment check.
+  $paymentRecorded=in_array(self::PAYMENT_REQUIREMENT,$labels,true)&&!empty($q['assignmentKey'])&&(\App\Support\PaymentReceiptEvidence::state($q['assignmentKey'],(string)($q['serviceKey']??''),$q)['status']??null)==='received';
   $items=[];$count=0;
   foreach($labels as $label){
-   $source=in_array($label,$accepted,true)?'upload':null;
+   $source=in_array($label,$accepted,true)?'upload':($label===self::PAYMENT_REQUIREMENT&&$paymentRecorded?'recorded':null);
    if(!$source)foreach($q['requirementChecks']??[] as $check)if(($check['serviceKey']??'')===($q['serviceKey']??'')&&($check['requirement']??'')===$label&&!empty($check['checked'])){$source='counter';break;}
    $items[]=['label'=>$label,'checked'=>$source!==null,'source'=>$source];if($source)$count++;
   }
