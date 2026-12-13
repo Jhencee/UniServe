@@ -419,6 +419,7 @@ window.UniServeStaffPageAuth.protectHistory('SUPER_ADMIN', verified => {
 function endSession(reason) {
   sessionStorage.removeItem('ossuniserve_session');
   sessionStorage.removeItem('uniserve_staff_navigation_started');
+  sessionStorage.removeItem('uniserve_pending_staff_module');
   if (reason) sessionStorage.setItem('ossuniserve_notice', reason);
   location.replace('../Landing/landing.html#staff-login');
 }
@@ -534,9 +535,15 @@ function navigate(key, options={}) {
   UniServeUX.closeStaffPopovers?.();
   if (key === 'accessreview') key = 'users';
   if (!TITLES[key]) key = 'dashboard';
+  if(options.fromSidebar&&sessionStorage.getItem('uniserve_staff_navigation_started')!=='1'){
+    sessionStorage.setItem('uniserve_staff_navigation_started','1');
+    sessionStorage.setItem('uniserve_pending_staff_module',key);
+    history.back();
+    return;
+  }
   const changed=key!==state_view;
   if(options.fromSidebar)sessionStorage.setItem('uniserve_staff_navigation_started','1');
-  if(staffModuleHistoryReady&&!options.initial&&!options.fromPopstate&&changed&&sessionStorage.getItem('uniserve_staff_navigation_started')==='1'){
+  if(staffModuleHistoryReady&&!options.initial&&!options.fromPopstate&&(changed||options.forceHistoryEntry)&&sessionStorage.getItem('uniserve_staff_navigation_started')==='1'){
     history.pushState({uniserveStaffModuleHistory:true,module:key},'',location.pathname+location.search+'#staff-view='+encodeURIComponent(key));
   }
   if (key === 'transactions' && state_view !== 'transactions' && typeof clearPersonnelTxnContextFilters === 'function') clearPersonnelTxnContextFilters();
@@ -1316,4 +1323,4 @@ async function saveProfilePassword(){
 }
 
 renderSidebar();
-document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady){const initial=currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard';initializeStaffModuleHistory(initial);navigate(initial,{initial:true});}},{once:true});
+document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady){const pending=sessionStorage.getItem('uniserve_pending_staff_module');sessionStorage.removeItem('uniserve_pending_staff_module');const initial=TITLES[pending]?pending:currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard';initializeStaffModuleHistory(pending?'dashboard':initial);navigate(initial,pending?{fromSidebar:true,forceHistoryEntry:true}:{initial:true});}},{once:true});

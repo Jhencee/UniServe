@@ -11,6 +11,7 @@
   function clearSession(message) {
     sessionStorage.removeItem('ossuniserve_session');
     sessionStorage.removeItem('uniserve_staff_navigation_started');
+    sessionStorage.removeItem('uniserve_pending_staff_module');
     if (message) sessionStorage.setItem('ossuniserve_notice', message);
   }
 

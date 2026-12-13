@@ -249,11 +249,14 @@ document.getElementById('yearNow').textContent = new Date().getFullYear();
 
 const sessionNotice = sessionStorage.getItem('ossuniserve_notice');
 if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(escapeHtml(sessionNotice), 'err'); }
+let staffHistoryRedirectPending = false;
 
 (function redirectIfAlreadyLoggedIn() {
   const historyReturn = window.UniServeStaffPageAuth?.cameFromHistory();
   if (historyReturn && location.hash === '#staff-login') {
-    if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+    if (sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
+      if (returnToStaffDashboard()) return;
+    } else {
       requireManualStaffLogin();
       window.UniServeStaffPageAuth.invalidateOnLoginHistory();
     }
@@ -276,7 +279,9 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
 
 window.addEventListener('pageshow', event => {
   if (!event.persisted || location.hash !== '#staff-login') return;
-  if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+  if (sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
+    if (returnToStaffDashboard()) return;
+  } else {
     requireManualStaffLogin();
     window.UniServeStaffPageAuth.invalidateOnLoginHistory();
   }
@@ -312,6 +317,25 @@ function requireManualStaffLogin() {
   localStorage.removeItem('ossuniserve_remember_user');
   try { navigator.credentials?.preventSilentAccess?.().catch(() => {}); } catch (_) {}
 }
+function returnToStaffDashboard() {
+  const session = loadSession();
+  const role = session?.currentUser?.role;
+  if (!session?.token || !['ADMIN', 'SUPER_ADMIN'].includes(role)) {
+    sessionStorage.removeItem('uniserve_staff_navigation_started');
+    sessionStorage.removeItem('uniserve_pending_staff_module');
+    return false;
+  }
+  if (session.currentUser?.id) {
+    const key = role === 'SUPER_ADMIN' ? 'uniserve_super_view:' : 'uniserve_admin_view:';
+    sessionStorage.setItem(key + session.currentUser.id, 'dashboard');
+  }
+  const dashboard = role === 'SUPER_ADMIN' ? '../Super Admin/superadmin.html' : '../Admin/admin.html';
+  // The History API cannot delete an earlier login entry. Replacing that entry
+  // when it is reached creates the effective dashboard history boundary.
+  staffHistoryRedirectPending = true;
+  location.replace(dashboard);
+  return true;
+}
 function showLogin(pushHistory = true) {
   if (pushHistory && location.hash !== '#staff-login') {
     history.pushState({ uniserveStaffLogin: true }, '', location.pathname + location.search + '#staff-login');
@@ -337,7 +361,7 @@ window.addEventListener('popstate', () => {
   if (location.hash === '#staff-login') showLogin(false);
   else showScreen('landing');
 });
-if (location.hash === '#staff-login') showLogin(false);
+if (location.hash === '#staff-login' && !staffHistoryRedirectPending) showLogin(false);
 function togglePasswordVisibility(inputId, btn) {
   const input = document.getElementById(inputId);
   const isHidden = input.type === 'password';
