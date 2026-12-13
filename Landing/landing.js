@@ -254,6 +254,7 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
   const historyReturn = window.UniServeStaffPageAuth?.cameFromHistory();
   if (historyReturn && location.hash === '#staff-login') {
     if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+      requireManualStaffLogin();
       window.UniServeStaffPageAuth.invalidateOnLoginHistory();
     }
     showScreen('loginScreen');
@@ -276,9 +277,10 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
 window.addEventListener('pageshow', event => {
   if (!event.persisted || location.hash !== '#staff-login') return;
   if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+    requireManualStaffLogin();
     window.UniServeStaffPageAuth.invalidateOnLoginHistory();
   }
-  if (location.hash === '#staff-login') showScreen('loginScreen');
+  if (location.hash === '#staff-login') showLogin(false);
 });
 
 function applyPortalAvailability() {
@@ -305,6 +307,11 @@ function showLanding() {
   if (location.hash === '#staff-login') history.replaceState({ uniserveStaffLogin: false }, '', location.pathname + location.search);
   showScreen('landing');
 }
+function requireManualStaffLogin() {
+  sessionStorage.setItem('uniserve_require_manual_staff_login', '1');
+  localStorage.removeItem('ossuniserve_remember_user');
+  try { navigator.credentials?.preventSilentAccess?.().catch(() => {}); } catch (_) {}
+}
 function showLogin(pushHistory = true) {
   if (pushHistory && location.hash !== '#staff-login') {
     history.pushState({ uniserveStaffLogin: true }, '', location.pathname + location.search + '#staff-login');
@@ -313,12 +320,16 @@ function showLogin(pushHistory = true) {
   LoginTurnstile.init();
   document.getElementById('loginErr').hidden = true;
   clearLoginFieldErrors();
-  const savedUser = localStorage.getItem('ossuniserve_remember_user');
+  const manualLogin = sessionStorage.getItem('uniserve_require_manual_staff_login') === '1';
+  const savedUser = manualLogin ? '' : localStorage.getItem('ossuniserve_remember_user');
   document.getElementById('loginUser').value = savedUser || '';
   document.getElementById('loginPass').value = '';
   document.getElementById('loginPass').type = 'password';
+  document.getElementById('loginUser').setAttribute('autocomplete', manualLogin ? 'off' : 'username');
+  document.getElementById('loginPass').setAttribute('autocomplete', manualLogin ? 'new-password' : 'current-password');
+  document.getElementById('staffLoginForm').setAttribute('autocomplete', manualLogin ? 'off' : 'on');
   const rememberBox = document.getElementById('loginRemember');
-  if (rememberBox) rememberBox.checked = !!savedUser;
+  if (rememberBox) { rememberBox.checked = !!savedUser; rememberBox.closest('.remember-row').hidden = manualLogin; }
   const btn = document.getElementById('loginPassToggle');
   if (btn) { btn.innerHTML = profilePasswordEye(true); btn.setAttribute('aria-label', 'Show password'); btn.setAttribute('aria-pressed', 'false'); }
 }
@@ -423,6 +434,7 @@ async function doLogin(mfaCode='') {
   logActivity(db, user, 'Logged in', { category: 'Authentication' });
   saveDB(db);
   sessionStorage.removeItem('uniserve_staff_navigation_started');
+  sessionStorage.removeItem('uniserve_require_manual_staff_login');
   saveSession({ currentUser: user, token });
   location.href = user.role === 'SUPER_ADMIN' ? '../Super Admin/superadmin.html' : '../Admin/admin.html';
 }

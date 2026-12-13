@@ -53,13 +53,13 @@
   function invalidateOnLoginHistory() {
     const session = readSession();
     sessionStorage.removeItem('ossuniserve_session');
-    if (!session.token) return;
-    nativeFetch(api + '/logout', {
+    if (!session.token) return Promise.resolve(null);
+    return nativeFetch(api + '/logout', {
       method: 'POST',
       cache: 'no-store',
       keepalive: true,
       headers: { Accept: 'application/json', Authorization: 'Bearer ' + session.token }
-    }).catch(() => {});
+    }).catch(() => null);
   }
 
   function cameFromHistory() {
