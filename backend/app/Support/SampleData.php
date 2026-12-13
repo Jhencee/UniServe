@@ -57,4 +57,21 @@ final class SampleData
     {
         return is_array($payload) && (($payload['sampleData']['batch'] ?? null) === self::BATCH);
     }
+
+    /**
+     * True for a sample queue or for a queue carrying sample feedback. Used by every feedback,
+     * CSAT and CSM path so demonstration responses never reach official or public figures.
+     */
+    public static function isSampleQueue(?string $rowId, ?array $queue): bool
+    {
+        return self::isId($rowId) || self::hasMarker($queue)
+            || (is_array($queue) && (($queue['feedback']['sampleData'] ?? null) === self::BATCH));
+    }
+
+    /** Extensions recorded on a sample payload, e.g. ['request-actions-v1', 'csm-demo-v1']. */
+    public static function extensions(?array $payload): array
+    {
+        $list = is_array($payload) ? ($payload['sampleData']['extensions'] ?? []) : [];
+        return is_array($list) ? array_values(array_filter($list, 'is_string')) : [];
+    }
 }

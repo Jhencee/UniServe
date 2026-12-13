@@ -318,3 +318,280 @@ it('purges and then inserts a fresh complete batch with --if-absent', function (
     expect($code)->toBe(0)->and($out)->toContain('Inserted sample batch')->and(sampleCounts())->toBe(FULL_BATCH)
         ->and(array_diff_key(($this->realSnapshot)(), ['system_audit' => 1]))->toBe(array_diff_key($real, ['system_audit' => 1]));
 });
+
+it('records a labelled request action only for completed sample visits, at their existing completion time', function () {
+    sampleRun('insert');
+    $decode = fn ($row) => json_decode(Crypt::decryptString($row->payload), true);
+    $checked = 0;
+    foreach (DB::table('shared_transactions')->get() as $row) if (SampleData::isId($row->id)) {
+        $t = $decode($row);
+        expect($t['requestStatus'])->toBe('Completed')
+            ->and($t['requestStatusHistory'])->toHaveCount(1)
+            ->and($t['requestStatusHistory'][0])->toMatchArray(['from' => 'Pending', 'to' => 'Completed', 'by' => SampleData::ACTOR_NAME, 'at' => $t['completedAt'], 'sampleData' => SampleData::BATCH])
+            ->and($t['requestStatusHistory'][0]['reason'])->toContain('Not an action by OSS staff')
+            ->and($t['serviceFulfilledAt'])->toBe($t['completedAt'])
+            ->and($t['serviceFulfilledBy'])->toBe(SampleData::ACTOR_ID)
+            // The action is never before the request date.
+            ->and(CarbonImmutable::parse($t['serviceFulfilledAt'])->gte(CarbonImmutable::parse($t['receivedAt'])))->toBeTrue();
+        $queue = QueueData::read(DB::table('queues')->where('id', $row->queue_id)->value('portal_payload'));
+        expect($queue['requestStatusHistory'])->toBe($t['requestStatusHistory'])->and($queue['serviceFulfilledAt'])->toBe($t['completedAt']);
+        $checked++;
+    }
+    expect($checked)->toBe(72);
+    foreach (DB::table('shared_appointments')->get() as $row) if (SampleData::isId($row->id)) {
+        $a = $decode($row);
+        if ($row->status === 'Completed') expect($a['requestStatusHistory'][0]['at'])->toBe($a['serviceFulfilledAt'])->and($a['requestStatus'])->toBe('Completed');
+        else expect($a)->not->toHaveKey('requestStatusHistory')->and($a)->not->toHaveKey('serviceFulfilledAt')->and($a['requestStatus'])->not->toBe('Completed');
+    }
+    foreach (DB::table('queues')->where('status', 'Cancelled')->get() as $row) if (SampleData::isId($row->id)) expect(QueueData::read($row->portal_payload))->not->toHaveKey('requestStatusHistory');
+
+    // The service report receives the recorded action; ARTA and lifecycle records stay untouched.
+    DB::table('academic_years')->insert(['id' => 'ay-2026', 'label' => 'AY 2026-2027', 'start_date' => '2026-08-01', 'end_date' => '2027-07-31', 'is_current' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $service = DB::table('shared_transactions')->get()->filter(fn ($r) => SampleData::isId($r->id))->map($decode)->countBy('service')->keys()->first();
+    $report = collect($this->postJson('/api/report-data', ['kind' => 'service', 'serviceKey' => $service, 'academicYearId' => 'ay-2026', 'includeConf' => false], adminHeaders())->assertOk()->json('transactions'))->filter(fn ($t) => SampleData::isId($t['id']));
+    expect($report)->not->toBeEmpty()->and($report->every(fn ($t) => !empty($t['serviceFulfilledAt']) && ($t['requestStatusHistory'][0]['to'] ?? null) === 'Completed'))->toBeTrue()
+        ->and(DB::table('transaction_lifecycles')->count())->toBe(0)
+        ->and(DB::table('personnel_assignments')->get(['id'])->filter(fn ($r) => SampleData::isId($r->id))->count())->toBe(0);
+});
+
+// ---------------------------------------------------------------- extend (request actions, pickups, demonstration CSM)
+
+const EXTENSION_KEYS = ['requestStatusRevision', 'requestStatusHistory', 'serviceFulfilledAt', 'serviceFulfilledBy', 'documentPreparation', 'deliveryFormat', 'pickupStatus', 'pickupUpdatedAt', 'documentReadyAt', 'documentReleasedAt', 'documentReleasedBy', 'pickupSampleNote', 'pickupClaimedBy', 'pickupIdentityCheck'];
+
+/** Decrypted sample payloads keyed by table and id, for comparisons independent of ciphertext. */
+function samplePayloads(): array
+{
+    $out = [];
+    foreach (SampleData::LIKE_PREFIXES as $table => $prefix) foreach (DB::table($table)->get() as $row) if (SampleData::isId($row->id)) {
+        $payload = $table === 'queues' ? QueueData::read($row->portal_payload) : json_decode(Crypt::decryptString($row->payload), true);
+        $out[$table][$row->id] = ['status' => $row->status ?? null, 'revision' => $row->revision ?? null, 'payload' => $payload];
+    }
+    return $out;
+}
+/**
+ * Returns the batch to the state the production insert (commit c34e297) left it in: no request
+ * actions, no pickups, no demonstration feedback, no extension markers. That insert never set any
+ * of these keys, and set requestStatus Pending on every completed record.
+ */
+function sortedKeys(array $a): array { foreach ($a as &$v) if (is_array($v)) $v = sortedKeys($v); unset($v); if (!array_is_list($a)) ksort($a); return $a; }
+function stripSampleExtensions(): void
+{
+    $strip = function (array $p): array {
+        if (!SampleData::extensions($p)) return $p;
+        foreach (EXTENSION_KEYS as $k) unset($p[$k]);
+        if (($p['feedback']['sampleData'] ?? null) === SampleData::BATCH) unset($p['feedback']);
+        unset($p['sampleData']['extensions']);
+        if (in_array($p['requestStatus'] ?? null, ['Completed', 'Released'], true)) $p['requestStatus'] = 'Pending';
+        return $p;
+    };
+    foreach (DB::table('queues')->get() as $row) if (SampleData::isId($row->id)) DB::table('queues')->where('id', $row->id)->update(['portal_payload' => QueueData::write($strip(QueueData::read($row->portal_payload)))]);
+    foreach (['shared_transactions', 'shared_appointments'] as $table) foreach (DB::table($table)->get() as $row) if (SampleData::isId($row->id)) {
+        $p = json_decode(Crypt::decryptString($row->payload), true);
+        if (!SampleData::extensions($p)) continue;
+        $update = ['payload' => Crypt::encryptString(json_encode($strip($p)))];
+        if ($table === 'shared_appointments') $update['revision'] = $row->revision - 1;
+        DB::table($table)->where('id', $row->id)->update($update);
+    }
+}
+function setDocumentOutput(string $value): void
+{
+    foreach (DB::table('service_catalog')->get() as $row) {
+        $p = json_decode($row->payload, true) ?? [];
+        $p['arta']['documentOutput'] = $value;
+        DB::table('service_catalog')->where('key', $row->key)->update(['payload' => json_encode($p)]);
+    }
+}
+
+it('extends a batch inserted before extensions existed, once, matching a fresh insert exactly', function () {
+    $real = ($this->realSnapshot)();
+    sampleRun('insert');
+    $fresh = sortedKeys(samplePayloads());
+    stripSampleExtensions();
+    $old = samplePayloads();
+    expect(collect($old['shared_transactions'])->every(fn ($r) => $r['payload']['requestStatus'] === 'Pending' && !isset($r['payload']['requestStatusHistory'])))->toBeTrue();
+
+    [$vCode, $vOut] = sampleRun('verify');
+    expect($vCode)->toBe(0)->and($vOut)->toContain('Extension request-actions-v1 is not yet applied to 72 completed sample visits (run extend).')
+        ->and($vOut)->toContain('Extension csm-demo-v1 is not yet applied to 72');
+
+    $audits = DB::table('system_audit')->count();
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('Extended sample batch')
+        ->and($out)->toContain('queues: 72 updated')->and($out)->toContain('shared_transactions: 72 updated')->and($out)->toContain('shared_appointments: 26 updated')
+        ->and($out)->toContain('72 request actions (0 with document pickup), 48 demonstration CSM responses')
+        ->and($out)->toContain('"problems": []')->and($out)->toContain('"notes": []')
+        ->and(DB::table('system_audit')->count())->toBe($audits + 1)
+        ->and(DB::table('system_audit')->where('action', 'Sample data extended')->count())->toBe(1);
+    // The same records, statuses, revisions and timestamps as a batch inserted with the extensions.
+    expect(sortedKeys(samplePayloads()))->toBe($fresh)->and(sampleCounts())->toBe(FULL_BATCH)
+        ->and(array_diff_key(($this->realSnapshot)(), ['system_audit' => 1]))->toBe(array_diff_key($real, ['system_audit' => 1]));
+    // Only payloads changed: no row was added to any table.
+    expect(DB::table('transaction_lifecycles')->count())->toBe(0);
+});
+
+it('changes nothing and writes no audit entry when extend runs again', function () {
+    sampleRun('insert');
+    stripSampleExtensions();
+    sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    $before = sampleTablesDump(); $audits = DB::table('system_audit')->count();
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('already has every extension it can take. Nothing was changed.')
+        ->and(sampleTablesDump())->toBe($before)->and(DB::table('system_audit')->count())->toBe($audits);
+});
+
+it('refuses to extend without confirmation, an absent batch, or an inconsistent batch', function () {
+    [$noConfirm] = sampleRun('extend');
+    expect($noConfirm)->toBe(1);
+    [$absent, $absentOut] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($absent)->toBe(1)->and($absentOut)->toContain('is not present. Nothing was changed.');
+    sampleRun('insert');
+    stripSampleExtensions();
+    $id = DB::table('shared_visitor_log')->get(['id'])->first(fn ($r) => SampleData::isId($r->id))->id;
+    DB::table('shared_visitor_log')->where('id', $id)->delete();
+    $before = sampleTablesDump();
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(1)->and($out)->toContain('incomplete or inconsistent. Nothing was changed.')
+        ->and($out)->toContain('shared_visitor_log: 71 marked sample rows, expected 72.')
+        ->and(sampleTablesDump())->toBe($before);
+});
+
+it('rolls back a failed extension completely', function () {
+    sampleRun('insert');
+    stripSampleExtensions();
+    $before = sampleTablesDump();
+    // Fail on the last appointment write, after queues and transactions were already updated.
+    DB::statement("CREATE TRIGGER fail_extend BEFORE UPDATE ON shared_appointments BEGIN SELECT RAISE(ABORT, 'simulated failure'); END");
+    expect(fn () => sampleRun('extend', ['--confirm' => SampleData::BATCH]))->toThrow(Exception::class);
+    DB::statement('DROP TRIGGER fail_extend');
+    expect(sampleTablesDump())->toBe($before)->and(DB::table('system_audit')->where('action', 'Sample data extended')->count())->toBe(0);
+    expect(sampleRun('extend', ['--confirm' => SampleData::BATCH])[0])->toBe(0);
+});
+
+it('records labelled document pickups only for services confirmed as producing a physical document', function () {
+    setDocumentOutput('physical');
+    [$code, $out] = sampleRun('insert');
+    expect($code)->toBe(0);
+    $pickups = 0;
+    foreach (samplePayloads()['shared_transactions'] as $r) {
+        $t = $r['payload'];
+        if (($t['pickupStatus'] ?? null) !== 'Claimed') { expect($t['requestStatus'])->toBe('Completed'); continue; }
+        $pickups++;
+        $h = $t['requestStatusHistory'];
+        expect($t['requestStatus'])->toBe('Released')->and(array_column($h, 'to'))->toBe(['In Progress', 'For Release', 'Released'])
+            ->and(collect($h)->every(fn ($e) => $e['by'] === SampleData::ACTOR_NAME && $e['sampleData'] === SampleData::BATCH && str_contains($e['reason'], 'Not an action by OSS staff')))->toBeTrue()
+            ->and($h[0]['at'])->toBe($t['completedAt'])
+            ->and($t['documentReadyAt'] > $t['completedAt'] && $t['documentReleasedAt'] > $t['documentReadyAt'])->toBeTrue()
+            ->and($t['serviceFulfilledAt'])->toBe($t['documentReleasedAt'])
+            ->and($t['pickupSampleNote'])->toBe('Demonstration only. No document was prepared or released.')
+            ->and($t['pickupIdentityCheck'])->toContain('no identity check was performed')
+            ->and(CarbonImmutable::parse($t['documentReleasedAt'])->setTimezone('Asia/Manila')->toDateString() <= '2026-12-12')->toBeTrue();
+    }
+    expect($pickups)->toBeGreaterThan(30)->and($pickups)->toBeLessThan(72)
+        ->and($out)->toContain("72 request actions ({$pickups} with document pickup)");
+    // Nothing is left in a state the admin dashboard counts as work in progress.
+    foreach (samplePayloads()['queues'] as $r) expect(in_array($r['payload']['pickupStatus'] ?? null, ['Preparing', 'Ready'], true))->toBeFalse();
+});
+
+it('records no pickups for services that are not confirmed, digital-only or without a document', function () {
+    foreach (['not_confirmed', 'none', 'digital'] as $value) {
+        setDocumentOutput($value);
+        sampleRun('insert');
+        expect(collect(samplePayloads()['shared_transactions'])->filter(fn ($r) => isset($r['payload']['pickupStatus']))->count())->toBe(0);
+        sampleRun('purge');
+    }
+});
+
+it('keeps demonstration CSM responses out of official CSM, CSAT and public ratings, and shows them only on request', function () {
+    // A genuine completed visit with a real CSM response, which official figures must keep counting.
+    $genuine = ['id' => 'q00000000000feed1', 'visitId' => 'VIS-000777', 'number' => 'A-002', 'name' => 'Genuine Respondent', 'email' => 'respondent@gmail.com', 'visitorType' => 'Student', 'serviceKey' => 'good_moral', 'serviceLabel' => 'Good Moral', 'source' => 'Walk-in', 'status' => 'Completed', 'createdAt' => '2026-12-01T01:00:00+00:00', 'completedAt' => '2026-12-01T02:00:00+00:00',
+        'feedback' => ['questionnaireVersion' => \App\Support\CsmSurvey::VERSION, 'clientType' => 'Citizen', 'cc1' => 1, 'cc2' => 1, 'cc3' => 1, 'sqd' => array_fill(0, 9, 5), 'originalReference' => 'VIS-000777', 'service' => 'Good Moral', 'serviceKey' => 'good_moral', 'submittedAt' => '2026-12-01T02:10:00+00:00', 'completedAt' => '2026-12-01T02:00:00+00:00']];
+    DB::table('queues')->insert(QueueData::index($genuine) + ['id' => $genuine['id'], 'queue_number' => 'A-002', 'prefix' => 'A', 'seq' => 2, 'visitor_type' => 'Student', 'service_label_text' => 'Good Moral', 'source' => 'Walk-in', 'status' => 'Completed', 'portal_payload' => QueueData::write($genuine)]);
+
+    $official = fn () => [
+        $this->getJson('/api/reports', superHeaders())->assertOk()->json(['csmSummary']),
+        $this->getJson('/api/reports', superHeaders())->assertOk()->json(['feedbackSummary']),
+        $this->getJson('/api/service-evaluations', adminHeaders())->assertOk()->json(),
+        $this->getJson('/api/public-feedback')->assertOk()->json(),
+    ];
+    $before = $official();
+    sampleRun('insert');
+    $after = $official();
+    expect($after)->toBe($before)
+        ->and(collect($after[2]['csmResponses'])->pluck('reference')->all())->toBe(['VIS-000777'])
+        ->and($after[2])->not->toHaveKey('demonstration');
+
+    $demo = $this->getJson('/api/service-evaluations?demonstration=1', adminHeaders())->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json();
+    $sampleFeedback = collect(samplePayloads()['queues'])->pluck('payload.feedback')->filter()->values();
+    expect($demo['demonstration'])->toBeTrue()->and($demo['demonstrationBatch'])->toBe(SampleData::BATCH)
+        ->and($demo['csmResponses'])->toHaveCount(48)->and($sampleFeedback)->toHaveCount(48)
+        ->and(collect($demo['csmResponses'])->pluck('reference')->contains('VIS-000777'))->toBeFalse()
+        ->and($demo['csmTransactions'])->toHaveCount(72)
+        ->and($demo['responses'])->toBe([])
+        ->and($sampleFeedback->every(fn ($f) => \App\Support\CsmSurvey::complete($f) && $f['sampleData'] === SampleData::BATCH && $f['email'] === null && $f['clientType'] === 'Citizen'))->toBeTrue();
+    // Each response belongs to a completed sample visit and was submitted after it, inside the window.
+    foreach (samplePayloads()['queues'] as $r) if (isset($r['payload']['feedback'])) {
+        $f = $r['payload']['feedback'];
+        expect($r['status'])->toBe('Completed')->and($f['originalReference'])->toBe($r['payload']['visitId'])
+            ->and($f['submittedAt'] > $f['completedAt'])->toBeTrue()->and($f['surveyDate'] <= '2026-12-12')->toBeTrue();
+    }
+    // Demonstration mode is staff-only, like the official summary.
+    $this->getJson('/api/service-evaluations?demonstration=1')->assertUnauthorized();
+});
+
+it('purges extended records, including demonstration feedback and pickups, and nothing genuine', function () {
+    $real = ($this->realSnapshot)();
+    setDocumentOutput('physical');
+    sampleRun('insert');
+    expect(sampleRun('purge')[0])->toBe(0)->and(array_sum(sampleCounts()))->toBe(0)
+        ->and($this->getJson('/api/service-evaluations?demonstration=1', adminHeaders())->json('csmResponses'))->toBe([]);
+    $after = ($this->realSnapshot)();
+    expect(array_diff_key($after, ['system_audit' => 1, 'service_catalog' => 1]))->toBe(array_diff_key($real, ['system_audit' => 1, 'service_catalog' => 1]));
+});
+
+it('gives the Transaction Summary and Service Report a recorded action for every completed sample transaction', function () {
+    sampleRun('insert');
+    $rows = collect($this->postJson('/api/report-data', ['kind' => 'combined', 'includeConf' => false], adminHeaders())->assertOk()->json('transactions'))
+        ->filter(fn ($t) => SampleData::isId($t['id'] ?? null));
+    expect($rows)->toHaveCount(72)
+        ->and($rows->every(fn ($t) => $t['requestStatus'] === 'Completed' && $t['serviceFulfilledAt'] === $t['completedAt'] && end($t['requestStatusHistory'])['to'] === 'Completed'))->toBeTrue();
+    // Hand the same records to the Transaction Summary's own row builder (shared/service-transaction-summary.js).
+    file_put_contents($file = sys_get_temp_dir().'/uniserve-summary-rows.json', json_encode($rows->values()->all()));
+    $script = base_path('../shared/service-transaction-summary.js');
+    $node = "const vm=require('vm'),fs=require('fs');const c={window:{},Intl,Date,Map,Number,String,Math};vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);"
+        ."const rows=c.window.ServiceTransactionSummary.build(JSON.parse(fs.readFileSync(process.argv[2],'utf8')),{from:'2026-11-10',to:'2026-12-12'});console.log(JSON.stringify(rows));";
+    $out = json_decode(shell_exec('node -e '.escapeshellarg($node).' '.escapeshellarg($script).' '.escapeshellarg($file)), true);
+    @unlink($file);
+    expect($out)->toHaveCount(72)
+        ->and(collect($out)->every(fn ($r) => $r['actedAt'] !== null && $r['processingTime'] !== 'Not available'))->toBeTrue();
+});
+
+it('never overwrites a sample request that staff already acted on, and keeps reporting it', function () {
+    sampleRun('insert');
+    stripSampleExtensions();
+    // A staff member moved one completed sample walk-in's request to In Progress after insertion.
+    $row = DB::table('shared_transactions')->get()->first(fn ($r) => SampleData::isId($r->id));
+    $t = json_decode(Crypt::decryptString($row->payload), true);
+    $staff = ['from' => 'Pending', 'to' => 'In Progress', 'by' => 'Office Admin', 'at' => '2026-12-13T06:00:00+00:00', 'reason' => ''];
+    $t['requestStatus'] = 'In Progress'; $t['requestStatusHistory'] = [$staff];
+    DB::table('shared_transactions')->where('id', $row->id)->update(['payload' => Crypt::encryptString(json_encode($t))]);
+    $q = QueueData::read(DB::table('queues')->where('id', $row->queue_id)->value('portal_payload'));
+    $q['requestStatus'] = 'In Progress'; $q['requestStatusHistory'] = [$staff];
+    DB::table('queues')->where('id', $row->queue_id)->update(['portal_payload' => QueueData::write($q)]);
+    $txnBefore = DB::table('shared_transactions')->where('id', $row->id)->value('payload');
+
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('71 request actions')->and($out)->toContain('skipped: 1 completed sample visits')
+        ->and($out)->toContain($q['visitId'])
+        ->and($out)->toContain('Extension request-actions-v1 is not yet applied to 1 completed sample visits')
+        ->and(DB::table('shared_transactions')->where('id', $row->id)->value('payload'))->toBe($txnBefore);
+    $after = QueueData::read(DB::table('queues')->where('id', $row->queue_id)->value('portal_payload'));
+    expect($after['requestStatusHistory'])->toBe([$staff])->and($after['requestStatus'])->toBe('In Progress')
+        ->and($after)->not->toHaveKey('serviceFulfilledAt')
+        ->and(SampleData::extensions($after))->not->toContain('request-actions-v1');
+
+    // Later deployments leave it alone and write nothing.
+    $dump = sampleTablesDump(); $audits = DB::table('system_audit')->count();
+    [$again, $againOut] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($again)->toBe(0)->and($againOut)->toContain('Nothing was changed.')->and($againOut)->toContain('skipped: 1')
+        ->and(sampleTablesDump())->toBe($dump)->and(DB::table('system_audit')->count())->toBe($audits);
+});

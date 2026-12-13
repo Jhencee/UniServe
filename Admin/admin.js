@@ -2955,15 +2955,15 @@ let csmReportRevision=0;
 async function openCsmReport(){
  const root=document.getElementById('reportTypeContent');if(!root||!window.CsmReport)return;const revision=++csmReportRevision;
  const period=reportRangeText(reportBounds()),service=reportExtraFilters.csm?.service||'',serviceLabel=(loadDB().services||[]).find(item=>item.key===service)?.label||'';
- root.innerHTML=`<div class="report-csm-context">${reportFilterPopoverHtml()}<span class="report-context-range">${escapeHtml(period)}${serviceLabel?` · ${escapeHtml(serviceLabel)}`:''}</span></div><div id="adminCsmReportPreview" aria-live="polite"><div class="card card-pad" role="status">Loading CSM report…</div></div>`;
+ root.innerHTML=`<div class="report-csm-context">${reportFilterPopoverHtml()}<span class="report-context-range">${escapeHtml(period)}${serviceLabel?` · ${escapeHtml(serviceLabel)}`:''}</span>${window.CsmReport.toggleHtml('openCsmReport()')}</div><div id="adminCsmReportPreview" aria-live="polite"><div class="card card-pad" role="status">Loading CSM report…</div></div>`;
  try{const data=await window.CsmReport.model({...reportBounds(),service});if(revision!==csmReportRevision)return;const target=document.getElementById('adminCsmReportPreview');if(target&&reportTypeSelection==='csm')target.innerHTML=window.CsmReport.preview(data,period,serviceLabel);}
  catch(error){if(revision!==csmReportRevision)return;const target=document.getElementById('adminCsmReportPreview');if(target)target.innerHTML=`<div class="err-box" role="alert">${escapeHtml(error.message||'The CSM report could not be loaded.')}</div>`;}
 }
 async function runCsmAdminReport(kind){
  if(!reportOutputActive)return authorizedReportOutput({kind:'combined',includeConf:false},()=>runCsmAdminReport(kind));
  const period=reportRangeText(reportBounds()),service=reportExtraFilters.csm?.service||'',serviceLabel=(loadDB().services||[]).find(item=>item.key===service)?.label||'',data=await window.CsmReport.model({...reportBounds(),service}),generated=`${actionText(fmtDateTime(new Date()))} by ${currentUser.fullName}`;
- if(kind==='print'){printInjected(reportLetterhead()+window.CsmReport.documentHtml(data,period,generated)+reportSignatureBlock(),true);const db=loadDB();logActivity(db,currentUser,'Printed Client Satisfaction Measurement Report',{category:'Feedback'});saveDB(db);return;}
- await window.CsmReport.excel(`OSS_CSM_Report_${today()}.xlsx`,data,period,generated);const db=loadDB();logActivity(db,currentUser,'Downloaded Client Satisfaction Measurement Report',{category:'Feedback'});saveDB(db);toast('Report downloaded.','ok');
+ if(kind==='print'){printInjected(reportLetterhead()+window.CsmReport.documentHtml(data,period,generated)+reportSignatureBlock(),true);const db=loadDB();logActivity(db,currentUser,'Printed Client Satisfaction Measurement Report'+(data.demonstration?' (demonstration data)':''),{category:'Feedback'});saveDB(db);return;}
+ await window.CsmReport.excel(`OSS_CSM_Report_${today()}.xlsx`,data,period,generated);const db=loadDB();logActivity(db,currentUser,'Downloaded Client Satisfaction Measurement Report'+(data.demonstration?' (demonstration data)':''),{category:'Feedback'});saveDB(db);toast('Report downloaded.','ok');
 }
 function runAdminReportAction(kind) {
   if(reportTypeSelection==='summary')return kind==='print'?printReport():downloadReportExcel();

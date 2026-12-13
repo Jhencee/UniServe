@@ -82,6 +82,9 @@ class SharedFlowController extends Controller {
  }
  public function evaluationSummary(Request $r){
   $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);$services=[];$responses=[];$csmResponses=[];$csmTransactions=[];
+  // Official mode (default) never includes sample data. Demonstration mode returns only the
+  // labelled sample batch, so the two are never mixed in one result.
+  $demonstration=$r->boolean('demonstration');
   // Use one request-local catalog snapshot for privacy classification. This preserves
   // the existing fail-closed defaults without issuing a service_catalog query per visit.
   $serviceMeta=DB::table('service_catalog')->get(['key','label','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>['label'=>$row->label,'confidential'=>array_key_exists('confidential',$data)?(bool)$data['confidential']:in_array($row->key,\App\Support\ServicePrivacy::DEFAULTS,true)]];})->all();
@@ -92,7 +95,10 @@ class SharedFlowController extends Controller {
   $seenCsmTransactions=[];
   foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){
    $q=\App\Support\QueueData::read($row->portal_payload);$f=$q['feedback']??null;
-   if(\App\Support\FeedbackEligibility::csmReportable($q,$row->status,(string)$row->id)&&!$isConfidential($q['serviceKey']??'')){
+   $sample=\App\Support\SampleData::isSampleQueue((string)$row->id,$q);if($sample!==$demonstration)continue;
+   if($demonstration){
+    if($row->status==='Completed'&&!$isConfidential($q['serviceKey']??'')&&!isset($seenCsmTransactions[$row->id])){$seenCsmTransactions[$row->id]=true;$serviceKey=(string)($q['serviceKey']??'');$csmTransactions[]=['serviceKey'=>$serviceKey,'service'=>$q['serviceLabel']??$serviceKey,'completedAt'=>$q['completedAt']??$row->completed_at];}
+   }elseif(\App\Support\FeedbackEligibility::csmReportable($q,$row->status,(string)$row->id)&&!$isConfidential($q['serviceKey']??'')){
     $rootId=\App\Support\FeedbackEligibility::rootQueueId($q,(string)$row->id);
     if($rootId&&!isset($seenCsmTransactions[$rootId])){$seenCsmTransactions[$rootId]=true;$serviceKey=(string)($q['serviceKey']??'');$csmTransactions[]=['serviceKey'=>$serviceKey,'service'=>$q['serviceLabel']??$serviceKey,'completedAt'=>$q['completedAt']??$row->completed_at];}
    }
@@ -108,12 +114,12 @@ class SharedFlowController extends Controller {
    $services[$service]??=['service'=>$service,'count'=>0,'quality'=>0,'timeliness'=>0,'courtesy'=>0,'average'=>0];$services[$service]['count']++;foreach(['quality','timeliness','courtesy'] as $field)$services[$service][$field]+=$f[$field];$services[$service]['average']+=$f['rating'];$responses[]=array_intersect_key($f,array_flip(['originalReference','service','quality','timeliness','courtesy','rating','comment','submittedAt']));
   }
   foreach($services as &$service)foreach(['quality','timeliness','courtesy','average'] as $field)$service[$field]=round($service[$field]/$service['count'],2);unset($service);
-  return response()->json(['services'=>array_values($services),'responses'=>$responses,'csmResponses'=>$csmResponses,'csmTransactions'=>$csmTransactions,'csmServices'=>$csmServices])->header('Cache-Control','no-store, private');
+  return response()->json(['services'=>array_values($services),'responses'=>$responses,'csmResponses'=>$csmResponses,'csmTransactions'=>$csmTransactions,'csmServices'=>$csmServices]+($demonstration?['demonstration'=>true,'demonstrationBatch'=>\App\Support\SampleData::BATCH]:[]))->header('Cache-Control','no-store, private');
  }
  private function feedbackSummary():array {
   $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$completed=0;$withComment=0;$sum=0;$satisfied=0;
   foreach(DB::table('queues')->where('status','Completed')->get() as $row){
-   $q=\App\Support\QueueData::read($row->portal_payload);if(\App\Support\SampleData::isId($row->id))continue;if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)continue;$completed++;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
+   $q=\App\Support\QueueData::read($row->portal_payload);if(\App\Support\SampleData::isSampleQueue((string)$row->id,$q))continue;if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)continue;$completed++;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
    if(!is_numeric($rating)||$rating<1||$rating>5)continue;
    $counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;if(trim($q['feedback']['comment']??'')!=='')$withComment++;
   }
@@ -126,13 +132,14 @@ class SharedFlowController extends Controller {
    $q=\App\Support\QueueData::read($row->portal_payload);$key=(string)($q['serviceKey']??'');
    if((bool)($servicePrivacy[$key]??in_array($key,\App\Support\ServicePrivacy::DEFAULTS,true)))continue;
    if(\App\Support\FeedbackEligibility::csmReportable($q,$row->status,(string)$row->id)){$rootId=\App\Support\FeedbackEligibility::rootQueueId($q,(string)$row->id);if($rootId&&!isset($transactions[$rootId]))$transactions[$rootId]=['serviceKey'=>$key,'service'=>$q['serviceLabel']??$key];}
-   if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)$responses[]=['feedback'=>$q['feedback']];
+   // Demonstration responses never enter official CSM figures.
+   if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION&&!\App\Support\SampleData::isSampleQueue((string)$row->id,$q))$responses[]=['feedback'=>$q['feedback']];
   }
   return \App\Support\CsmSurvey::summary($responses,$transactions);
  }
  public function publicFeedback(){
   $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$sum=0;$satisfied=0;
-  foreach(DB::table('queues')->where('status','Completed')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;if(is_numeric($rating)&&$rating>=1&&$rating<=5){$counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;}}
+  foreach(DB::table('queues')->where('status','Completed')->get() as $row){$q=\App\Support\QueueData::read($row->portal_payload);if(\App\Support\SampleData::isSampleQueue((string)$row->id,$q))continue;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;if(is_numeric($rating)&&$rating>=1&&$rating<=5){$counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;}}
   $total=array_sum($counts);
   return response()->json(['total'=>$total,'average'=>$total?round($sum/$total,1):0,'satisfied'=>$total?(int)round($satisfied/$total*100):0,'distribution'=>array_map(fn($rating)=>['s'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])]);
  }

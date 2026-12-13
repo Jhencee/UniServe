@@ -1,7 +1,7 @@
 <?php
 namespace App\Console\Commands;
 
-use App\Support\{DocumentOutput, EmailIndex, OfficeCalendar, QueueData, SampleData, ServicePrivacy, ServiceRequirements, SystemAudit, TransactionCode, VisitId};
+use App\Support\{CsmSurvey, DocumentOutput, EmailIndex, OfficeCalendar, QueueData, SampleData, ServicePrivacy, ServiceRequirements, SystemAudit, TransactionCode, VisitId};
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\{Crypt, DB, Schema};
@@ -15,6 +15,9 @@ use Random\Randomizer;
  *   insert   Insert the plan in one transaction. Refuses if any sample row already exists.
  *            With --if-absent: a complete, consistent batch is left alone and verified (exit 0);
  *            an incomplete or inconsistent batch is refused with the exact discrepancies (exit 1).
+ *   extend   Add the batch extensions (request actions, document pickup where the service
+ *            confirms physical output, demonstration CSM responses) to the existing batch in
+ *            place. Idempotent per record; never adds or removes rows.
  *   verify   Read-only check that the complete batch exists and is consistent. Fails if it is absent.
  *   purge    Delete only rows that carry both sample markers (row id and payload batch).
  *
@@ -24,7 +27,7 @@ use Random\Randomizer;
  */
 class SampleDataCommand extends Command
 {
-    protected $signature = 'uniserve:sample-data {action=preview : preview|insert|verify|purge} {--confirm= : Required for insert/purge: the batch name} {--seed=20261213 : Deterministic generator seed} {--today= : Override today (Y-m-d), for tests} {--json : Print the plan as JSON} {--if-absent : With insert: skip, verify and succeed when the complete batch already exists}';
+    protected $signature = 'uniserve:sample-data {action=preview : preview|insert|extend|verify|purge} {--confirm= : Required for insert/purge: the batch name} {--seed=20261213 : Deterministic generator seed} {--today= : Override today (Y-m-d), for tests} {--json : Print the plan as JSON} {--if-absent : With insert: skip, verify and succeed when the complete batch already exists}';
     protected $description = 'Preview, insert, verify or purge marked UniServe demonstration records';
 
     private const VISITORS = ['Student' => 36, 'Alumni' => 8, 'Parent/Guardian of a Student' => 9, 'Senior Citizen' => 7];
@@ -35,18 +38,23 @@ class SampleDataCommand extends Command
     private const WINDOW_TO = '2026-12-12';
 
     private Randomizer $rng;
+    private array $extensionCounts = [];
+
+    /** Demonstration CSM responses per batch (about two in three completed visits). */
+    private const CSM_RESPONSES = 48;
 
     public function handle(): int
     {
         $action = $this->argument('action');
-        if (!in_array($action, ['preview', 'insert', 'verify', 'purge'], true)) { $this->error('Action must be preview, insert, verify or purge.'); return self::INVALID; }
-        if (in_array($action, ['insert', 'purge'], true) && $this->option('confirm') !== SampleData::BATCH) {
+        if (!in_array($action, ['preview', 'insert', 'extend', 'verify', 'purge'], true)) { $this->error('Action must be preview, insert, extend, verify or purge.'); return self::INVALID; }
+        if (in_array($action, ['insert', 'extend', 'purge'], true) && $this->option('confirm') !== SampleData::BATCH) {
             $this->error('Refused: pass --confirm='.SampleData::BATCH.' to '.$action.' sample data.');
             return self::FAILURE;
         }
         return match ($action) {
             'preview' => $this->preview(),
             'insert' => $this->insert(),
+            'extend' => $this->extend(),
             'verify' => $this->verify(),
             'purge' => $this->purge(),
         };
@@ -390,12 +398,14 @@ class SampleDataCommand extends Command
                 $counts['queues']++;
                 if ($appointment) DB::table('shared_appointments')->where('id', $appointment['id'])->update(['queue_id' => $queue['id']]);
             }
+            $this->extensionCounts = $this->applyExtensions();
             SystemAudit::record((object) ['id' => null, 'full_name' => SampleData::ACTOR_NAME], 'Data', 'Sample data inserted', SampleData::BATCH, array_map(fn ($table, $n) => ['field' => $table, 'from' => '0', 'to' => (string) $n], array_keys($counts), $counts));
             return $counts;
         });
         $this->info('Inserted sample batch '.SampleData::BATCH.':');
         foreach ($counts as $table => $n) $this->line("  {$table}: {$n}");
         $this->line('  system_audit: 1');
+        $this->printExtensionCounts($this->extensionCounts);
         return self::SUCCESS;
     }
 
@@ -509,6 +519,225 @@ class SampleDataCommand extends Command
         DB::table('shared_transactions')->insert(['id' => $txnId, 'queue_id' => $q['id'], 'payload' => Crypt::encryptString(json_encode($txn)), 'created_at' => $at($q['completedAt']), 'updated_at' => $at($q['completedAt'])]);
     }
 
+    // ---------------------------------------------------------------- extensions
+
+    /**
+     * Extend the existing batch in place: never adds or removes rows, touches only rows that carry
+     * both sample markers, and records each applied extension on the record so a rerun changes nothing.
+     *
+     *  request-actions-v1  Completed sample visits record their request action at their own
+     *                      completedAt. Where the service snapshot confirms physical document
+     *                      output, a document pickup (Ready, then Claimed) is recorded instead.
+     *  csm-demo-v1         48 completed sample visits receive a fictional ARTA CSM v2 response,
+     *                      marked as sample feedback and excluded from every official figure.
+     */
+    private function applyExtensions(): array
+    {
+        $rows = $this->sampleRows();
+        $txnByQueue = []; foreach ($rows['shared_transactions'] as $id => $r) $txnByQueue[$r['row']->queue_id] = $id;
+        $apptByQueue = []; foreach ($rows['shared_appointments'] as $id => $r) if ($r['row']->queue_id) $apptByQueue[$r['row']->queue_id] = $id;
+        $completed = array_filter($rows['queues'], fn ($r) => $r['row']->status === 'Completed' && isset($txnByQueue[$r['row']->id]));
+        // Deterministic choice of respondents, independent of insertion order.
+        $ids = array_keys($completed);
+        usort($ids, fn ($a, $b) => strcmp(hash('sha256', 'csm|'.$a), hash('sha256', 'csm|'.$b)));
+        $respondents = array_flip(array_slice($ids, 0, self::CSM_RESPONSES));
+        $calendar = OfficeCalendar::get();
+        $counts = ['requestActions' => 0, 'pickups' => 0, 'csmResponses' => 0, 'skippedChanged' => [], 'rowsUpdated' => ['queues' => 0, 'shared_transactions' => 0, 'shared_appointments' => 0]];
+        foreach ($completed as $queueId => $r) {
+            $q = $r['payload']; $done = SampleData::extensions($q);
+            $txnId = $txnByQueue[$queueId]; $t = $rows['shared_transactions'][$txnId]['payload'];
+            $apptId = $apptByQueue[$queueId] ?? null; $a = $apptId ? $rows['shared_appointments'][$apptId]['payload'] : null;
+            $changed = ['queue' => false, 'transaction' => false, 'appointment' => false];
+            // Never overwrite a record whose request was already acted on (by OSS staff or anyone else):
+            // it is skipped, left unmarked, and keeps being reported by verify.
+            if (!in_array('request-actions-v1', $done, true) && !($this->requestUntouched($q) && $this->requestUntouched($t) && ($a === null || $this->requestUntouched($a)))) {
+                $counts['skippedChanged'][] = $q['visitId'] ?? $queueId;
+            } elseif (!in_array('request-actions-v1', $done, true)) {
+                $fields = $this->requestActionFields($q, $calendar);
+                $q = $this->withExtension(array_merge($q, $fields['queue']), 'request-actions-v1');
+                $t = $this->withExtension(array_merge($t, $fields['record']), 'request-actions-v1');
+                if ($a !== null) { $a = $this->withExtension(array_merge($a, $fields['appointment']), 'request-actions-v1'); $changed['appointment'] = true; }
+                $changed['queue'] = $changed['transaction'] = true;
+                $counts['requestActions']++; if ($fields['pickup']) $counts['pickups']++;
+            }
+            if (!in_array('csm-demo-v1', $done, true)) {
+                if (isset($respondents[$queueId]) && !isset($q['feedback'])) { $q['feedback'] = $this->demoFeedback($q); $counts['csmResponses']++; }
+                $q = $this->withExtension($q, 'csm-demo-v1'); $changed['queue'] = true;
+            }
+            if ($changed['queue']) { DB::table('queues')->where('id', $queueId)->update(['portal_payload' => QueueData::write($q)]); $counts['rowsUpdated']['queues']++; }
+            if ($changed['transaction']) { DB::table('shared_transactions')->where('id', $txnId)->update(['payload' => Crypt::encryptString(json_encode($t))]); $counts['rowsUpdated']['shared_transactions']++; }
+            if ($changed['appointment']) { DB::table('shared_appointments')->where('id', $apptId)->update(['payload' => Crypt::encryptString(json_encode($a)), 'revision' => $rows['shared_appointments'][$apptId]['row']->revision + 1]); $counts['rowsUpdated']['shared_appointments']++; }
+        }
+        return $counts;
+    }
+
+    /** The request is exactly as the sample insert left it: Pending, with no recorded action, fulfilment or pickup. */
+    private function requestUntouched(array $p): bool
+    {
+        return ($p['requestStatus'] ?? null) === 'Pending' && empty($p['requestStatusHistory']) && empty($p['serviceFulfilledAt'])
+            && !isset($p['pickupStatus']) && empty($p['documentReleasedAt']) && empty($p['documentReadyAt']);
+    }
+
+    /** Tables extend writes to that cannot roll back (MySQL engines other than InnoDB). Empty on other drivers. */
+    private function nonTransactionalTables(): array
+    {
+        if (DB::getDriverName() !== 'mysql') return [];
+        $bad = [];
+        foreach (['queues', 'shared_transactions', 'shared_appointments', 'system_audit'] as $table) {
+            $engine = DB::selectOne('SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$table])->engine ?? 'missing';
+            if (strtolower((string) $engine) !== 'innodb') $bad[] = "{$table} ({$engine})";
+        }
+        return $bad;
+    }
+
+    private function withExtension(array $payload, string $extension): array
+    {
+        $payload['sampleData']['extensions'] = array_values(array_unique(array_merge(SampleData::extensions($payload), [$extension])));
+        return $payload;
+    }
+
+    private function sampleHistory(string $from, string $to, string $at, string $reason): array
+    {
+        return ['from' => $from, 'to' => $to, 'by' => SampleData::ACTOR_NAME, 'at' => $at, 'reason' => 'Sample data: '.$reason.' Not an action by OSS staff.', 'sampleData' => SampleData::BATCH];
+    }
+
+    /**
+     * Request-lifecycle fields for one completed sample visit. Without a confirmed physical document
+     * output, the request is completed at the visit's own completedAt (no new timestamp). With one,
+     * the document is marked ready and claimed on later open office days inside the sample window;
+     * those two times are generated, sample-labelled, and state that no document was released.
+     */
+    private function requestActionFields(array $q, array $calendar): array
+    {
+        $completedAt = $q['completedAt'];
+        $pickup = in_array(DocumentOutput::of($q), ['physical', 'both'], true) ? $this->pickupTimes($q, $calendar) : null;
+        if (!$pickup) {
+            $request = ['requestStatus' => 'Completed', 'requestStatusRevision' => 1, 'requestStatusReason' => '',
+                'requestStatusHistory' => [$this->sampleHistory('Pending', 'Completed', $completedAt, 'demonstration request completion.')],
+                'serviceFulfilledAt' => $completedAt, 'serviceFulfilledBy' => SampleData::ACTOR_ID];
+            return ['queue' => $request, 'record' => $request, 'appointment' => $request, 'pickup' => false];
+        }
+        [$readyAt, $releasedAt] = $pickup;
+        $request = ['requestStatus' => 'Released', 'requestStatusRevision' => 3, 'requestStatusReason' => '',
+            'requestStatusHistory' => [
+                $this->sampleHistory('Pending', 'In Progress', $completedAt, 'demonstration document preparation.'),
+                $this->sampleHistory('In Progress', 'For Release', $readyAt, 'demonstration document marked ready.'),
+                $this->sampleHistory('For Release', 'Released', $releasedAt, 'demonstration pickup. No document was prepared or released.'),
+            ],
+            'serviceFulfilledAt' => $releasedAt, 'serviceFulfilledBy' => SampleData::ACTOR_ID];
+        $document = ['documentPreparation' => true, 'deliveryFormat' => 'physical', 'pickupStatus' => 'Claimed', 'pickupUpdatedAt' => $releasedAt,
+            'documentReadyAt' => $readyAt, 'documentReleasedAt' => $releasedAt, 'documentReleasedBy' => SampleData::ACTOR_ID,
+            'pickupSampleNote' => 'Demonstration only. No document was prepared or released.'];
+        return ['queue' => $request + $document, 'appointment' => $request,
+            'record' => $request + $document + ['pickupClaimedBy' => SampleData::ACTOR_NAME, 'pickupIdentityCheck' => 'Sample data: no identity check was performed.'],
+            'pickup' => true];
+    }
+
+    /** Ready 1-2 open office days after completion, claimed 0-3 open days later; null if past the sample window. */
+    private function pickupTimes(array $q, array $calendar): ?array
+    {
+        $rng = new Randomizer(new Mt19937(crc32('pickup|'.$q['id'])));
+        $openDays = function (CarbonImmutable $from, int $count) use ($calendar): ?array {
+            $day = $from;
+            for ($guard = 0; $guard < 60; $guard++) {
+                $day = $day->addDay();
+                $intervals = OfficeCalendar::intervals($day->toDateString(), $calendar);
+                if ($intervals && --$count <= 0) return [$day, $intervals];
+            }
+            return null;
+        };
+        $at = function (CarbonImmutable $day, array $intervals) use ($rng): CarbonImmutable {
+            $range = $intervals[0];
+            $start = CarbonImmutable::parse($day->toDateString().' '.$range[0], 'Asia/Manila');
+            $minutes = max(1, (int) $start->diffInMinutes(CarbonImmutable::parse($day->toDateString().' '.$range[1], 'Asia/Manila')) - 30);
+            return $start->addMinutes($rng->getInt(0, $minutes));
+        };
+        $completed = CarbonImmutable::parse($q['completedAt'])->setTimezone('Asia/Manila')->startOfDay();
+        if (!($ready = $openDays($completed, $rng->getInt(1, 2)))) return null;
+        $readyAt = $at(...$ready);
+        $releaseDays = $rng->getInt(0, 3);
+        $release = $releaseDays ? $openDays($ready[0], $releaseDays) : $ready;
+        if (!$release) return null;
+        $releasedAt = $at(...$release);
+        if ($releasedAt <= $readyAt) $releasedAt = $readyAt->addMinutes($rng->getInt(20, 90));
+        $lastDay = min(self::WINDOW_TO, $this->today()->subDay()->toDateString());
+        if ($releasedAt->toDateString() > $lastDay) return null;
+        return [$readyAt->toIso8601String(), $releasedAt->toIso8601String()];
+    }
+
+    /**
+     * One fictional response to the configured ARTA CSM v2 questionnaire (CsmSurvey fields only),
+     * generated deterministically per visit and marked as sample feedback. Submitted shortly after
+     * the visit's own completion time.
+     */
+    private function demoFeedback(array $q): array
+    {
+        $rng = new Randomizer(new Mt19937(crc32('csm|'.$q['id'])));
+        $weighted = function (array $weights) use ($rng) { $pick = $rng->getInt(1, array_sum($weights)); foreach ($weights as $value => $w) { $pick -= $w; if ($pick <= 0) return $value; } return array_key_last($weights); };
+        $class = $q['guestClass'] ?: 'Student';
+        [$minAge, $maxAge] = match ($class) { 'Alumni' => [23, 40], 'Parent/Guardian of a Student' => [36, 62], 'Senior Citizen' => [60, 82], default => [18, 25] };
+        $cc1 = (int) $weighted([1 => 48, 2 => 22, 3 => 20, 4 => 10]);
+        // A respondent-level tendency keeps answers within one response coherent.
+        $tendency = $weighted(['high' => 60, 'mid' => 32, 'low' => 8]);
+        $scale = match ($tendency) { 'high' => [5 => 62, 4 => 32, 3 => 5, 2 => 1, 1 => 0], 'mid' => [5 => 25, 4 => 45, 3 => 22, 2 => 6, 1 => 2], default => [5 => 8, 4 => 25, 3 => 35, 2 => 22, 1 => 10] };
+        // N/A is more likely for statements about the website, fees and online transactions.
+        $naChance = [0 => 0, 1 => 2, 2 => 2, 3 => 3, 4 => 25, 5 => 40, 6 => 35, 7 => 35, 8 => 2];
+        $sqd = [];
+        foreach (range(0, 8) as $n) $sqd[$n] = $rng->getInt(1, 100) <= $naChance[$n] ? 'na' : (int) $weighted(array_filter($scale));
+        $suggestions = ['Please add more chairs in the waiting area.', 'Sana mas mabilis ang pag-release ng mga dokumento.', 'The queue display was very helpful.', 'Mas malinaw sana ang listahan ng requirements sa website.', 'Staff were courteous and helpful.', 'Please post the office hours near the entrance.'];
+        $submitted = CarbonImmutable::parse($q['completedAt'])->addMinutes($rng->getInt(3, 90));
+        return [
+            'questionnaireVersion' => CsmSurvey::VERSION, 'clientType' => 'Citizen',
+            'sex' => $rng->getInt(1, 10) === 1 ? null : ($rng->getInt(0, 1) ? 'Female' : 'Male'),
+            'age' => $rng->getInt(1, 10) === 1 ? null : $rng->getInt($minAge, $maxAge),
+            'region' => $weighted(['Region III' => 82, 'NCR' => 8, '' => 10]) ?: null,
+            'cc1' => $cc1, 'cc2' => $cc1 === 4 ? 5 : (int) $weighted([1 => 55, 2 => 30, 3 => 10, 4 => 5]), 'cc3' => $cc1 === 4 ? 4 : (int) $weighted([1 => 60, 2 => 30, 3 => 10]),
+            'sqd' => $sqd,
+            'suggestions' => $rng->getInt(1, 100) <= 25 ? $suggestions[$rng->getInt(0, count($suggestions) - 1)] : null,
+            'email' => null,
+            'surveyDate' => $submitted->setTimezone('Asia/Manila')->toDateString(), 'submittedAt' => $submitted->toIso8601String(),
+            'completedAt' => $q['completedAt'], 'originalReference' => $q['visitId'] ?? $q['id'],
+            'service' => $q['serviceLabel'] ?? $q['serviceKey'] ?? '', 'serviceKey' => $q['serviceKey'] ?? '',
+            'sampleData' => SampleData::BATCH,
+        ];
+    }
+
+    private function printExtensionCounts(array $c): void
+    {
+        if (!$c) return;
+        $this->line(sprintf('  extensions: %d request actions (%d with document pickup), %d demonstration CSM responses', $c['requestActions'], $c['pickups'], $c['csmResponses']));
+        if ($c['skippedChanged']) $this->warn('  skipped: '.count($c['skippedChanged']).' completed sample visits whose request was already changed after insertion, left untouched ('.implode(', ', $c['skippedChanged']).')');
+    }
+
+    private function extend(): int
+    {
+        $state = $this->inspectBatch();
+        if (!$state['present']) { $this->error('Refused: sample batch '.SampleData::BATCH.' is not present. Nothing was changed.'); return self::FAILURE; }
+        if (!$state['complete']) {
+            $this->error('Refused: sample batch '.SampleData::BATCH.' is incomplete or inconsistent. Nothing was changed. Discrepancies:');
+            foreach ($state['problems'] as $p) $this->line('  - '.$p);
+            return self::FAILURE;
+        }
+        if ($bad = $this->nonTransactionalTables()) {
+            $this->error('Refused: these tables cannot roll back a failed extension (InnoDB required): '.implode(', ', $bad).'. Nothing was changed.');
+            return self::FAILURE;
+        }
+        $counts = DB::transaction(function () {
+            $counts = $this->applyExtensions();
+            // A genuine record of this operation only when something changed; no other audit entries are created.
+            if (array_sum($counts['rowsUpdated'])) SystemAudit::record((object) ['id' => null, 'full_name' => SampleData::ACTOR_NAME], 'Data', 'Sample data extended', SampleData::BATCH,
+                array_map(fn ($table, $n) => ['field' => $table, 'from' => '', 'to' => (string) $n.' updated'], array_keys($counts['rowsUpdated']), $counts['rowsUpdated']));
+            return $counts;
+        });
+        if (!array_sum($counts['rowsUpdated'])) { $this->info('Sample batch '.SampleData::BATCH.' already has every extension it can take. Nothing was changed.'); $this->printExtensionCounts($counts); }
+        else {
+            $this->info('Extended sample batch '.SampleData::BATCH.':');
+            foreach ($counts['rowsUpdated'] as $table => $n) $this->line("  {$table}: {$n} updated");
+            $this->printExtensionCounts($counts);
+        }
+        return $this->verify();
+    }
+
     // ---------------------------------------------------------------- verify / purge
 
     /**
@@ -570,9 +799,18 @@ class SampleDataCommand extends Command
         $assignments = DB::table('personnel_assignments')->get(['id'])->filter(fn ($r) => SampleData::isId($r->id))->count();
         if ($assignments) $problems[] = "{$assignments} personnel assignments reference sample records.";
         $visitors = array_merge(array_map(fn ($r) => $r['row']->email_hash, $rows['queues']), array_map(fn ($r) => $r['row']->email, $rows['shared_appointments']));
+        // Extensions are reported, never failed, so a batch inserted before they existed still verifies.
+        $completedQueues = array_filter($rows['queues'], fn ($r) => $r['row']->status === 'Completed');
+        $extensions = ['completedVisits' => count($completedQueues)];
+        foreach (['request-actions-v1', 'csm-demo-v1'] as $ext) {
+            $extensions[$ext] = count(array_filter($completedQueues, fn ($r) => in_array($ext, SampleData::extensions($r['payload']), true)));
+            if ($present > 0 && $extensions[$ext] < count($completedQueues)) $notes[] = "Extension {$ext} is not yet applied to ".(count($completedQueues) - $extensions[$ext]).' completed sample visits (run extend).';
+        }
+        $extensions['documentPickups'] = count(array_filter($rows['shared_transactions'], fn ($r) => ($r['payload']['pickupStatus'] ?? null) === 'Claimed'));
+        $extensions['csmResponses'] = count(array_filter($rows['queues'], fn ($r) => (($r['payload']['feedback']['sampleData'] ?? null) === SampleData::BATCH) && CsmSurvey::complete($r['payload']['feedback'])));
         return ['batch' => SampleData::BATCH, 'present' => $present > 0, 'complete' => $present > 0 && !$problems,
             'rows' => array_map('count', $rows), 'expectedRows' => $expected['rows'], 'statusDistribution' => $status,
-            'distinctVisitors' => count(array_unique($visitors)), 'problems' => $problems, 'notes' => $notes];
+            'distinctVisitors' => count(array_unique($visitors)), 'extensions' => $extensions, 'problems' => $problems, 'notes' => $notes];
     }
 
     private function verify(): int
