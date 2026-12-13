@@ -13,7 +13,9 @@ use Random\Randomizer;
  *
  *   preview  Build and print the plan. Writes nothing.
  *   insert   Insert the plan in one transaction. Refuses if any sample row already exists.
- *   verify   Read-only consistency report for inserted sample rows.
+ *            With --if-absent: a complete, consistent batch is left alone and verified (exit 0);
+ *            an incomplete or inconsistent batch is refused with the exact discrepancies (exit 1).
+ *   verify   Read-only check that the complete batch exists and is consistent. Fails if it is absent.
  *   purge    Delete only rows that carry both sample markers (row id and payload batch).
  *
  * Sample records are excluded from ARTA deadline monitoring and ARTA dashboards/reports,
@@ -22,7 +24,7 @@ use Random\Randomizer;
  */
 class SampleDataCommand extends Command
 {
-    protected $signature = 'uniserve:sample-data {action=preview : preview|insert|verify|purge} {--confirm= : Required for insert/purge: the batch name} {--seed=20261213 : Deterministic generator seed} {--today= : Override today (Y-m-d), for tests} {--json : Print the plan as JSON}';
+    protected $signature = 'uniserve:sample-data {action=preview : preview|insert|verify|purge} {--confirm= : Required for insert/purge: the batch name} {--seed=20261213 : Deterministic generator seed} {--today= : Override today (Y-m-d), for tests} {--json : Print the plan as JSON} {--if-absent : With insert: skip, verify and succeed when the complete batch already exists}';
     protected $description = 'Preview, insert, verify or purge marked UniServe demonstration records';
 
     private const VISITORS = ['Student' => 36, 'Alumni' => 8, 'Parent/Guardian of a Student' => 9, 'Senior Citizen' => 7];
@@ -328,6 +330,25 @@ class SampleDataCommand extends Command
 
     private function insert(): int
     {
+        $ifAbsent = (bool) $this->option('if-absent');
+        if ($ifAbsent && ($state = $this->inspectBatch())['present']) {
+            // Never insert over an existing batch, complete or not.
+            if (!$state['complete']) {
+                $this->error('Refused: sample batch '.SampleData::BATCH.' exists but is incomplete or inconsistent. Nothing was inserted. Discrepancies:');
+                foreach ($state['problems'] as $p) $this->line('  - '.$p);
+                $this->line('Investigate with "verify". To start over, purge with --confirm='.SampleData::BATCH.' and insert again.');
+                return self::FAILURE;
+            }
+            $this->info('Sample batch '.SampleData::BATCH.' is already present and complete. Nothing was inserted.');
+            return $this->verify();
+        }
+        $result = $this->insertBatch();
+        // With --if-absent the run always ends with verification of what is now stored.
+        return $result === self::SUCCESS && $ifAbsent ? $this->verify() : $result;
+    }
+
+    private function insertBatch(): int
+    {
         if ($existing = $this->sampleRowCount()) { $this->error("Refused: {$existing} sample rows already exist. Run verify, or purge before inserting again."); return self::FAILURE; }
         try { $plan = $this->plan(); } catch (\RuntimeException $e) { $this->error($e->getMessage()); return self::FAILURE; }
         $hashes = array_map(fn ($v) => EmailIndex::key($v['email']), $plan['visitors']);
@@ -490,24 +511,49 @@ class SampleDataCommand extends Command
 
     // ---------------------------------------------------------------- verify / purge
 
-    /** Sample rows per table that pass both the id pattern and the payload batch marker. */
-    private function sampleRows(): array
+    /**
+     * Sample rows per table that pass both the id pattern and the payload batch marker.
+     * $unmarked receives, per table, ids that use a sample pattern but lack the marker
+     * (or cannot be read): those are never treated as sample data and never purged.
+     */
+    private function sampleRows(?array &$unmarked = null): array
     {
-        $rows = [];
+        $rows = []; $unmarked = [];
         foreach (SampleData::LIKE_PREFIXES as $table => $prefix) {
-            $rows[$table] = [];
+            $rows[$table] = []; $unmarked[$table] = [];
             foreach (DB::table($table)->where('id', 'like', $prefix)->get() as $row) {
                 if (!preg_match(SampleData::ID_PATTERNS[$table], $row->id)) continue;
-                $payload = $table === 'queues' ? QueueData::read($row->portal_payload) : json_decode(Crypt::decryptString($row->payload), true);
+                try { $payload = $table === 'queues' ? QueueData::read($row->portal_payload) : json_decode(Crypt::decryptString($row->payload), true); }
+                catch (\Throwable $e) { $payload = null; }
                 if (SampleData::hasMarker($payload)) $rows[$table][$row->id] = ['row' => $row, 'payload' => $payload];
+                else $unmarked[$table][] = $row->id;
             }
         }
         return $rows;
     }
 
-    private function verify(): int
+    /** Row counts and queue/appointment statuses of one complete batch, from the fixed plan sizes. */
+    private function expectedBatch(): array
     {
-        $rows = $this->sampleRows(); $problems = [];
+        $completed = self::WALK_INS['Completed'] + self::APPOINTMENTS['Completed'];
+        $status = ['queues / Cancelled' => self::WALK_INS['Cancelled'], 'queues / Completed' => $completed];
+        foreach (self::APPOINTMENTS as $s => $n) $status['shared_appointments / '.$s] = $n;
+        ksort($status);
+        return ['rows' => ['queues' => array_sum(self::WALK_INS) + self::APPOINTMENTS['Completed'], 'shared_transactions' => $completed, 'shared_visitor_log' => $completed, 'shared_appointments' => array_sum(self::APPOINTMENTS)], 'status' => $status];
+    }
+
+    /**
+     * Read-only state of the batch. "problems" are integrity failures (missing or extra rows,
+     * unmarked rows with sample ids, broken links, duplicate Visit IDs, ARTA assignments).
+     * "notes" are status changes staff may legitimately make to sample records; they are reported, not failed.
+     */
+    private function inspectBatch(): array
+    {
+        $rows = $this->sampleRows($unmarked); $problems = []; $notes = [];
+        $expected = $this->expectedBatch();
+        $present = array_sum(array_map('count', $rows)) + array_sum(array_map('count', $unmarked));
+        foreach ($rows as $table => $list) if (count($list) !== $expected['rows'][$table]) $problems[] = "{$table}: ".count($list)." marked sample rows, expected {$expected['rows'][$table]}.";
+        foreach ($unmarked as $table => $ids) if ($ids) $problems[] = "{$table}: ".count($ids).' rows use a sample id but lack the batch marker ('.implode(', ', array_slice($ids, 0, 5)).(count($ids) > 5 ? ', ...' : '').').';
         foreach ($rows['shared_transactions'] as $id => $r) if (!isset($rows['queues'][$r['row']->queue_id])) $problems[] = "Transaction {$id} has no sample queue.";
         foreach ($rows['shared_visitor_log'] as $id => $r) if (!isset($rows['queues'][$r['row']->queue_id])) $problems[] = "Visitor log {$id} has no sample queue.";
         foreach ($rows['shared_appointments'] as $id => $r) {
@@ -518,11 +564,23 @@ class SampleDataCommand extends Command
         if (count($visitIds) !== count(array_unique($visitIds))) $problems[] = 'Duplicate Visit IDs among sample records.';
         $status = []; foreach (['queues', 'shared_appointments'] as $table) foreach ($rows[$table] as $r) { $k = $table.' / '.$r['row']->status; $status[$k] = ($status[$k] ?? 0) + 1; }
         ksort($status);
+        if (!$problems) foreach (array_unique(array_merge(array_keys($status), array_keys($expected['status']))) as $k) {
+            if (($status[$k] ?? 0) !== ($expected['status'][$k] ?? 0)) $notes[] = "Status {$k}: ".($status[$k] ?? 0).", inserted as ".($expected['status'][$k] ?? 0).' (changed after insertion).';
+        }
         $assignments = DB::table('personnel_assignments')->get(['id'])->filter(fn ($r) => SampleData::isId($r->id))->count();
         if ($assignments) $problems[] = "{$assignments} personnel assignments reference sample records.";
-        $report = ['batch' => SampleData::BATCH, 'rows' => array_map('count', $rows), 'statusDistribution' => $status, 'distinctVisitors' => count(array_unique(array_map(fn ($r) => $r['row']->email_hash, $rows['queues']) + array_map(fn ($r) => $r['row']->email, $rows['shared_appointments']))), 'problems' => $problems];
-        $this->line(json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-        return $problems ? self::FAILURE : self::SUCCESS;
+        $visitors = array_merge(array_map(fn ($r) => $r['row']->email_hash, $rows['queues']), array_map(fn ($r) => $r['row']->email, $rows['shared_appointments']));
+        return ['batch' => SampleData::BATCH, 'present' => $present > 0, 'complete' => $present > 0 && !$problems,
+            'rows' => array_map('count', $rows), 'expectedRows' => $expected['rows'], 'statusDistribution' => $status,
+            'distinctVisitors' => count(array_unique($visitors)), 'problems' => $problems, 'notes' => $notes];
+    }
+
+    private function verify(): int
+    {
+        $state = $this->inspectBatch();
+        if (!$state['present']) $state['problems'] = array_merge(['The sample batch is not present.'], $state['problems']);
+        $this->line(json_encode(array_diff_key($state, ['present' => 1, 'complete' => 1]), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        return $state['problems'] ? self::FAILURE : self::SUCCESS;
     }
 
     private function purge(): int

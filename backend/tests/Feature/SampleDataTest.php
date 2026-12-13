@@ -194,3 +194,127 @@ it('purges only double-marked sample rows', function () {
     // A fresh insert after a purge is allowed.
     $this->artisan('uniserve:sample-data', ['action' => 'insert', '--confirm' => SampleData::BATCH, '--today' => '2026-12-14'])->assertSuccessful();
 });
+
+// ---------------------------------------------------------------- insert --if-absent
+
+function sampleRun(string $action, array $options = []): array
+{
+    $args = ['action' => $action] + $options;
+    if (in_array($action, ['insert', 'purge'], true)) $args += ['--confirm' => SampleData::BATCH];
+    if ($action === 'insert') $args += ['--today' => '2026-12-14'];
+    $code = Artisan::call('uniserve:sample-data', $args);
+    return [$code, Artisan::output()];
+}
+/** Every row of the four sample tables plus personnel assignments, for byte-level "nothing changed" checks. */
+function sampleTablesDump(): array
+{
+    return collect(['queues', 'shared_transactions', 'shared_visitor_log', 'shared_appointments', 'personnel_assignments'])
+        ->mapWithKeys(fn ($t) => [$t => DB::table($t)->get()->map(fn ($r) => json_encode($r))->sort()->values()->all()])->all();
+}
+const FULL_BATCH = ['queues' => 80, 'shared_transactions' => 72, 'shared_visitor_log' => 72, 'shared_appointments' => 36];
+
+it('inserts the complete batch on the first --if-absent run and verifies it', function () {
+    $real = ($this->realSnapshot)();
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('Inserted sample batch')->and($out)->toContain('"problems": []')
+        ->and(sampleCounts())->toBe(FULL_BATCH)
+        ->and(DB::table('system_audit')->where('action', 'Sample data inserted')->count())->toBe(1)
+        ->and(($this->realSnapshot)())->toBe($real);
+});
+
+it('leaves a complete batch untouched on a second --if-absent run and exits successfully', function () {
+    sampleRun('insert', ['--if-absent' => true]);
+    $before = sampleTablesDump(); $audits = DB::table('system_audit')->count();
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('already present and complete. Nothing was inserted.')->and($out)->toContain('"problems": []')
+        ->and(sampleTablesDump())->toBe($before)
+        ->and(DB::table('system_audit')->count())->toBe($audits);
+});
+
+it('accepts a complete batch from a plain insert, while plain insert still refuses to run twice', function () {
+    expect(sampleRun('insert')[0])->toBe(0);
+    $before = sampleTablesDump();
+    [$plain, $plainOut] = sampleRun('insert');
+    expect($plain)->toBe(1)->and($plainOut)->toContain('Refused: 260 sample rows already exist');
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('already present and complete')->and(sampleTablesDump())->toBe($before);
+});
+
+it('refuses an incomplete batch with the exact discrepancies and changes nothing', function () {
+    sampleRun('insert');
+    // Simulate a batch that lost rows (for example a manual deletion).
+    DB::table('shared_visitor_log')->whereIn('id', [SampleData::logId(1), SampleData::logId(2), SampleData::logId(3)])->delete();
+    DB::table('shared_appointments')->where('id', SampleData::appointmentId(36))->delete();
+    $before = sampleTablesDump();
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(1)
+        ->and($out)->toContain('exists but is incomplete or inconsistent. Nothing was inserted.')
+        ->and($out)->toContain('shared_visitor_log: 69 marked sample rows, expected 72.')
+        ->and($out)->toContain('shared_appointments: 35 marked sample rows, expected 36.')
+        ->and(sampleTablesDump())->toBe($before);
+    expect(sampleRun('verify')[0])->toBe(1);
+});
+
+it('refuses inconsistent records: unmarked sample ids and broken links', function () {
+    sampleRun('insert');
+    // A row with a sample id but no batch marker is never treated as sample data.
+    $row = DB::table('shared_transactions')->where('id', SampleData::transactionId(5))->first();
+    $payload = json_decode(Crypt::decryptString($row->payload), true); unset($payload['sampleData']);
+    DB::table('shared_transactions')->where('id', $row->id)->update(['payload' => Crypt::encryptString(json_encode($payload))]);
+    // A sample logbook entry pointing at a genuine queue.
+    DB::table('shared_visitor_log')->where('id', SampleData::logId(7))->update(['queue_id' => 'q0123456789abcdef']);
+    $before = sampleTablesDump();
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(1)
+        ->and($out)->toContain('shared_transactions: 1 rows use a sample id but lack the batch marker ('.SampleData::transactionId(5).').')
+        ->and($out)->toContain('shared_transactions: 71 marked sample rows, expected 72.')
+        ->and($out)->toContain('Visitor log '.SampleData::logId(7).' has no sample queue.')
+        ->and(sampleTablesDump())->toBe($before);
+    // Purge removes only double-marked rows; the unmarked one stays for investigation.
+    sampleRun('purge');
+    expect(DB::table('shared_transactions')->where('id', SampleData::transactionId(5))->exists())->toBeTrue()
+        ->and(sampleRun('insert', ['--if-absent' => true])[0])->toBe(1);
+});
+
+it('rolls back a partial insertion completely, then inserts cleanly on retry (SQLite)', function () {
+    $real = ($this->realSnapshot)();
+    // Fail on the 40th transaction row, well after queues, logs and appointments were written.
+    DB::statement("CREATE TRIGGER sample_abort BEFORE INSERT ON shared_transactions WHEN NEW.id = '".SampleData::transactionId(40)."' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END");
+    expect(fn () => sampleRun('insert', ['--if-absent' => true]))->toThrow(Exception::class, 'simulated failure');
+    expect(array_sum(sampleCounts()))->toBe(0)
+        ->and(DB::table('system_audit')->where('action', 'Sample data inserted')->count())->toBe(0)
+        ->and(($this->realSnapshot)())->toBe($real);
+    DB::statement('DROP TRIGGER sample_abort');
+    [$code] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and(sampleCounts())->toBe(FULL_BATCH)->and(($this->realSnapshot)())->toBe($real);
+});
+
+it('fails verification for an absent batch and for ARTA assignments on sample records', function () {
+    [$absent, $absentOut] = sampleRun('verify');
+    expect($absent)->toBe(1)->and($absentOut)->toContain('The sample batch is not present.');
+    sampleRun('insert');
+    DB::table('personnel_assignments')->insert(['id' => 'queue:'.SampleData::queueId(1), 'staff_id' => 'admin', 'staff_name' => 'Office Admin', 'revision' => 1, 'history' => '[]', 'created_at' => now(), 'updated_at' => now()]);
+    [$code, $out] = sampleRun('verify');
+    expect($code)->toBe(1)->and($out)->toContain('1 personnel assignments reference sample records.');
+    [$ifAbsent, $ifAbsentOut] = sampleRun('insert', ['--if-absent' => true]);
+    expect($ifAbsent)->toBe(1)->and($ifAbsentOut)->toContain('1 personnel assignments reference sample records.')
+        ->and(sampleCounts())->toBe(FULL_BATCH);
+});
+
+it('reports staff status changes on sample records without failing', function () {
+    sampleRun('insert');
+    $id = DB::table('shared_appointments')->where('status', 'No-show')->get(['id'])->first(fn ($r) => SampleData::isId($r->id))->id;
+    DB::table('shared_appointments')->where('id', $id)->update(['status' => 'Cancelled']);
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('already present and complete')
+        ->and($out)->toContain('Status shared_appointments / No-show: 3, inserted as 4 (changed after insertion).');
+});
+
+it('purges and then inserts a fresh complete batch with --if-absent', function () {
+    $real = ($this->realSnapshot)();
+    sampleRun('insert', ['--if-absent' => true]);
+    expect(sampleRun('purge')[0])->toBe(0)->and(array_sum(sampleCounts()))->toBe(0);
+    [$code, $out] = sampleRun('insert', ['--if-absent' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('Inserted sample batch')->and(sampleCounts())->toBe(FULL_BATCH)
+        ->and(array_diff_key(($this->realSnapshot)(), ['system_audit' => 1]))->toBe(array_diff_key($real, ['system_audit' => 1]));
+});
