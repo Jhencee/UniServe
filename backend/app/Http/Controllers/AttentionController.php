@@ -26,6 +26,18 @@ class AttentionController extends Controller
             }
             foreach(DB::table('confidential_cases')->where('assigned_admin_id',$staff->id)->get(['id','code','updated_at']) as $case)
                 $add('assignment:'.$case->id.':'.$case->updated_at,'Confidential case assigned to you',$case->code,'case',$case->id,$case->updated_at);
+            // Requests assigned to this Admin whose counter visit is done and that are waiting for their approve/disapprove decision.
+            // Derived on every read, so the notice clears as soon as the request leaves Under Review.
+            if(\Illuminate\Support\Facades\Schema::hasTable('personnel_assignments'))foreach(DB::table('personnel_assignments')->where('staff_id',$staff->id)->pluck('id') as $key){
+                $queueId=str_starts_with($key,'queue:')?substr($key,6):(str_starts_with($key,'appointment:')?DB::table('shared_appointments')->where('id',substr($key,12))->value('queue_id'):null);
+                if(!$queueId)continue;
+                foreach(DB::table('shared_transactions')->where('queue_id',$queueId)->get() as $row){
+                    $t=json_decode(Crypt::decryptString($row->payload),true);
+                    if(($t['assignmentKey']??$key)!==$key||($t['requestStatus']??null)!=='Under Review')continue;
+                    if(\App\Support\ServicePrivacy::confidential($t['serviceKey']??$t['service']??'')&&!CaseAccess::canView($staff,$row->id))continue;
+                    $add('decision:'.$row->id.':'.(int)($t['requestStatusRevision']??0),'Request ready for your decision',($t['code']??$t['visitId']??$row->id).' — Review and approve or disapprove this request.','case',$row->id,$row->updated_at);
+                }
+            }
             foreach($failed()->get(['id','visit_id']) as $mail){
                 $a=DB::table('shared_appointments')->where('visit_id',$mail->visit_id)->first();
                 if($a&&CaseAccess::canViewAppointment($staff,$a))$add('delivery:'.$mail->id,'Appointment email failed',$a->visit_id.' — Review delivery and resend.','appointment',$a->id);

@@ -892,7 +892,7 @@ function staffNotificationItems(db=loadDB()) {
   const todayDate=OfficeCalendar.parts().date;
   const notifications=[];
   if(typeof artaMonitor!=='undefined')artaMonitor.notifications.filter(n=>n.current).forEach(n=>notifications.push({category:'followups',title:ArtaTiming.label(n.event),detail:n.reference,id:n.id,action:'View transaction',kind:'arta',occurredAt:n.at}));
-  (window.importantNotifications||[]).forEach(n=>notifications.push({category:n.kind==='case'?'followups':'requests',title:n.title,detail:n.detail,id:n.id,action:'View update',kind:'important',occurredAt:n.occurredAt}));
+  (window.importantNotifications||[]).forEach(n=>{const decision=String(n.id).startsWith('decision:');notifications.push({category:n.kind==='case'&&!decision?'followups':'requests',title:n.title,detail:n.detail,id:n.id,action:decision?'Review request':'View update',kind:'important',occurredAt:n.occurredAt});});
   (window.approvedAccessNotifications||[]).forEach(r=>notifications.push(r.fileRequest?{category:'requests',title:r.accessStatus==='Access Granted'?'File Access Approved':`File Access ${r.accessStatus||r.status}`,detail:[r.fileName,r.code].filter(Boolean).join(' · ')+(r.decisionReason?' · '+r.decisionReason:''),id:r.notificationId||('file-access:'+r.id),requestId:r.id,action:r.accessStatus==='Access Granted'?'Open file':'View request',kind:'file-approval',occurredAt:r.updated_at}:{category:'requests',title:'Access request approved',detail:r.code+' ? '+(r.scope==='edit'?'View and edit':r.scope==='print'?'View and Print':'View'),id:r.id,action:'Open record',kind:'approval',occurredAt:r.updated_at}));
   appointments.forEach(a=>{
     const reference=a.visitId||a.requestReference||a.code||'Appointment';

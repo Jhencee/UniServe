@@ -3,6 +3,24 @@ namespace App\Support;
 use Illuminate\Support\Facades\{DB,Crypt,Schema};
 class ServiceOutcome {
  /** $sessionStatus: the queue status before this update, when saved from an active queue session. */
+ /**
+  * Approve and Disapprove belong to the request's assigned personnel. The Admin serving the visit at the counter
+  * accepts an unassigned request on completion, exactly as they could from Transactions (Admins may accept only for
+  * themselves); a request assigned to someone else stays theirs to decide.
+  */
+ private static function decisionAssignment(string $key,array $q,object $actor,?string $sessionStatus): void {
+  DB::table('personnel_assignments')->insertOrIgnore(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+  $assignment=DB::table('personnel_assignments')->where('id',$key)->lockForUpdate()->first();
+  if($assignment->staff_id===$actor->id)return;
+  abort_if($assignment->staff_id,403,'Only '.($assignment->staff_name?:'the assigned personnel').', the assigned personnel for this request, can approve or disapprove it. Choose another outcome or ask them to decide.');
+  $serving=$sessionStatus==='Serving'&&($actor->role??null)==='ADMIN';
+  abort_unless($serving,403,'Accept this request from Transactions before approving or disapproving it.');
+  if(ServicePrivacy::confidential($q['serviceKey']??''))abort_unless((bool)($actor->confidential_access??false),403,'Confidential access is required to decide this request.');
+  $history=json_decode($assignment->history??'[]',true)?:[];
+  $history[]=['at'=>now()->toIso8601String(),'assignedId'=>$actor->id,'assignedName'=>$actor->full_name,'assignedById'=>$actor->id,'assignedBy'=>$actor->full_name,'previousId'=>null,'previousName'=>null,'reason'=>'Accepted while serving the visit at the counter'];
+  DB::table('personnel_assignments')->where('id',$key)->update(['staff_id'=>$actor->id,'staff_name'=>$actor->full_name,'revision'=>(int)$assignment->revision+1,'history'=>json_encode($history),'updated_at'=>now()]);
+  SystemAudit::record($actor,'Transactions','Personnel assigned',$q['visitId']??$key,[['field'=>'Assigned personnel','from'=>'','to'=>$actor->full_name],['field'=>'Reason','from'=>'','to'=>'Accepted while serving the visit at the counter']]);
+ }
  public static function save(array &$q,object $actor,?array $outcome=null,?string $sessionStatus=null): void {
   if(!Schema::hasTable('shared_transactions')){abort_if($outcome!==null,503,'Service records are unavailable.');return;}
   if($outcome!==null){
@@ -12,7 +30,7 @@ class ServiceOutcome {
    if(ServicePrivacy::confidential($q['serviceKey']??''))abort_unless($openSession||CaseAccess::canEdit($actor,CaseAccess::queueCaseId($q)),403,'Assigned Admin and active confidential access are required.');
    $old=$q['requestStatus']??null;abort_unless($old!==null,409,'The previous transaction status is unknown and needs review.');
    $next=match($outcome['status']){'Awaiting Requirements'=>'Awaiting Compliance','Ready for Release'=>'For Release','Disapproved'=>'Declined',default=>$outcome['status']};$reason=trim($outcome['reason']??'');
-   if(in_array($next,['Approved','Declined'],true)){$assignment=DB::table('personnel_assignments')->where('id',$key)->lockForUpdate()->first();abort_unless($assignment&&$assignment->staff_id===$actor->id,403,'Only assigned personnel can make this decision.');}
+   if(in_array($next,['Approved','Declined'],true))self::decisionAssignment($key,$q,$actor,$sessionStatus);
    if(in_array($next,['Declined','Awaiting Compliance'],true))abort_if(mb_strlen($reason)<5,422,'A reason of at least 5 characters is required.');
    if($next==='Completed'){
     abort_unless($outcome['fulfillmentConfirmed']??false,422,'Confirm that the service has been fulfilled.');
