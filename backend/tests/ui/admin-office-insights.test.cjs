@@ -73,26 +73,25 @@ test('visit outcomes count each checked-in visit once and exclude unarrived book
  const data=c.adminOfficeInsights({queues:statuses.map(status=>({status,checkedInAt:'2026-11-19T01:00:00Z'})).concat([{status:'Waiting',createdAt:'2026-11-19T01:00:00Z'}])},['2026-11-19']);
  assert.equal(data.arrivals,7);assert.equal(data.outcomes.reduce((n,row)=>n+row.count,0),7);assert.equal(data.outcomes.find(row=>row.label==='Still active').count,4);assert.equal(data.outcomes.find(row=>row.label==='Completed').count,1);
 });
-test('Office Performance matches chart type to data: demand comparison, appointment shares, and visit outcome composition',()=>{
+test('Service performance keeps the demand and timing charts and drops the low-value outcome charts',()=>{
  c.escapeHtml=String;c.emptyChart=message=>'<p>'+message+'</p>';c.dashboardChart=(rows,type,label)=>'<div data-chart-type="'+type+'" aria-label="'+label+'">'+rows.map(row=>row.label+': '+row.count).join(', ')+'</div>';c.dashboardBarChart=rows=>'<div class="dashboard-bars">'+rows.map(row=>row.label+': '+row.count).join(', ')+'</div>';
  const html=c.adminOfficeInsightsHtml({services:[{key:'id',label:'Student ID'}],appointments:[{date:'2026-11-18',status:'Booked'}],queues:[{checkedInAt:'2026-11-18T01:00:00Z',servingAt:'2026-11-18T01:10:00Z',completedAt:'2026-11-18T01:20:00Z',status:'Completed',serviceKey:'id',feedback:{rating:5}}]},dates);
- assert.match(html,/data-chart-type="donut" aria-label="Appointment outcomes:/);assert.match(html,/data-chart-type="segments" aria-label="Current outcomes of checked-in visits"/);assert.match(html,/dashboard-bars/);assert.match(html,/admin-timing-columns/);assert.match(c.adminOfficeInsightCards({queues:[{status:'Completed',checkedInAt:'2026-11-18T01:00:00Z',servingAt:'2026-11-18T01:02:00Z',completedAt:'2026-11-18T01:04:00Z'}]},dates,{},'quality'),/Wait and service time/);assert.ok(html.indexOf('Service demand')<html.indexOf('Appointment outcomes'));assert.ok(html.indexOf('Appointment outcomes')<html.indexOf('Visit outcomes'));assert.ok(html.indexOf('Arrival patterns')<html.indexOf('Wait and service time'));assert.match(html,/admin-arrival-card/);assert.doesNotMatch(html,/admin-insight-note|Accessible records only|Hover over a dot/);
+ assert.match(html,/dashboard-bars/);assert.match(html,/admin-timing-columns/);assert.ok(html.indexOf('Wait and service time')<html.indexOf('Service demand'));
+ assert.doesNotMatch(html,/Appointment outcomes|Visit outcomes|Arrival patterns|Visitor feedback|admin-insight-note|Accessible records only|Hover over a dot/);
 });
-test('Admin Service Performance renders all insights in continuous activity and quality sections',()=>{
+test('Admin Service Performance renders one grid without tabs',()=>{
  c.escapeHtml=String;c.emptyChart=message=>'<p>'+message+'</p>';c.dashboardChart=(rows,type,label)=>'<div data-chart-type="'+type+'" aria-label="'+label+'">chart</div>';c.dashboardBarChart=rows=>'<div class="dashboard-bars">bars</div>';
  const html=c.adminOfficeInsightsHtml({services:[],appointments:[],queues:[]},dates);
- assert.doesNotMatch(html,/role="tablist"|role="tab"|aria-selected|onclick=/);assert.match(html,/<h4 class="service-performance-group-title">Service Activity<\/h4>/);assert.match(html,/<h4 class="service-performance-group-title">Processing and Quality<\/h4>/);assert.match(html,/id="adminServiceActivityGrid"/);assert.match(html,/id="adminServiceQualityGrid"/);
- for(const title of ['Service demand','Appointment outcomes','Visit outcomes','Arrival patterns'])assert.equal((html.match(new RegExp('<h3>'+title+'<\\/h3>','g'))||[]).length,1,title);
- const activity=html.slice(html.indexOf('id="adminServiceActivityGrid"'),html.indexOf('id="adminServiceQualityGrid"'));assert.match(activity,/Service demand/);assert.match(activity,/Appointment outcomes/);assert.match(activity,/Visit outcomes/);assert.match(activity,/Arrival patterns/);assert.doesNotMatch(activity,/Wait and service time|Visitor feedback/);
- const quality=html.slice(html.indexOf('id="adminServiceQualityGrid"'));assert.match(quality,/Wait and service time/);assert.match(quality,/Visitor feedback/);assert.ok(html.indexOf('Arrival patterns')<html.indexOf('Wait and service time'));
+ assert.doesNotMatch(html,/role="tablist"|role="tab"|aria-selected|onclick=|adminServiceActivityGrid/);assert.match(html,/id="adminServiceQualityGrid"/);
+ for(const title of ['Wait and service time','Service demand'])assert.equal((html.match(new RegExp('<h3>'+title+'<\\/h3>','g'))||[]).length,1,title);
 });
 test('Admin section headings are static and the shared dashboard has no service tabs',()=>{
- const html=c.adminOfficeInsightsHtml({queues:[],appointments:[],services:[]},dates);assert.doesNotMatch(html,/role="tab|onclick=/);assert.equal((html.match(/service-performance-group-title/g)||[]).length,2);
+ const html=c.adminOfficeInsightsHtml({queues:[],appointments:[],services:[]},dates);assert.doesNotMatch(html,/role="tab|onclick=|service-performance-group-title/);
 });
 test('the shared Admin date filter updates local activity and quality charts',()=>{
  c.escapeHtml=String;c.emptyChart=message=>'<p>'+message+'</p>';c.dashboardChart=(rows,type)=>'<div data-chart-type="'+type+'">'+rows.map(row=>row.label+': '+row.count).join(', ')+'</div>';c.dashboardBarChart=rows=>'<div class="dashboard-bars">'+rows.map(row=>row.label+': '+row.count).join(', ')+'</div>';
  const db={services:[{key:'id',label:'Student ID'}],appointments:[{date:'2026-11-18',status:'Booked'},{date:'2026-11-19',status:'Booked'}],queues:[{checkedInAt:'2026-11-18T01:00:00Z',status:'Completed',serviceKey:'id',completedAt:'2026-11-18T01:10:00Z',servingAt:'2026-11-18T01:05:00Z'},{checkedInAt:'2026-11-19T01:00:00Z',status:'Completed',serviceKey:'id',completedAt:'2026-11-19T01:10:00Z',servingAt:'2026-11-19T01:05:00Z'}]};
- const target={innerHTML:''};c.document={querySelector:()=>target};c.adminOfficeInsightsHtml(db,['2026-11-18','2026-11-19'],{});c.setAdminOfficeInsightDateRange('2026-11-18','2026-11-18');assert.match(target.innerHTML,/Student ID: 1/);assert.match(target.innerHTML,/Awaiting arrival: 1/);assert.match(target.innerHTML,/Waiting time/);
+ const target={innerHTML:''};c.document={querySelector:()=>target};c.adminOfficeInsightsHtml(db,['2026-11-18','2026-11-19'],{});c.setAdminOfficeInsightDateRange('2026-11-18','2026-11-18');assert.match(target.innerHTML,/Student ID: 1/);assert.doesNotMatch(target.innerHTML,/Student ID: 2/);assert.match(target.innerHTML,/Waiting time/);
 });
 test('service activity uses a 2x2 chart grid with full-width arrival patterns and a single-column mobile layout',()=>{
  const css=fs.readFileSync(path.resolve(__dirname,'../../../shared/admin-chart-theme.css'),'utf8');
@@ -113,7 +112,9 @@ test('Admin Service Performance uses shared two-column card styling and section 
 });
 test('Admin dashboard places live attention before shared-period historical analytics',()=>{
  const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
- const order=['Current overview','Operational overview','Queue status','Processing deadlines','artaProcessingStatusSlot','Transaction activity','Service performance','artaPerformanceSlot','adminOfficeInsightsHtml'].map(label=>source.indexOf(label));
+ const render=source.slice(source.indexOf('function renderDashboard() {'),source.indexOf('let adminQueuePollTimer'));
+ const order=['Needs attention','Processing deadlines','Open work','adminLiveHeading','Transaction activity','artaPerformanceSlot','adminOfficeInsightsHtml'].map(label=>render.indexOf(label));
  assert.ok(order.every(index=>index>=0));assert.deepEqual(order,[...order].sort((a,b)=>a-b));
- assert.match(source,/adminAnalyticsTabs\(\).*admin-activity-card/s);assert.match(source,/mountArtaDashboard\('admin',\{period:adminAnalyticsPeriod,from:adminAnalyticsPeriod==='all'\?'':dates\[0\]\|\|'',to:adminAnalyticsPeriod==='all'\?'':dates\[dates\.length-1\]\|\|''\},window\.adminDashboardRequestVersion\)/);
+ assert.doesNotMatch(render,/artaProcessingStatusSlot|Queue status|Open work by category/);
+ assert.match(render,/adminAnalyticsTabs\(\).*admin-activity-card/s);assert.match(render,/mountArtaDashboard\('admin',\{period:adminAnalyticsPeriod,from:adminAnalyticsPeriod==='all'\?'':dates\[0\]\|\|'',to:adminAnalyticsPeriod==='all'\?'':dates\[dates\.length-1\]\|\|''\},window\.adminDashboardRequestVersion\)/);
 });

@@ -68,12 +68,12 @@ test('inline preview, print, and Excel use the same five columns, title, and fre
   for (const html of [elements.serviceReportPreview.innerHTML, printed]) {
     assert.match(html, /&lt;(?:Clearance|CLEARANCE)&gt;/); assert.match(html, /(?:ACADEMIC YEAR|Academic year) 2026–2027/);
     assert.match(html, /Date of Request Acted Upon/); assert.match(html, /Nov 2, 2026/); assert.match(html, /<td>0 calendar days<\/td>/);
-    assert.match(html, /Processing Time \(Provisional\)/); assert.match(html, /not the official ARTA processing time/);
+    assert.match(html, /Processing Time \(Provisional\)/); assert.doesNotMatch(html, /doc-footnote/);
     assert.match(html, /&lt;Visitor&gt;/); assert.doesNotMatch(html, /Other date/);
   }
   assert.deepEqual(Array.from(exported[1][10]), ['No.', 'Requestor', 'Date of Request', 'Date of Request Acted Upon', 'Processing Time (Provisional)']);
   assert.deepEqual(Array.from(exported[1][11]), [1, '<Visitor>', 'Nov 2, 2026', 'Nov 2, 2026', '0 calendar days']);
-  assert.match(String(exported[1][13][0]), /Processing Time \(Provisional\) is the number of calendar days/); assert.match(String(exported[1][13][0]), /not the official ARTA processing time/);
+  assert.ok(!exported[1].some(row => /not the official ARTA processing time/.test(String(row?.[0] ?? ""))), "the explanatory footnote was removed from Excel");
   assert.equal(exported[0], 'OSS_Service_Transaction_Report_Clearance_2026_2027.xlsx');
   assert.match(content.innerHTML, /id="reportDraftFrom" type="date" value="2026-11-02"/);
   assert.match(content.innerHTML, /id="reportDraftTo" type="date" value="2026-11-02"/);
@@ -160,5 +160,4 @@ test('the provisional calculation stays inside the Service Transaction Report', 
   const artaSources = ['shared/arta-dashboard.js', 'shared/arta-report.js', 'shared/arta-timing.js', 'Admin/admin.js', 'Super Admin/super-admin.js', 'Super Admin/personnel-transactions.js'].map(f => path.join(root, f)).filter(f => fs.existsSync(f));
   assert.equal(artaSources.length, 6);
   for (const file of artaSources) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /ServiceReport\.processingTime|calendarDays\(/, file);
-  assert.match(source, /not the official ARTA processing time/);
 });
