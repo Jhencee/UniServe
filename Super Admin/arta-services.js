@@ -220,7 +220,9 @@ function renderArtaReadinessPopover(){
  const overallClass=`is-${artaReadinessOverallState()}`;
  const calendar=artaReadiness?.system?.checks?.workingCalendar,calendarStatus=calendar?.ready===true?'Ready':!calendar?'Unavailable':calendar.effectiveDate?'Not Assessed':'Not Configured';
  rows.push(artaReadinessItem('Working Calendar',calendarStatus,calendar?.ready===true?'ready':calendar?'missing':'unavailable',calendar?.reason||'The applicable working calendar is unavailable.'));
- return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong><span class="arta-readiness-overall ${overallClass}">${escapeHtml(artaReadinessStatusText())}</span></div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
+ const overallStatus=artaReadinessStatusText();
+ const overallIndicator=overallStatus==='Needs attention'?'':`<span class="arta-readiness-overall ${overallClass}">${escapeHtml(overallStatus)}</span>`;
+ return `<div class="arta-readiness-popover-head"><strong id="artaReadinessTitle">Configuration Readiness</strong>${overallIndicator}</div><div class="arta-readiness-popover-section" aria-label="Service capabilities">${rows.join('')}</div><div class="arta-readiness-popover-section arta-authority-section"><strong>Approval authorities</strong>${artaAuthorityItem('Immediate Supervisor','artaImmediateSupervisor','disapproval')}${artaAuthorityItem('Agency Head','artaAgencyHead','suspension')}</div>`;
 }
 function setArtaReadinessPopover(open,restoreFocus=false){
  const button=document.getElementById('artaReadinessTrigger');

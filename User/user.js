@@ -481,7 +481,7 @@ function serviceStandardsHtml(service) {
   const transactionType=({G2C:'G2C — Government to Citizen',G2B:'G2B — Government to Business',G2G:'G2G — Government to Government'})[standards.transactionType];
   if(transactionType)facts.push(['Type of transaction',escapeHtml(transactionType)]);
   const whoMayAvail=lines(standards.whoMayAvail);if(whoMayAvail.length)facts.push(['Who may avail',whoMayAvail.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
-  if(period)facts.push(['Processing time',escapeHtml(period)]);
+  if(period)facts.push(['Expected processing time',escapeHtml(period)]);
   const fees=lines(standards.fees);if(fees.length)facts.push(['Fees',fees.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   const personnel=lines(standards.personnel);if(personnel.length)facts.push(['Responsible personnel',personnel.map(line=>`<p>${escapeHtml(line)}</p>`).join('')]);
   // Structured and legacy procedures; malformed serialized records render nothing.
@@ -1364,18 +1364,18 @@ function processingDeadlineHtml(record) {
   const rows=[];
   if(timing?.status==='calculated'&&timing.deadline){
     const operational=timing.deadlineBasis==='office_operational_policy';
-    const label=operational?'Operational processing deadline':timing.extended?'Updated processing deadline':'Processing deadline';
+    const label=timing.extended?'Updated processing status':'Processing status';
     rows.push(`<p class="processing-deadline"><strong>${label}:</strong> ${escapeHtml(String(fmtDateTime(timing.deadline)).replace(/&middot;/g,' '+String.fromCharCode(183)+' '))}</p>`);
     if(operational)rows.push('<p class="field-hint">Calculated from the office working calendar for operational monitoring; this is not an official ARTA interpretation or statutory compliance decision.</p>');
   } else {
-    const reasons={not_started:'Not started yet. The processing period begins once the office records your complete requirements and any required payment.',under_review:'The office is verifying the processing timeline.',ended:'Not applicable. This request is no longer being processed.',not_available:'Not available for this service yet. Contact the office for timing information.'};
-    rows.push(`<p class="processing-deadline"><strong>Processing deadline:</strong> ${escapeHtml(reasons[timing.unavailableReason]||reasons.not_available)}</p>`);
+    const reasons={not_started:'Waiting for document checking. Processing starts once the office confirms that all required documents and payments have been submitted.',under_review:'The office is verifying the processing timeline.',ended:'Not applicable. This request is no longer being processed.',not_available:'Not available for this service yet. Contact the office for timing information.'};
+    rows.push(`<p class="processing-deadline"><strong>Processing status:</strong> ${escapeHtml(reasons[timing.unavailableReason]||reasons.not_available)}</p>`);
   }
   const assessment=timing.statutoryLimitAssessment;
   if(assessment){
-    const labels={within_limit:'Within statutory working-day limit',within_cap:'Within statutory working-day limit',exceeds_cap:'Exceeds statutory working-day limit',not_assessed:'Not assessed'};
+    const labels={within_limit:'Within statutory working-day limit',within_cap:'Within statutory working-day limit',exceeds_cap:'Exceeds statutory working-day limit',not_assessed:'Not yet checked'};
     const local=assessment.scope==='local_test_only'?' (local testing only; not official)':assessment.scope==='unresolved_operational'?' (operational deadline; statutory compliance not assessed)':'';
-    rows.push(`<p><strong>Statutory-limit assessment:</strong> ${escapeHtml((labels[assessment.status]||'Not assessed')+local)}</p>`);
+    rows.push(`<p><strong>Compliance review:</strong> ${escapeHtml((labels[assessment.status]||'Not yet checked')+local)}</p>`);
   }
   return rows.join('');
 }
@@ -1387,7 +1387,7 @@ function applicantServiceStatusHtml(record,db){
   const period=standard?serviceDurationDisplay(standard):'';
   const rows=[];
   if(status&&status!=='Pending')rows.push(`<p><strong>Service status:</strong> ${statusPill(status)}</p>`);
-  if(period)rows.push(`<p><strong>Prescribed processing period:</strong> ${escapeHtml(period)}</p>`);
+  if(period)rows.push(`<p><strong>Expected processing time:</strong> ${escapeHtml(period)}</p>`);
   if(status==='Awaiting Requirements'&&Array.isArray(record.missingRequirements)&&record.missingRequirements.length)rows.push(`<p><strong>Missing requirements:</strong> ${record.missingRequirements.map(escapeHtml).join(', ')}. Submit these using the upload controls below.</p>`);
   if(status==='Disapproved'){const reason=record.requestStatusReason||record.declineReason;if(reason)rows.push(`<p><strong>Reason:</strong> ${escapeHtml(reason)}</p>`);}
   if(status==='Completed'&&record.completedAt)rows.push(`<p><strong>Service completed:</strong> ${escapeHtml(String(fmtDateTime(record.completedAt)).replace(/&middot;/g,' '+String.fromCharCode(183)+' '))}</p>`);

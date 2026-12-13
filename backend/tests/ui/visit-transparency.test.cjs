@@ -20,7 +20,7 @@ test('renders verified service period, procedure and fees from Charter data', ()
     procedures: 'Submit the form\nReceive the certificate', fees: 'No fee',
     charterReference: 'Citizen Charter, page 4', effectiveDate: '2026-01-01'
   }});
-  assert.match(html, /Processing time/);
+  assert.match(html, /Expected processing time/);
   assert.match(html, /3 working days/);
   assert.match(html, /Submit the form/);
   assert.match(html, /No fee/);
@@ -52,8 +52,8 @@ test('never exposes serialized procedure records or unsafe charter links', () =>
 });
 
 test('labels calculated and unavailable processing deadlines accurately', () => {
-  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',deadline:'2026-10-14T17:00:00+08:00'}}), /Processing deadline:<\/strong> 2026-10-14T17:00:00\+08:00/);
-  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',extended:true,deadline:'2026-10-14T17:00:00+08:00'}}), /Updated processing deadline:<\/strong> 2026-10-14T17:00:00\+08:00/);
+  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',deadline:'2026-10-14T17:00:00+08:00'}}), /Processing status:<\/strong> 2026-10-14T17:00:00\+08:00/);
+  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',extended:true,deadline:'2026-10-14T17:00:00+08:00'}}), /Updated processing status:<\/strong> 2026-10-14T17:00:00\+08:00/);
   assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'unavailable'}}), /Not available/);
   assert.doesNotMatch(sandbox.processingDeadlineHtml({processingDeadline:{status:'unavailable'}}), /2026/);
 });
