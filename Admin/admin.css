@@ -4723,3 +4723,11 @@ body #content .arta-report-limitations { text-align:left; }
   .modal:has(.reschedule-editor) { width:calc(100vw - 24px); }
   .reschedule-fields .form-row { grid-template-columns:minmax(0,1fr); gap:12px; }
 }
+
+/* Transaction Summary Report uses the same section header as the other reports; cards stay flat. */
+@media screen {
+ body #content .reports-overview { margin-top:20px; }
+ body #content .reports-overview > .reports-summary-head { position:relative; z-index:20; padding:0 0 12px; border-bottom:1px solid var(--border); }
+ body #content .reports-overview .reports-columns > .card,
+ body #content .reports-overview .reports-columns > .card:hover { transform:none; box-shadow:none; }
+}

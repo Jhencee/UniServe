@@ -19,7 +19,8 @@
     let actionView=state_view;
     try{
       if(item.kind==='appointment'){
-        if(typeof openTransactionTabFromNotification==='function'){await openTransactionTabFromNotification('assignments');actionView='transactions';}else{navigate('appointments');actionView='appointments';}
+        if(typeof openAppointmentFromNotification==='function'){await openAppointmentFromNotification(item.target,{followUps:String(item.id).startsWith('task-due:')});return;}
+        navigate('appointments');actionView='appointments';
         const r=await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(item.target));if(state_view!==actionView)return;SharedAppointments.cache(r);openApptDetail(item.target,true);
       }else if(item.kind==='case'){
         if(typeof openTransactionFromNotification==='function')await openTransactionFromNotification(item.target);else openTxnDetail(item.target);

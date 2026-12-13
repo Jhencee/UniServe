@@ -5,10 +5,25 @@ class QueueData {
  public static function publicDeliveryHistory(array $history):array {
   return array_map(static fn($entry)=>array_intersect_key($entry,array_flip(['status','action','at'])),$history);
  }
+ public const PAYMENT_REQUIREMENT='Payment received';
+ /** Payment is checked at the counter only when the service has an applicable fee. */
+ public static function paymentRequired(array $q,array $service):bool {
+  $snapshot=$q['artaSnapshot']??null;
+  $value=is_array($snapshot)&&($snapshot['serviceKey']??null)===($q['serviceKey']??null)&&in_array($snapshot['paymentRequirement']??null,['required','not_required'],true)?$snapshot['paymentRequirement']:($service['arta']['paymentRequirement']??null);
+  return $value==='required';
+ }
+ /** The counter checklist: the service's listed requirements, plus a payment check when a fee applies. */
+ public static function requirementLabels(array $q,array $service):array {
+  $labels=array_values(array_unique(array_filter(array_map('trim',ServiceRequirements::forVisit($service,!empty($q['appointmentId'])?'appointment':'walkin')))));
+  if(!self::paymentRequired($q,$service))return $labels;
+  $labels=array_values(array_filter($labels,fn($label)=>!ServiceRequirements::isVisitorPaymentProofRequirement($label)&&$label!==self::PAYMENT_REQUIREMENT));
+  $labels[]=self::PAYMENT_REQUIREMENT;
+  return $labels;
+ }
  public static function requirements(array $q):array {
   if(!empty($q['pickupTransactionId'])){$identity=(bool)($q['pickupIdentityVerified']??false);$claimed=(bool)($q['pickupClaimed']??false);return ['items'=>[['label'=>'Identity verified','checked'=>$identity,'source'=>$identity?'counter':null],['label'=>'Document claimed','checked'=>$claimed,'source'=>$claimed?'counter':null]],'required'=>2,'checked'=>(int)$identity+(int)$claimed,'ready'=>$identity&&$claimed];}
   $payload=Schema::hasTable('service_catalog')?\Illuminate\Support\Facades\DB::table('service_catalog')->where('key',$q['serviceKey']??'')->value('payload'):null;
-  $labels=array_values(array_unique(array_filter(array_map('trim',ServiceRequirements::forVisit(json_decode($payload??'{}',true)??[],!empty($q['appointmentId'])?'appointment':'walkin')))));
+  $labels=self::requirementLabels($q,json_decode($payload??'{}',true)??[]);
   $accepted=[];
   if(!empty($q['appointmentId'])&&Schema::hasTable('shared_appointments')){
    $row=\Illuminate\Support\Facades\DB::table('shared_appointments')->where('id',$q['appointmentId'])->first();

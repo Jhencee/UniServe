@@ -43,7 +43,7 @@ class ServiceRequirements {
   return count($requirements)>0&&!count(array_filter($requirements,fn($label)=>!self::isVisitorPaymentProofRequirement($label)));
  }
  /** Payment receipts are recorded by OSS staff, never uploaded by appointment visitors. */
- private static function isVisitorPaymentProofRequirement(mixed $label): bool {
+ public static function isVisitorPaymentProofRequirement(mixed $label): bool {
   if (!is_string($label)) return false;
   $normalized = mb_strtolower(trim(preg_replace('/\\s+/u', ' ', $label)));
   return (bool) preg_match('/^(?:proof of (?:payment|fee payment)|payment (?:proof|receipt|confirmation)|receipt of payment|official receipt)(?:\\s*(?:\\(|:|-).*?)?$/u', $normalized);

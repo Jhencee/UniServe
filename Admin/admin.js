@@ -432,7 +432,7 @@ function feedbackDashboardHtml(db, canOpen) {
   const when = q => new Date((q.feedback && q.feedback.submittedAt) || q.completedAt || 0);
   const recent = fs.rows.filter(q => q.feedback.comment).sort((a, b) => when(b) - when(a)).slice(0, 5);
   const cell = q => { const t = q.transactionId ? db.transactions.find(x => x.id === q.transactionId) : null; return t && isTxnLocked(t) ? { name: maskName(q.name), text: null } : { name: q.name || '—', text: q.feedback.comment }; };
-  return `<div class="card"><div class="card-head"><div><h3>Historical generic feedback</h3><div class="desc">Legacy three-criterion ratings and comments are kept separate from ARTA CSM v2.</div></div>${canOpen?'<button class="btn btn-ghost btn-sm" onclick="openCsmReportPage()">View CSM report</button>':''}</div></div><div class="stat-grid">
+  return `<div class="card"><div class="card-head"><div><h3>Historical generic feedback</h3><div class="desc">Legacy three-criterion ratings and comments are kept separate from ARTA CSM v2.</div></div></div></div><div class="stat-grid">
         <div class="stat-card"><div class="lbl">Legacy responses</div><div class="val">${fs.n}</div></div>
         <div class="stat-card"><div class="lbl">Average Rating</div><div class="val">${fs.avg == null ? '&mdash;' : fs.avg.toFixed(1)}</div></div>
         <div class="stat-card"><div class="lbl">Satisfied (4–5 stars)</div><div class="val">${fs.satPct == null ? '&mdash;' : fs.satPct + '%'}</div></div>
@@ -933,8 +933,7 @@ function renderNotifications() {
   const preferences=notificationPreferences();
   const rows=notifications.map(n=>{
     const key=notificationPreferenceKey(n),pref=notificationPreference(n,preferences);if(pref.deleted)return '';
-    const action=n.kind==='arta'?'openArtaNotice(this.dataset.id)':n.kind==='important'?'openImportantNotification(this.dataset.id)':n.kind==='file-approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='approval'?'openApprovedAccessRequest(this.dataset.id)':n.kind==='document'?'openTransactionFromNotification(this.dataset.id)':n.kind==='case'?'openTransactionFromNotification(this.dataset.id)':n.kind==='delivery'?'openTransactionFromNotification(this.dataset.targetId)':n.category==='followups'?'openAppointmentFollowUps(this.dataset.id)':n.kind==='appointment'?'openAssignmentFromNotification(\'appointment\',this.dataset.id)':'openApptDetail(this.dataset.id,true)';
-    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+(n.occurredAt?' &middot; '+escapeHtml(notificationTimeLabel(n.occurredAt)):'')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);'+action+'">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
+    return '<article class="notification-entry" data-key="'+escapeHtml(key)+'" data-read="'+!!pref.read+'" data-archived="'+!!pref.archived+'" data-category="'+n.category+'"><span class="notification-unread-dot" aria-hidden="true"></span><div class="notification-entry-copy"><p>'+escapeHtml(n.title)+'</p><span>'+escapeHtml(n.detail.replace(/ \? /g,' ? '))+'</span><small class="notification-entry-label">'+categoryLabels[n.category]+' &middot; '+(pref.read?'Read':'Unread')+(n.occurredAt?' &middot; '+escapeHtml(notificationTimeLabel(n.occurredAt)):'')+'</small></div><div class="notification-entry-controls"><button type="button" class="notification-entry-action" data-id="'+escapeHtml(String(n.id))+'" data-target-id="'+escapeHtml(String(n.targetId||n.id))+'" onclick="markNotificationOpened(this);openStaffNotificationByKey(this.closest(\'.notification-entry\').dataset.key)">'+n.action+'</button><div class="notification-state-actions"><button type="button" data-action="'+(pref.read?'unread':'read')+'" onclick="changeNotificationState(this,this.dataset.action)">Mark '+(pref.read?'unread':'read')+'</button><button type="button" data-action="'+(pref.archived?'restore':'archive')+'" onclick="changeNotificationState(this,this.dataset.action)">'+(pref.archived?'Restore':'Archive')+'</button></div></div></article>';
   }).join('');
   content.querySelector('.notifications-page-feed').innerHTML='<div class="dashboard-notifications-items">'+rows+'</div><p class="notification-empty"'+(rows?' hidden':'')+'>No notifications.</p>';
   content.querySelector('.notification-tabs').insertAdjacentHTML('beforebegin','<div class="notification-status-filter"><label for="notificationStatus">Show</label><select id="notificationStatus" onchange="filterNotificationStatus(this.value)"><option value="all">All active</option><option value="unread">Unread</option><option value="read">Read</option><option value="archived">Archived</option></select></div>');
@@ -1155,9 +1154,14 @@ function rememberPickupIdentity(select) {
   pickupIdentityDrafts.set(id,select.value);
   document.querySelectorAll('.queue-requirements').forEach(host=>{if(host.dataset.queueId===id){const other=host.querySelector('#pickupQueueIdType');if(other&&other!==select)other.value=select.value;}});
 }
+// Payment is a counter checkbox only when the service has an applicable fee (mirrors QueueData::requirementLabels).
+const QUEUE_PAYMENT_REQUIREMENT='Payment received';
+function isPaymentProofRequirement(label){return /^(proof of (?:payment|fee payment)|payment (?:proof|receipt|confirmation)|receipt of payment|official receipt)(\s*(\(|:|-).*?)?$/i.test(String(label).trim().replace(/\s+/g,' '));}
+function queuePaymentRequired(q,service){const snapshot=q.artaSnapshot;const value=snapshot&&snapshot.serviceKey===q.serviceKey&&['required','not_required'].includes(snapshot.paymentRequirement)?snapshot.paymentRequirement:service?.arta?.paymentRequirement;return value==='required';}
 function queueRequirementState(db,q) {
   if(q.requirementReadiness)return q.requirementReadiness;
-  const service=findService(db,q.serviceKey),labels=[...new Set(((q.appointmentId?service?.appointmentRequirements:service?.walkinRequirements)??service?.requirements??[]).map(r=>String(r).trim()).filter(Boolean))];
+  const service=findService(db,q.serviceKey);let labels=[...new Set(((q.appointmentId?service?.appointmentRequirements:service?.walkinRequirements)??service?.requirements??[]).map(r=>String(r).trim()).filter(Boolean))];
+  if(queuePaymentRequired(q,service))labels=[...labels.filter(label=>!isPaymentProofRequirement(label)&&label!==QUEUE_PAYMENT_REQUIREMENT),QUEUE_PAYMENT_REQUIREMENT];
   const appointment=(db.appointments||[]).find(a=>a.id===q.appointmentId&&(a.serviceKey||a.service)===q.serviceKey);
   const accepted=(appointment?.attachments||[]).filter(f=>f.review?.status==='Accepted'&&f.review.serviceKey===q.serviceKey).map(f=>f.review.requirement);
   const items=labels.map(label=>{const source=accepted.includes(label)?'upload':(q.requirementChecks||[]).some(c=>c.serviceKey===q.serviceKey&&c.requirement===label&&c.checked)?'counter':null;return {label,source,checked:!!source};});
@@ -1178,7 +1182,7 @@ function queueRequirementsHtml(db, q) {
   if(q.restricted)return '';
   const state=queueRequirementState(db,q),editable=q.status==='Serving'&&q.assignedAdminId===currentUser.id,saving=queueRequirementSaving.has(q.id);
   return '<section class="queue-requirements" data-queue-id="'+escapeHtml(q.id)+'" aria-label="Visit requirements"><div class="queue-requirements-head"><h4>Requirements</h4><span>'+state.checked+' of '+state.required+' checked</span></div>'+
-    (state.required?state.items.map((item,index)=>{const row='<label class="queue-requirement-row"><input type="checkbox" data-index="'+index+'" data-upload="'+(item.source==='upload')+'" data-service-key="'+escapeHtml(q.serviceKey)+'" data-requirement="'+escapeHtml(item.label)+'" '+(item.checked?'checked ':'')+(!editable||saving||item.source==='upload'||(q.pickupClaimed&&item.checked)?'disabled ':'')+'onchange="saveQueueRequirement(this)"><span>'+escapeHtml(item.label==='Document claimed'?'Document released':item.label)+(item.source==='upload'?'<small>Accepted upload</small>':'')+'</span></label>';return q.pickupTransactionId&&item.label==='Identity verified'?'<div class="queue-pickup-identity">'+row+(item.checked?'<div class="field"><label for="pickupQueueIdType">ID checked</label><select id="pickupQueueIdType" onchange="rememberPickupIdentity(this)" '+(!editable||saving||q.pickupClaimed?'disabled':'')+'><option value="">Select ID checked</option>'+['Student ID checked','Government-issued ID checked','Authorized representative ID and authorization checked'].map(value=>'<option '+((q.pickupIdentityCheck||pickupIdentityDrafts.get(q.id))===value?'selected':'')+'>'+escapeHtml(value)+'</option>').join('')+'</select></div>':'')+'</div>':row+(globalThis.window?.UniServeLifecycleIntegration&&!q.pickupTransactionId&&item.source==='counter'&&editable&&!((q.requirementChecks||[]).find(check=>check.serviceKey===q.serviceKey&&check.requirement===item.label)||{}).physicalReceivedAt?'<button type="button" class="btn btn-ghost btn-sm" data-index="'+index+'" onclick="recordPhysicalRequirement(this)" '+(saving?'disabled':'')+'>Record physical receipt</button>':'');}).join(''):'<p class="field-hint">No requirements listed for this service.</p>')+
+    (state.required?state.items.map((item,index)=>{const row='<label class="queue-requirement-row"><input type="checkbox" data-index="'+index+'" data-upload="'+(item.source==='upload')+'" data-service-key="'+escapeHtml(q.serviceKey)+'" data-requirement="'+escapeHtml(item.label)+'" '+(item.checked?'checked ':'')+(!editable||saving||item.source==='upload'||(q.pickupClaimed&&item.checked)?'disabled ':'')+'onchange="saveQueueRequirement(this)"><span>'+escapeHtml(item.label==='Document claimed'?'Document released':item.label)+(item.source==='upload'?'<small>Accepted upload</small>':item.label===QUEUE_PAYMENT_REQUIREMENT?'<small>Check once the applicable fee is paid</small>':'')+'</span></label>';return q.pickupTransactionId&&item.label==='Identity verified'?'<div class="queue-pickup-identity">'+row+(item.checked?'<div class="field"><label for="pickupQueueIdType">ID checked</label><select id="pickupQueueIdType" onchange="rememberPickupIdentity(this)" '+(!editable||saving||q.pickupClaimed?'disabled':'')+'><option value="">Select ID checked</option>'+['Student ID checked','Government-issued ID checked','Authorized representative ID and authorization checked'].map(value=>'<option '+((q.pickupIdentityCheck||pickupIdentityDrafts.get(q.id))===value?'selected':'')+'>'+escapeHtml(value)+'</option>').join('')+'</select></div>':'')+'</div>':row;}).join(''):'<p class="field-hint">No requirements listed for this service.</p>')+
     '<p class="queue-requirement-status field-hint" role="status" aria-live="polite">'+(saving?'Saving...':state.required?(editable?(state.ready?'All requirements checked.':'Check the remaining requirements before completing service.') :['Waiting','Called'].includes(q.status)?'Start service to check the requirements.':'Saved checklist is read only.'):'')+'</p>'+(q.appointmentId?'<p class="field-hint queue-upload-note">Accepted uploads cover the requirements matched during document review. Check any remaining items at the counter.</p>':'')+'</section>';
 }
 async function saveQueueRequirement(input) {
@@ -1190,7 +1194,9 @@ async function saveQueueRequirement(input) {
   const hosts=()=>[...document.querySelectorAll('.queue-requirements')].filter(el=>el.dataset.queueId===id);
   for(const el of hosts()){el.querySelectorAll('input').forEach(field=>field.disabled=true);el.querySelector('[role="status"]').textContent='Saving...';}
   try {
-    const result=await UniServeUX.request('/queue/'+encodeURIComponent(id)+'/requirements','PATCH',{serviceKey:input.dataset.serviceKey,requirement:input.dataset.requirement,checked,identityCheck});
+    // Ticking a counter requirement also records when its paper copy was received (starts ARTA timing); payment and pickup checks have no paper copy.
+    const physicalReceipt=checked&&!q.pickupTransactionId&&input.dataset.requirement!==QUEUE_PAYMENT_REQUIREMENT;
+    const result=await UniServeUX.request('/queue/'+encodeURIComponent(id)+'/requirements','PATCH',{serviceKey:input.dataset.serviceKey,requirement:input.dataset.requirement,checked,identityCheck,...(physicalReceipt?{physicalReceipt:true}:{})});
     if(result.queue.pickupClaimed)pickupIdentityDrafts.delete(id);
     SharedAppointments.cache(result);
     queueRequirementSaving.delete(id);
@@ -1209,20 +1215,6 @@ async function saveQueueRequirement(input) {
     for(const el of hosts())el.querySelectorAll('input').forEach(field=>field.disabled=field.dataset.upload==='true'||!latest||latest.restricted||latest.status!=='Serving'||latest.assignedAdminId!==currentUser.id||(latest.pickupClaimed&&field.checked));
     syncQueueRequirementControls(id);
   }
-}
-async function recordPhysicalRequirement(button) {
-  const id=button.closest('.queue-requirements').dataset.queueId,db=loadDB(),q=db.queues.find(row=>row.id===id);
-  const requirement=q&&queueRequirementState(db,q).items[Number(button.dataset.index)]?.label;
-  if(!q||!requirement||queueRequirementSaving.has(id))return;
-  const checked=(q.requirementChecks||[]).some(item=>item.serviceKey===q.serviceKey&&item.requirement===requirement&&item.checked);
-  if(!checked){toast('Check the requirement before recording receipt.','warn');return;}
-  queueRequirementSaving.add(id);syncQueueRequirementControls(id);
-  try {
-    const result=await UniServeUX.request('/queue/'+encodeURIComponent(id)+'/requirements','PATCH',{serviceKey:q.serviceKey,requirement,checked:true,physicalReceipt:true});
-    SharedAppointments.cache(result);
-    toast('Physical receipt recorded.','ok');
-  } catch(error){toast(escapeHtml(error.message||'Could not record receipt.'),'err');}
-  finally{queueRequirementSaving.delete(id);const latest=loadDB().queues.find(row=>row.id===id);if(latest)for(const host of document.querySelectorAll('.queue-requirements'))if(host.dataset.queueId===id)host.outerHTML=queueRequirementsHtml(loadDB(),latest);syncQueueRequirementControls(id);}
 }
 function renderMyQueueCard(db, q) {
   const called = q.status === 'Called', reqCount = visitRequirements(db, q).length, delayed = isServiceDelayed(db, q);
@@ -2133,7 +2125,42 @@ function setTxnPrimaryTab(tab){
 }
 function txnPrimaryTabKeydown(event){const buttons=[...document.querySelectorAll('.txn-primary-tabs [role="tab"]')],current=buttons.indexOf(event.target);if(current<0)return;let next;if(event.key==='ArrowRight')next=(current+1)%buttons.length;else if(event.key==='ArrowLeft')next=(current+buttons.length-1)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;event.preventDefault();buttons[next].click();buttons[next].focus();}
 async function openTransactionTabFromNotification(tab){if(state_view!=='transactions')await navigate('transactions');setTxnPrimaryTab(tab);}
-async function openTransactionFromNotification(id){await openTransactionTabFromNotification('all');openTxnDetail(id);}
+// A notification opens its own record: the page is shown with filters cleared and the search set to that
+// record's reference, so the row stays in view behind the record and after the record is closed.
+async function openTransactionFromNotification(id){
+ if(!id)return;
+ await navigate('transactions');if(state_view!=='transactions')return;
+ resetStaffTableFilters('txn');setTxnPrimaryTab('all');
+ const record=(loadDB().transactions||[]).find(item=>item.id===id);
+ if(!record){toast('This transaction is no longer available.','err');return;}
+ const search=document.getElementById('txnSearch'),reference=isTxnLocked(record)?record.code:(record.visitId||record.code);
+ if(search&&reference){search.value=reference;txnPage=1;renderTxnTable();}
+ txnContextFilters=true;
+ openTxnDetail(id);
+}
+async function openAppointmentFromNotification(id,{followUps=false}={}){
+ if(!id)return;
+ appointmentView='list';
+ await navigate('appointments');if(state_view!=='appointments')return;
+ resetStaffTableFilters('appt');
+ let record=(loadDB().appointments||[]).find(item=>item.id===id);
+ if(!record){try{SharedAppointments.cache(await SharedAppointments.request('/appointments/visit/'+encodeURIComponent(id)));}catch(_){}if(state_view!=='appointments')return;record=(loadDB().appointments||[]).find(item=>item.id===id);}
+ if(!record){toast('This appointment is no longer available.','err');return;}
+ const search=document.getElementById('apptSearch'),reference=record.visitId||record.code||record.requestReference;
+ if(search&&reference){search.value=reference;renderApptTable();}
+ if(followUps)openAppointmentFollowUps(id);else openApptDetail(id,true);
+}
+// One route for every staff notification, shared by the header popover and the Notifications page.
+function openStaffNotification(n){
+ if(!n)return;
+ if(n.kind==='arta')return openArtaNotice(n.id);
+ if(n.kind==='important')return openImportantNotification(n.id);
+ if(n.kind==='approval'||n.kind==='file-approval')return openApprovedAccessRequest(n.requestId||n.id);
+ if(['document','case','delivery'].includes(n.kind))return openTransactionFromNotification(n.targetId||n.id);
+ if(n.kind==='appointment')return openAppointmentFromNotification(n.id,{followUps:n.category==='followups'});
+ return openAppointmentFromNotification(n.id);
+}
+function openStaffNotificationByKey(key){const n=staffNotificationItems().find(item=>notificationPreferenceKey(item)===key);if(n)openStaffNotification(n);else toast('This notification is no longer available.','err');}
 async function openAssignmentFromNotification(kind,id){if(kind==='transaction')return openTransactionFromNotification(id);await openTransactionTabFromNotification('assignments');if(kind==='appointment')openApptDetail(id,true);else if(kind==='queue')openQueueVisitDetail(id);}
 function txnFilteredRows(db,{status=true,search=true,processing=true}={}){
  let rows=[...txnScope(db)].sort((a,b)=>b.createdAt-a.createdAt);
@@ -2934,7 +2961,7 @@ function applyReportFilters() {
   updateReportContext();if(reportTypeSelection==='summary')renderReportOverview();else if(reportTypeSelection==='arta')window.refreshArtaReportPreview?.();else if(reportTypeSelection==='service')window.refreshServiceReportPreview?.();else if(reportTypeSelection==='csm')openCsmReport();
 }
 function selectAdminReport(type) {
-  if(!['summary','arta','service','csm'].includes(type))return;
+  if(!['summary','service'].includes(type))return;
   UniServeUX.closeStaffPopovers?.();
   reportTypeSelection=type;
   const select=document.getElementById('reportTypeSelect');if(select)select.value=type;
@@ -2950,7 +2977,7 @@ function selectAdminReport(type) {
   if(type==='service')return openServiceReport();
   if(type==='csm')return openCsmReport();
 }
-function openCsmReportPage(){reportTypeSelection='csm';navigate('reports');}
+
 let csmReportRevision=0;
 async function openCsmReport(){
  const root=document.getElementById('reportTypeContent');if(!root||!window.CsmReport)return;const revision=++csmReportRevision;
@@ -2977,7 +3004,7 @@ async function renderReports(queueRefresh) {
   try { if(queueRefresh){if(!await queueRefresh)reportRefreshFailed=true;}else await loadSharedQueue(); } catch (_) { reportRefreshFailed = true; }
   if (state_view !== 'reports') return;
   document.getElementById('content').innerHTML = `
-    <div class="card reports-page ${reportTypeSelection==='service'?'service-report-active':''} ${reportTypeSelection==='arta'?'arta-report-active':''} ${reportTypeSelection==='summary'?'summary-report-active':''}"><header class="reports-page-heading"><div><h2>Reports</h2><p>Review transaction activity, ARTA processing, service delivery, and client feedback.</p></div></header><section class="reports-controls no-print"><div class="reports-toolbar-row"><div class="report-type-select-container"><select id="reportTypeSelect" class="filter-select report-type-select" aria-label="Select report" onchange="selectAdminReport(this.value)"><option value="summary" ${reportTypeSelection==='summary'?'selected':''}>Transaction Summary Report</option><option value="arta" ${reportTypeSelection==='arta'?'selected':''}>ARTA Monitoring Report</option><option value="service" ${reportTypeSelection==='service'?'selected':''}>Service Transaction Report</option><option value="csm" ${reportTypeSelection==='csm'?'selected':''}>Client Satisfaction Measurement Report</option></select></div><div class="reports-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>runAdminReportAction('print'))">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>runAdminReportAction('excel'))">${icon('download',14)} Download Excel</button></div></div></section>
+    <div class="card reports-page ${reportTypeSelection==='service'?'service-report-active':''} ${reportTypeSelection==='arta'?'arta-report-active':''} ${reportTypeSelection==='summary'?'summary-report-active':''}"><header class="reports-page-heading"><div><h2>Reports</h2><p>Review transaction activity and service delivery.</p></div></header><section class="reports-controls no-print"><div class="reports-toolbar-row"><div class="report-type-select-container"><select id="reportTypeSelect" class="filter-select report-type-select" aria-label="Select report" onchange="selectAdminReport(this.value)"><option value="summary" ${reportTypeSelection==='summary'?'selected':''}>Transaction Summary Report</option><option value="service" ${reportTypeSelection==='service'?'selected':''}>Service Transaction Report</option></select></div><div class="reports-toolbar-actions"><button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing report…',()=>runAdminReportAction('print'))">${icon('print',14)} Print Report</button><button type="button" class="btn btn-ghost btn-sm" onclick="UniServeUX.runButtonAction(this,'Preparing Excel…',()=>runAdminReportAction('excel'))">${icon('download',14)} Download Excel</button></div></div></section>
     <div id="reportTypeContent" class="report-type-content"></div>
     <div id="reportOverview" class="reports-overview" ${reportTypeSelection!=='summary'?'hidden':''}></div></div>
     <div id="reportSheet" hidden aria-hidden="true">${reportLetterhead()}
@@ -3017,7 +3044,7 @@ function renderReportOverview() {
   const services=db.services.map(s=>({label:s.label,count:records.filter(t=>t.service===s.key).length}));
   for(const key of new Set(records.map(t=>t.service)))if(!db.services.some(s=>s.key===key))services.push({label:serviceLabel(db,key),count:records.filter(t=>t.service===key).length});
   services.sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label));
-  document.getElementById('reportOverview').innerHTML=`<div class="reports-columns"><section class="card"><div class="card-head reports-section-head"><div class="reports-section-title"><h3>Document pickup</h3><span class="report-context-range">${reportRangeText()}</span><div class="desc">Current status for transactions in this period</div></div>${reportFilterPopoverHtml()}</div><dl class="reports-timing reports-appointments">${documentPickupCounts(records).map(([label,count])=>`<div><dt>${escapeHtml(label)}</dt><dd>${count}</dd></div>`).join('')}</dl></section>
+  document.getElementById('reportOverview').innerHTML=`<div class="reports-section-head reports-summary-head no-print"><div class="reports-section-title"><h3>Transaction Summary Report</h3><span class="report-context-range">${reportRangeText()}</span></div>${reportFilterPopoverHtml()}</div><div class="reports-columns"><section class="card"><div class="card-head"><div><h3>Document pickup</h3><div class="desc">Current status for transactions in this period</div></div></div><dl class="reports-timing reports-appointments">${documentPickupCounts(records).map(([label,count])=>`<div><dt>${escapeHtml(label)}</dt><dd>${count}</dd></div>`).join('')}</dl></section>
     <section class="card"><div class="card-head"><div><h3>Visit timing</h3><div class="desc">Recorded times for transactions in this period</div></div></div><dl class="reports-timing">${[['Average wait','waitingTimeMin'],['Average service','serviceTimeMin'],['Average total visit','totalTimeMin']].map(([label,key])=>{const samples=records.filter(t=>typeof t[key]==='number'&&Number.isFinite(t[key])&&t[key]>=0);return `<div><dt>${label}<small>${samples.length} timed record${samples.length===1?'':'s'}</small></dt><dd>${reportDuration(averageReportMetric(records,key))}</dd></div>`;}).join('')}</dl></section>
     ${reportAppointmentSummary(db,range.from,range.to)}<section class="card"><div class="card-head"><div><h3>Transaction status</h3><div class="desc">Status distribution for transactions in this period</div></div></div><div class="table-wrap"><table><thead><tr><th>Status</th><th class="reports-count">Transactions</th></tr></thead><tbody>${transactionStatuses.map(([label,count])=>`<tr><td>${escapeHtml(label)}</td><td class="reports-count">${count}</td></tr>`).join('')}</tbody></table></div></section><section class="card reports-services"><div class="card-head"><div><h3>Service totals</h3><div class="desc">Transactions logged in the selected period</div></div></div><div class="table-wrap"><table><thead><tr><th>Service</th><th class="reports-count">Transactions</th></tr></thead><tbody>${services.map(s=>`<tr><td>${escapeHtml(s.label)}</td><td class="reports-count">${s.count}</td></tr>`).join('')||'<tr><td colspan="2">No services configured.</td></tr>'}</tbody></table></div></section></div><p class="reports-summary-note">Confidential records are included only in aggregate counts; identifying information is excluded.</p>`;
 }

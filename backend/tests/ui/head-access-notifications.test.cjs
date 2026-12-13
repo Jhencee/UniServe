@@ -9,7 +9,7 @@ function setup(head){
  c.renderNotifications();return feed.innerHTML;
 }
 test('approved access appears with an open-record action in requester notifications',()=>{
- const html=setup(false);assert.ok(html.includes('Access request approved'));assert.ok(html.includes('openApprovedAccessRequest(this.dataset.id)'));
+ const html=setup(false);assert.ok(html.includes('Access request approved'));assert.ok(html.includes('Open record'));assert.ok(html.includes('openStaffNotificationByKey('));
 });
 test('stale Head Admin flags do not restore the former review action',()=>{
  for(const head of [false,true]){const html=setup(head);assert.ok(!html.includes('Confidential access requested'));assert.ok(!html.includes('openHeadAccessRequest(this.dataset.id)'));}

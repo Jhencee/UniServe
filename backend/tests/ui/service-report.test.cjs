@@ -85,7 +85,7 @@ test('inline preview, print, and Excel use the same five columns, title, and fre
 test('Admin Reports keeps all report types together in the report selector', () => {
   const admin = fs.readFileSync(path.resolve(__dirname, '../../../Admin/admin.js'), 'utf8');
   const html = admin.slice(admin.indexOf('async function renderReports('), admin.indexOf('function reportDuration('));
-  assert.match(html, /Service Transaction Report/); assert.match(html, /ARTA Monitoring Report/); assert.match(html, /Client Satisfaction Measurement Report/);
+  assert.match(html, /Service Transaction Report/); assert.doesNotMatch(html, /option value="arta"|option value="csm"/);
   assert.match(html, /option value="service"/); assert.match(admin, /if\(type==='service'\)return openServiceReport\(\)/);
 });
 

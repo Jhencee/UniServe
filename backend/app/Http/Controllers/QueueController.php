@@ -255,7 +255,7 @@ class QueueController extends Controller
                 if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless(\App\Support\CaseAccess::openQueueSession($queue)||\App\Support\CaseAccess::canEdit($actor,\App\Support\CaseAccess::queueCaseId($queue)),403,'Assigned Admin and active confidential access are required.');
             }
             $service = DB::table('service_catalog')->where('key', $queue['serviceKey'])->first();
-            $requirements = array_values(array_unique(array_filter(array_map('trim', \App\Support\ServiceRequirements::forVisit(json_decode($service->payload ?? '{}', true) ?? [], !empty($queue['appointmentId']) ? 'appointment' : 'walkin')))));
+            $requirements = \App\Support\QueueData::requirementLabels($queue, json_decode($service->payload ?? '{}', true) ?? []);
             abort_unless(in_array($data['requirement'], $requirements, true), 422, 'This requirement is no longer listed for this service. Refresh the checklist.');
             $checks = $queue['requirementChecks'] ?? [];
             $index = null;
@@ -264,7 +264,7 @@ class QueueController extends Controller
             }
             $previous = $index === null ? false : (bool) $checks[$index]['checked'];
             $checked = (bool) $data['checked'];
-            $receipt=!empty($data['physicalReceipt'])&&empty($index===null?null:($checks[$index]['physicalReceivedAt']??null));
+            $receipt=!empty($data['physicalReceipt'])&&$data['requirement']!==\App\Support\QueueData::PAYMENT_REQUIREMENT&&empty($index===null?null:($checks[$index]['physicalReceivedAt']??null));
             $missingTransition=config('services.appointment_lifecycle_integration',false)&&!$checked&&($queue['requestStatus']??null)!=='Awaiting Compliance';
             if ($previous !== $checked || $receipt || ($index===null&&!$checked) || $missingTransition) {
                 $entry = $index===null?['serviceKey'=>$data['serviceKey'],'requirement'=>$data['requirement']]:$checks[$index];
@@ -276,7 +276,7 @@ class QueueController extends Controller
                 $queue['requirementsHistory'][]=['requirement'=>$data['requirement'],'checked'=>$checked,'physicalReceipt'=>$receipt,'at'=>now()->toIso8601String(),'by'=>$actor->id];
                 if(config('services.appointment_lifecycle_integration',false)){$complete=\App\Support\QueueData::requirements($queue)['ready'];if($complete!==($queue['requirementsVerification']['complete']??false)){$queue['requirementsVerification']=['complete'=>$complete,'verifiedAt'=>now()->toIso8601String(),'verifiedBy'=>$actor->id];$queue['requirementsVerificationHistory'][]=$queue['requirementsVerification'];}}
                 if(config('services.appointment_lifecycle_integration',false)){
-                    $old=$queue['requestStatus']??null;$next=!$checked?'Awaiting Compliance':(!empty($entry['physicalReceivedAt'])&&\App\Support\QueueData::requirements($queue)['ready']&&$old==='Awaiting Compliance'?'Under Review':null);
+                    $old=$queue['requestStatus']??null;$next=!$checked?'Awaiting Compliance':((!empty($entry['physicalReceivedAt'])||$data['requirement']===\App\Support\QueueData::PAYMENT_REQUIREMENT)&&\App\Support\QueueData::requirements($queue)['ready']&&$old==='Awaiting Compliance'?'Under Review':null);
                     if($next!==null){
                         abort_unless($old!==null,409,'The previous transaction status is unknown and needs review.');
                         $appointment=!empty($queue['appointmentId'])?DB::table('shared_appointments')->where('id',$queue['appointmentId'])->lockForUpdate()->first():null;

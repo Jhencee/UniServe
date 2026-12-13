@@ -73,10 +73,13 @@ test('Active Assignments stages service and Processing Status filters until Appl
 });
 
 test('notification destinations activate the matching transaction section before opening existing details',async()=>{
- const calls=[],c={state_view:'notifications',navigate:async key=>{calls.push(['navigate',key]);c.state_view=key;},setTxnPrimaryTab:tab=>calls.push(['tab',tab]),openTxnDetail:id=>calls.push(['transaction',id]),openApptDetail:(id,edit)=>calls.push(['appointment',id,edit]),openQueueVisitDetail:id=>calls.push(['queue',id])};
+ const calls=[],fields={txnSearch:{value:'old'},apptSearch:{value:'old'}},db={transactions:[{id:'TX-42',code:'C-42',visitId:'V-42'}],appointments:[{id:'APT-7',visitId:'V-7'}]};
+ const c={state_view:'notifications',txnPage:4,navigate:async key=>{calls.push(['navigate',key]);c.state_view=key;},setTxnPrimaryTab:tab=>calls.push(['tab',tab]),resetStaffTableFilters:kind=>calls.push(['reset',kind]),loadDB:()=>db,isTxnLocked:()=>false,document:{getElementById:id=>fields[id]||null},renderTxnTable:()=>calls.push(['search',fields.txnSearch.value]),renderApptTable:()=>calls.push(['search',fields.apptSearch.value]),toast:message=>calls.push(['toast',message]),openTxnDetail:id=>calls.push(['transaction',id]),openApptDetail:(id,edit)=>calls.push(['appointment',id,edit]),openAppointmentFollowUps:id=>calls.push(['followups',id]),openQueueVisitDetail:id=>calls.push(['queue',id])};
  vm.createContext(prepareContext(c));vm.runInContext(admin.slice(admin.indexOf('async function openTransactionTabFromNotification('),admin.indexOf('function setTxnService(')),c);
  await c.openTransactionFromNotification('TX-42');await c.openAssignmentFromNotification('appointment','APT-7');await c.openAssignmentFromNotification('queue','Q-9');
- assert.deepEqual(calls,[['navigate','transactions'],['tab','all'],['transaction','TX-42'],['tab','assignments'],['appointment','APT-7',true],['tab','assignments'],['queue','Q-9']]);
+ assert.deepEqual(calls.splice(0),[['navigate','transactions'],['reset','txn'],['tab','all'],['search','V-42'],['transaction','TX-42'],['tab','assignments'],['appointment','APT-7',true],['tab','assignments'],['queue','Q-9']]);
+ await c.openAppointmentFromNotification('APT-7');await c.openAppointmentFromNotification('APT-7',{followUps:true});await c.openTransactionFromNotification('gone');
+ assert.deepEqual(calls,[['navigate','appointments'],['reset','appt'],['search','V-7'],['appointment','APT-7',true],['navigate','appointments'],['reset','appt'],['search','V-7'],['followups','APT-7'],['navigate','transactions'],['reset','txn'],['tab','all'],['toast','This transaction is no longer available.']]);
 });
 
 test('report generation remains connected and assignment controls have mobile styling',()=>{

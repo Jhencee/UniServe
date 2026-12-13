@@ -412,6 +412,22 @@ it('exposes a derived receipt only after the required physical evidence is prese
  $record=collect($this->getJson('/api/service-records',$h)->assertOk()->json('transactions'))->firstWhere('queueId',$q['id']);expect($record['derivedRequirementsReceivedAt'])->not->toBeNull();
 });
 
+it('adds a payment checkbox to the counter checklist only when the service has an applicable fee',function(){
+ $row=DB::table('service_catalog')->where('key','good_moral')->first();$catalog=json_decode($row->payload,true);$catalog['walkinRequirements']=['Identity document','Official receipt'];
+ $catalog['arta']=array_merge($catalog['arta']??[],['paymentRequirement'=>'not_required']);DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $h=outcomeQueueHeaders();$free=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');
+ expect(array_column(\App\Support\QueueData::requirements(\App\Support\QueueData::read(DB::table('queues')->where('id',$free['id'])->value('portal_payload')))['items'],'label'))->toBe(['Identity document','Official receipt']);
+ $catalog['arta']['paymentRequirement']='required';DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $data=walkInData();$data['email']='queue.paid@iskolarngbayan.pup.edu.ph';$data['idNumber']='TEST-456';$data['name']='Queue Paid';
+ $q=$this->verifiedPostJson('/api/visits',$data)->assertCreated()->json('queue');$path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ $result=$this->patchJson($path.'/requirements',['serviceKey'=>'good_moral','requirement'=>'Identity document','checked'=>true,'physicalReceipt'=>true],$h)->assertOk()->json('queue.requirementReadiness');
+ expect(array_column($result['items'],'label'))->toBe(['Identity document','Payment received'])->and($result['ready'])->toBeFalse();
+ $this->patchJson($path,['status'=>'Completed'],$h)->assertStatus(409);
+ $result=$this->patchJson($path.'/requirements',['serviceKey'=>'good_moral','requirement'=>'Payment received','checked'=>true,'physicalReceipt'=>true],$h)->assertOk()->json('queue');
+ expect($result['requirementReadiness']['ready'])->toBeTrue()->and(collect($result['requirementChecks'])->firstWhere('requirement','Payment received'))->not->toHaveKey('physicalReceivedAt');
+ $this->patchJson($path,['status'=>'Completed'],$h)->assertOk();
+});
+
 it('reports the lifecycle interface capability to authorized staff',function($enabled){
  config(['services.appointment_lifecycle_integration'=>$enabled]);$h=outcomeQueueHeaders();
  $this->getJson('/api/queue',$h)->assertOk()->assertJsonPath('lifecycleIntegration',$enabled);
