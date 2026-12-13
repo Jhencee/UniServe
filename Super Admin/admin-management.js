@@ -26,13 +26,25 @@ async function renderUsers() {
     <div id="adminLoadError" class="err-box" hidden></div>
     <div class="table-wrap"><table aria-busy="true"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Confidential Access</th><th>Status</th><th>Action</th></tr></thead><tbody id="userBody">${UniServeUX.tableSkeleton(6,5)}</tbody></table></div></div>`;
   try { await refreshAdmins(); }
-  catch (_) {
+  catch (error) {
     if (state_view !== 'users') return;
     document.querySelector('#userBody')?.closest('table')?.removeAttribute('aria-busy');
     document.getElementById('userBody').innerHTML = '<tr><td colspan="6">Unable to load accounts.</td></tr>';
-    const error = document.getElementById('adminLoadError');
-    error.hidden = false;
-    error.innerHTML = 'Cannot load accounts. Check your connection, staff session and API availability. <button class="btn btn-sm" onclick="renderUsers()">Retry</button>';
+    const errorBox = document.getElementById('adminLoadError');
+    errorBox.hidden = false;
+    const detail = error instanceof TypeError
+      ? 'Cannot reach the UniServe API. Check the API address, connection and CORS settings.'
+      : error instanceof SyntaxError
+        ? 'The UniServe API returned an unreadable response. Check that the configured API URL points to the backend.'
+        : `${error.status ? `API error ${error.status}: ` : ''}${error.message || 'The request failed.'}`;
+    errorBox.textContent = '';
+    errorBox.append(document.createTextNode(`Cannot load accounts. ${detail} `));
+    const retry = document.createElement('button');
+    retry.className = 'btn btn-sm';
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', renderUsers);
+    errorBox.append(retry);
   }
 }
 function renderUserTable() {

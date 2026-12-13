@@ -31,7 +31,7 @@ class StaffAuth
         return $token;
     }
 
-    public static function user(Request $request, ?string $role = null): object
+    public static function user(Request $request, ?string $role = null, bool $allowPasswordChange = false): object
     {
         abort_if(\Illuminate\Support\Facades\Cache::get('revoked-token:'.hash('sha256',$request->bearerToken()??'')),401,'Please sign in again.');
         try {
@@ -45,7 +45,7 @@ class StaffAuth
             && hash_equals(hash('sha256', $user->password_hash.($user->mfa_secret??'').($user->mfa_version??'')), $payload['credential'] ?? ''), 401, 'Please sign in again.');
         StaffSessions::check($request,$user);
         abort_if($role !== null && $user->role !== $role, 403, $role === 'ADMIN' ? 'Admin access required.' : 'Super Admin access required.');
-        abort_if(self::needsPasswordChange($user) && !$request->is('api/profile') && !$request->is('api/password') && !$request->is('api/logout'),403,'Change your default password in My Profile first.');
+        abort_if(!$allowPasswordChange && self::needsPasswordChange($user) && !$request->is('api/profile') && !$request->is('api/password') && !$request->is('api/logout'),403,'Change your default password in My Profile first.');
         return $user;
     }
 

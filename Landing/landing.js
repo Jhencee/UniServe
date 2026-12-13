@@ -251,6 +251,12 @@ const sessionNotice = sessionStorage.getItem('ossuniserve_notice');
 if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(escapeHtml(sessionNotice), 'err'); }
 
 (function redirectIfAlreadyLoggedIn() {
+  const historyReturn = window.UniServeStaffPageAuth?.cameFromHistory();
+  if (historyReturn && location.hash === '#staff-login') {
+    window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+    showScreen('loginScreen');
+    return;
+  }
   const sess = loadSession();
   const sid = sess && sess.currentUser && sess.currentUser.id;
   if (!sid) return;
@@ -258,10 +264,18 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
   let user = null;
   try { user = loadDB().users.find(u => u.id === sid); } catch (e) { user = null; }
   if (!user || !user.active) { sessionStorage.removeItem('ossuniserve_session'); return; }
-  if (user.role === 'SUPER_ADMIN') location.href = '../Super Admin/superadmin.html';
-  else if (user.role === 'ADMIN') location.href = '../Admin/admin.html';
+  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') {
+    if (location.hash !== '#staff-login') history.replaceState({ uniserveStaffLogin: true }, '', location.pathname + location.search + '#staff-login');
+    location.href = user.role === 'SUPER_ADMIN' ? '../Super Admin/superadmin.html' : '../Admin/admin.html';
+  }
   else sessionStorage.removeItem('ossuniserve_session');
 })();
+
+window.addEventListener('pageshow', event => {
+  if (!event.persisted || location.hash !== '#staff-login') return;
+  window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+  if (location.hash === '#staff-login') showScreen('loginScreen');
+});
 
 function applyPortalAvailability() {
   const schedule = document.getElementById('contactOfficeHours'); if (schedule) schedule.innerHTML = contactHoursHtml();
@@ -283,8 +297,14 @@ function showScreen(id) {
   window.scrollTo(0, 0);
   if (id === 'landing') renderLandingLive();
 }
-function showLanding() { showScreen('landing'); }
-function showLogin() {
+function showLanding() {
+  if (location.hash === '#staff-login') history.replaceState({ uniserveStaffLogin: false }, '', location.pathname + location.search);
+  showScreen('landing');
+}
+function showLogin(pushHistory = true) {
+  if (pushHistory && location.hash !== '#staff-login') {
+    history.pushState({ uniserveStaffLogin: true }, '', location.pathname + location.search + '#staff-login');
+  }
   showScreen('loginScreen');
   LoginTurnstile.init();
   document.getElementById('loginErr').hidden = true;
@@ -298,6 +318,11 @@ function showLogin() {
   const btn = document.getElementById('loginPassToggle');
   if (btn) { btn.innerHTML = profilePasswordEye(true); btn.setAttribute('aria-label', 'Show password'); btn.setAttribute('aria-pressed', 'false'); }
 }
+window.addEventListener('popstate', () => {
+  if (location.hash === '#staff-login') showLogin(false);
+  else showScreen('landing');
+});
+if (location.hash === '#staff-login') showLogin(false);
 function togglePasswordVisibility(inputId, btn) {
   const input = document.getElementById(inputId);
   const isHidden = input.type === 'password';

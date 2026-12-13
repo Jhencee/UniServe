@@ -398,20 +398,28 @@ function icon(name, size = 17) {
 function setTheme(t) { localStorage.setItem('ossuniserve_theme', t); document.documentElement.setAttribute('data-theme', t); document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('active', b.dataset.themeBtn === t)); }
 setTheme(localStorage.getItem('ossuniserve_theme') || 'light');
 
-let currentUser = null;
-(function guard() {
-  const sess = loadSession(), db = loadDB();
-  const fresh = sess.currentUser ? db.users.find(u => u.id === sess.currentUser.id) : null;
-  if (!sess.token || !fresh || fresh.role !== 'SUPER_ADMIN' || !fresh.active) {
-    location.href = '../Landing/landing.html';
-    throw new Error('OSS UniServe: not an authorized Super Admin session — redirecting to login.');
-  }
-  currentUser = fresh;
+const cachedStaffSession = loadSession();
+let currentUser = cachedStaffSession.currentUser || { id: '', fullName: '', role: 'SUPER_ADMIN', active: false };
+window.staffSessionReady = (async function guard() {
+  const verified = await window.UniServeStaffPageAuth.requireRole('SUPER_ADMIN');
+  if (!verified) return false;
+  currentUser = verified;
+  const db = loadDB();
+  db.users = db.users.filter(user => user.id !== verified.id).concat(verified);
+  saveDB(db);
+  document.documentElement.classList.remove('staff-auth-pending');
+  return true;
 })();
+window.UniServeStaffPageAuth.protectHistory('SUPER_ADMIN', verified => {
+  currentUser = verified;
+  const db = loadDB();
+  db.users = db.users.filter(user => user.id !== verified.id).concat(verified);
+  saveDB(db);
+});
 function endSession(reason) {
   sessionStorage.removeItem('ossuniserve_session');
   if (reason) sessionStorage.setItem('ossuniserve_notice', reason);
-  location.href = '../Landing/landing.html';
+  location.replace('../Landing/landing.html#staff-login');
 }
 function doLogout() {
   openModal('Log Out?', '<p class="logout-confirm-copy">Are you sure you want to log out?</p>', [
@@ -1291,4 +1299,4 @@ async function saveProfilePassword(){
 }
 
 renderSidebar();
-document.addEventListener('DOMContentLoaded',()=>navigate(sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard'),{once:true});
+document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady)navigate(currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard');},{once:true});

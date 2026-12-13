@@ -12,6 +12,7 @@
     const visitorIdentity=window.visitorIdentityVersion||0;
     const staffRequest=staff&&typeof url==='string'&&url.startsWith(API),logout=staffRequest&&url===API+'/logout';
     if(staffRequest&&!logout){
+      if(window.staffSessionReady&&!await window.staffSessionReady)throw new DOMException('Staff session is not verified.','AbortError');
       if(sessionEnding)throw new DOMException('Session ended.','AbortError');
       options={...options,signal:options.signal?AbortSignal.any([options.signal,sessionRequests.signal]):sessionRequests.signal};
     }
@@ -155,7 +156,7 @@
   });
   if(staff)doLogout=function(){openModal('Log Out?','<p class="logout-confirm-copy">Are you sure you want to log out?</p>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
-    {label:'Log Out',cls:'btn-primary',action:()=>{request('/logout','POST',{}, {keepalive:true}).catch(()=>{});chats=[];window.SecureState?.clear();closeModal();endSession();}}
+    {label:'Log Out',cls:'btn-primary',action:async()=>{try{await request('/logout','POST',{}, {keepalive:true});}catch(_){}chats=[];window.SecureState?.clear();closeModal();endSession();}}
   ]);};
   refreshPortalSettings().catch(()=>{});
   if(staff&&currentUser?.requiresPasswordChange){navigate('profile');toast('At least 12 characters with uppercase and lowercase letters, a number, and a special character.','err');}

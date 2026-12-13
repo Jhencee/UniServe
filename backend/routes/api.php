@@ -142,6 +142,7 @@ Route::post('/login', StaffLoginController::class)->middleware('throttle:60,1,st
 Route::get('/staff/service-confidentiality-permission', [StaffLoginController::class, 'serviceConfidentialityPermission'])->middleware('throttle:60,1,service-confidentiality-permission');
 Route::get('/login/challenge',[StaffLoginController::class,'challenge'])->middleware('throttle:60,1');
 Route::post('/logout',[StaffLoginController::class,'logout'])->middleware('throttle:30,1,api-route-34');
+Route::get('/session',[StaffLoginController::class,'session'])->middleware('throttle:120,1,staff-session-check');
 Route::post('/password', [StaffLoginController::class, 'changePassword'])->middleware('throttle:10,1,api-route-35');
 Route::post('/password/confirm', [StaffLoginController::class, 'confirmPassword'])->middleware('throttle:5,1,staff-password-confirm');
 Route::patch('/profile', [StaffLoginController::class, 'profile'])->middleware('throttle:10,1,api-route-36');

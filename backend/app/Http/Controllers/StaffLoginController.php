@@ -12,6 +12,14 @@ use Illuminate\Support\Facades\Hash;
 
 class StaffLoginController extends Controller
 {
+    public function session(Request $request): JsonResponse
+    {
+        // Page entry validation still permits staff to reach My Profile and replace a temporary/default password.
+        $user = StaffAuth::user($request, null, true);
+        return response()->json(['user' => StaffAuth::present($user)])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
     public function serviceConfidentialityPermission(Request $request): JsonResponse
     {
         $user = StaffAuth::user($request, 'ADMIN');

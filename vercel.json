@@ -2,6 +2,32 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node scripts/build-frontend.cjs",
   "outputDirectory": "frontend-dist",
+  "headers": [
+    {
+      "source": "/Landing/landing.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
+        { "key": "Pragma", "value": "no-cache" },
+        { "key": "Expires", "value": "0" }
+      ]
+    },
+    {
+      "source": "/Admin/admin.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
+        { "key": "Pragma", "value": "no-cache" },
+        { "key": "Expires", "value": "0" }
+      ]
+    },
+    {
+      "source": "/Super%20Admin/superadmin.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
+        { "key": "Pragma", "value": "no-cache" },
+        { "key": "Expires", "value": "0" }
+      ]
+    }
+  ],
   "redirects": [
     { "source": "/", "destination": "/Landing/landing.html", "permanent": false }
   ]
