@@ -50,9 +50,9 @@
       let node=document.getElementById('uxConnectionNotice');
       if(!kind){node?.remove();return;}
       if(!node){node=document.createElement('section');node.id='uxConnectionNotice';node.className='ux-connection-notice';node.setAttribute('role','status');node.setAttribute('aria-live','polite');document.body.appendChild(node);}
+      node.className=`ux-connection-notice${retrying?' is-retrying':''}`;
       const [title,description,iconName]=copy[kind]||copy.unavailable;
-      const refresh='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/></svg>';
-      node.innerHTML=`<span class="ux-connection-icon">${icon(iconName)}</span><div class="ux-connection-copy"><strong>${esc(retrying?'Reconnecting…':title)}</strong><span>${esc(retrying?'Connecting to UniServe…':description)}</span></div>${retrying?spinner('Connecting to UniServe',16):`<button type="button" class="btn btn-primary btn-sm" onclick="UniServeUX.retryConnection()" aria-label="Try again">${refresh}<span>Try Again</span></button>`}`;
+      node.innerHTML=retrying?`<div class="ux-connection-loading">${spinner('Connecting to UniServe',30)}<strong>Reconnecting…</strong><span>Connecting to UniServe…</span></div>`:`<span class="ux-connection-mark" aria-hidden="true"></span><div class="ux-connection-copy"><strong>${esc(title)}</strong><span>${esc(description)}</span></div><button type="button" class="ux-connection-retry" onclick="UniServeUX.retryConnection()" aria-label="Try again">Retry</button>`;
     }
     function clear(){if(!kind)return;kind='';attempts=0;autoGeneration++;clearTimeout(retryTimer);retryTimer=0;paint();root.dispatchEvent(new CustomEvent('uniserve:connection-restored'));}
     function failed(next){kind=next;paint(false);}

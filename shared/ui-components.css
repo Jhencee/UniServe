@@ -104,14 +104,19 @@
 .ux-background-refresh .ux-loading-status { font-size:.72rem; }
 .ux-refresh-warning { margin:0 0 12px; padding:8px 10px; border-left:2px solid var(--border); color:var(--text-soft); font-size:.74rem; line-height:1.45; }
 @keyframes ux-spin { to { transform:rotate(360deg); } }
-.ux-connection-notice { position:fixed; z-index:30000; top:72px; left:50%; display:flex; align-items:center; gap:12px; width:min(600px,calc(100vw - 24px)); box-sizing:border-box; padding:12px 14px; transform:translateX(-50%); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:8px; background:var(--surface); color:var(--text); box-shadow:0 8px 26px rgba(0,0,0,.12); }
-.ux-connection-icon { display:flex; flex:0 0 20px; width:20px; height:20px; align-items:center; justify-content:center; color:var(--text-soft); }
-.ux-connection-icon svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-.ux-connection-copy { display:grid; flex:1; min-width:0; gap:2px; }
-.ux-connection-copy strong { font-size:.82rem; font-weight:600; }
-.ux-connection-copy > span { color:var(--text-soft); font-size:.74rem; line-height:1.4; }
-.ux-connection-notice .btn { flex:0 0 auto; min-height:34px; white-space:nowrap; }
-.ux-connection-notice .btn svg { display:block; width:14px; height:14px; }
+.ux-connection-notice { position:fixed; z-index:30000; bottom:18px; left:50%; display:flex; align-items:center; gap:9px; width:max-content; max-width:calc(100vw - 24px); box-sizing:border-box; padding:8px 10px; transform:translateX(-50%); border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--text); }
+.ux-connection-mark { flex:0 0 7px; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.ux-connection-copy { display:flex; flex:1; min-width:0; align-items:baseline; flex-wrap:wrap; gap:2px 8px; }
+.ux-connection-copy strong { font-size:.74rem; font-weight:600; }
+.ux-connection-copy > span { color:var(--text-soft); font-size:.68rem; line-height:1.35; }
+.ux-connection-retry { flex:0 0 auto; min-height:28px; padding:4px 3px; border:0; background:transparent; color:var(--accent); font-size:.72rem; font-weight:600; white-space:nowrap; }
+.ux-connection-retry:hover { text-decoration:underline; text-underline-offset:2px; }
+.ux-connection-notice.is-retrying { position:fixed; inset:0; top:0; left:0; display:grid; place-items:center; width:100%; height:100%; box-sizing:border-box; padding:24px; transform:none; border:0; border-radius:0; background:rgba(15,23,42,.42); box-shadow:none; }
+.ux-connection-loading { display:grid; justify-items:center; gap:10px; color:#fff; text-align:center; text-shadow:0 1px 3px rgba(0,0,0,.4); }
+.ux-connection-loading .ux-spinner { color:#fff; }
+.ux-connection-loading .ux-spinner > span { border-color:rgba(255,255,255,.32); border-top-color:#fff; }
+.ux-connection-loading strong { font-size:.95rem; font-weight:600; }
+.ux-connection-loading > span:last-child { font-size:.82rem; }
 .ux-skeleton-bar,.staff-skeleton { display:block; width:var(--ux-skeleton-width,72%); max-width:100%; height:11px; border-radius:6px; background-color:var(--surface-2); background-image:linear-gradient(100deg,var(--surface-2) 25%,color-mix(in srgb,var(--surface-2) 68%,var(--border)) 42%,var(--surface-2) 60%); background-size:220% 100%; animation:ux-skeleton-shimmer 1.7s ease-in-out infinite; }
 .staff-skeleton--short { width:48px; height:22px; }
 .staff-skeleton--medium { width:45%; }
@@ -121,7 +126,7 @@
 .ux-table-skeleton-row td { height:42px; }
 .ux-table-skeleton-row .ux-skeleton-bar { height:10px; }
 @keyframes ux-skeleton-shimmer { 0%,100% { background-position:100% 0; } 50% { background-position:0 0; } }
-@media(max-width:600px) { .ux-connection-notice { top:64px; gap:9px; padding:10px 11px; } .ux-connection-copy > span { font-size:.7rem; } .ux-connection-notice .btn { min-height:32px; padding:7px 9px; font-size:.72rem; } }
+@media(max-width:600px) { .ux-connection-notice:not(.is-retrying) { bottom:12px; top:auto; gap:7px; padding:7px 9px; } .ux-connection-copy { gap:2px 6px; } .ux-connection-copy > span { font-size:.66rem; } .ux-connection-retry { min-height:26px; font-size:.68rem; } }
 @media(prefers-reduced-motion:reduce) { .ux-spinner > span,.ux-skeleton-bar,.staff-skeleton { animation:none; } }
 .modal { max-width:520px; scrollbar-width:none; }
 .modal:has(.form-row, .table-wrap, .record-detail-clean, .transaction-detail, .appointment-detail-panel, .visitor-terms-content), .modal.office-calendar-modal { max-width:600px; }
