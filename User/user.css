@@ -4001,3 +4001,31 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
   .feedback-modal-form .csm-client-info > summary svg,
   .feedback-modal-form .csm-rating-visual { transition:none; }
 }
+
+/* Visitor feedback on phones: keep the rating scale on one line in reading order, larger faces and text,
+   16px fields (no iOS zoom), full-width step buttons, and a height that fits the visible screen. */
+@media(max-width:520px) {
+  #activeModal:has(.feedback-modal-form) > .modal { max-height:90vh; max-height:calc(100dvh - 24px); }
+  .feedback-modal-form .csm-rating-field legend { font-size:.82rem; line-height:1.5; margin-bottom:8px; }
+  .feedback-modal-form .csm-rating-options { grid-template-columns:repeat(5,minmax(0,1fr)) minmax(38px,auto); gap:2px; }
+  .feedback-modal-form .csm-rating-option-na { min-width:38px; max-width:none; }
+  .feedback-modal-form .csm-rating-option,
+  .feedback-modal-form .csm-rating-visual { min-height:60px; }
+  .feedback-modal-form .csm-rating-visual { justify-content:flex-start; gap:4px; padding:6px 1px 4px; border-radius:8px; }
+  .feedback-modal-form .csm-rating-visual svg { width:28px; height:28px; }
+  .feedback-modal-form .csm-na-mark { min-height:28px; font-size:.72rem; }
+  .feedback-modal-form .csm-rating-label { font-size:.62rem; line-height:1.2; overflow-wrap:anywhere; hyphens:auto; }
+  .feedback-modal-form .csm-field label,
+  .feedback-modal-form .csm-client-info > summary { font-size:.82rem; }
+  .feedback-modal-form .csm-field :is(input,select,textarea) { font-size:16px; min-height:44px; }
+  .feedback-modal-form .csm-step-progress { flex-wrap:wrap; gap:6px 12px; }
+  .feedback-modal-form .csm-step-controls .btn { flex:1 1 0; min-height:44px; }
+  .feedback-modal-form #csmContinueButton,
+  .feedback-modal-form #csmSubmitButton { margin-left:0; }
+}
+@media(max-width:340px) {
+  .feedback-modal-form .csm-rating-label { font-size:.58rem; }
+  .feedback-modal-form .csm-rating-visual svg { width:24px; height:24px; }
+}
+/* The N/A choice shows its mark once; the label stays available to screen readers. */
+.feedback-modal-form .csm-rating-option-na .csm-rating-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
