@@ -645,6 +645,7 @@ window.UniServeStaffPageAuth.protectHistory('ADMIN', verified => {
 });
 function endSession(reason) {
   sessionStorage.removeItem('ossuniserve_session');
+  sessionStorage.removeItem('uniserve_staff_navigation_started');
   if (reason) sessionStorage.setItem('ossuniserve_notice', reason);
   location.replace('../Landing/landing.html#staff-login');
 }
@@ -743,7 +744,7 @@ function renderSidebar() {
     if (!items.length) return '';
     return `<li class="nav-category" role="presentation">${group.label}</li>` + items.map(n => {
     const badge = n.key === 'messages' ? totalStaffUnread() : n.key === 'transactions' ? requests : n.key === 'appointments' ? appointments : n.key === 'queue' ? (window.UniServeQueueAlerts?.count||0) : 0;
-    return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}')">${icon(n.ic)}<span>${n.label}</span>${n.key === 'queue' ? `<span id="queueWaitingBadge" class="nav-badge" ${badge ? '' : 'hidden'} aria-label="${badge} visitors ready to call">${badge}</span>` : ['messages','transactions','appointments'].includes(n.key) ? `<span class="nav-badge" data-sidebar-count="${n.key}" ${badge ? '' : 'hidden'}>${badge}</span>` : ''}</button></li>`;
+    return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}',{fromSidebar:true})">${icon(n.ic)}<span>${n.label}</span>${n.key === 'queue' ? `<span id="queueWaitingBadge" class="nav-badge" ${badge ? '' : 'hidden'} aria-label="${badge} visitors ready to call">${badge}</span>` : ['messages','transactions','appointments'].includes(n.key) ? `<span class="nav-badge" data-sidebar-count="${n.key}" ${badge ? '' : 'hidden'}>${badge}</span>` : ''}</button></li>`;
     }).join('');
   }).join('');
 }
@@ -779,6 +780,17 @@ function restoreStaffView(key) {
   if(key==='transactions'&&document.getElementById('txnBody')){renderTxnTable();renderStaffAssignmentTable();}
 }
 let staffNavigationVersion=0;
+let staffModuleHistoryReady=false;
+function initializeStaffModuleHistory(key) {
+  const state=history.state||{};
+  if(!state.uniserveStaffModuleHistory)history.replaceState({uniserveStaffModuleHistory:true,module:key},'');
+  staffModuleHistoryReady=true;
+}
+window.addEventListener('popstate',event=>{
+  const entry=event.state;
+  if(!staffModuleHistoryReady||!entry?.uniserveStaffModuleHistory||!TITLES[entry.module])return;
+  navigate(entry.module,{fromPopstate:true});
+});
 // Keep only previously rendered page HTML in this tab, never in browser storage.
 const staffPageSnapshots=new Map();
 function staffHasAuthorizedConfidentialAppointments() {
@@ -826,11 +838,16 @@ function showStaffPagePending(key) {
   if(!layouts[key])return;
   document.getElementById('content').innerHTML='<div class="staff-page-pending" aria-busy="true"><span class="ux-visually-hidden" role="status">Loading '+escapeHtml(TITLES[key]?.[0]||'page')+'</span><div inert>'+layouts[key]+'</div></div>';
 }
-async function navigate(key) {
+async function navigate(key, options={}) {
   UniServeUX.closeStaffPopovers?.();
+  if (!TITLES[key]) key = 'dashboard';
+  const changed=key!==state_view;
+  if(options.fromSidebar)sessionStorage.setItem('uniserve_staff_navigation_started','1');
+  if(staffModuleHistoryReady&&!options.initial&&!options.fromPopstate&&changed&&sessionStorage.getItem('uniserve_staff_navigation_started')==='1'){
+    history.pushState({uniserveStaffModuleHistory:true,module:key},'',location.pathname+location.search+'#staff-view='+encodeURIComponent(key));
+  }
   const navigation=++staffNavigationVersion;
   rememberStaffView();
-  if (!TITLES[key]) key = 'dashboard';
   // Filters applied from a dashboard card or notification belong to that visit only: arriving at Transactions
   // normally (sidebar or another page) returns the default view. A refresh of the same page keeps them.
   if (key === 'transactions' && state_view !== 'transactions' && txnContextFilters) { txnContextFilters = false; resetTxnContextFilters(); }
@@ -3180,7 +3197,7 @@ async function saveProfile() {
 }
 
 renderSidebar();
-document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady&&!staffNavigationVersion)navigate(currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_admin_view:'+currentUser.id)||'dashboard');},{once:true});
+document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady&&!staffNavigationVersion){const initial=currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_admin_view:'+currentUser.id)||'dashboard';initializeStaffModuleHistory(initial);navigate(initial,{initial:true});}},{once:true});
 
 
 function toggleIntakeTime() {

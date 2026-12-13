@@ -253,7 +253,9 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
 (function redirectIfAlreadyLoggedIn() {
   const historyReturn = window.UniServeStaffPageAuth?.cameFromHistory();
   if (historyReturn && location.hash === '#staff-login') {
-    window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+    if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+      window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+    }
     showScreen('loginScreen');
     return;
   }
@@ -273,7 +275,9 @@ if (sessionNotice) { sessionStorage.removeItem('ossuniserve_notice'); toast(esca
 
 window.addEventListener('pageshow', event => {
   if (!event.persisted || location.hash !== '#staff-login') return;
-  window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+  if (sessionStorage.getItem('uniserve_staff_navigation_started') !== '1') {
+    window.UniServeStaffPageAuth.invalidateOnLoginHistory();
+  }
   if (location.hash === '#staff-login') showScreen('loginScreen');
 });
 
@@ -418,6 +422,7 @@ async function doLogin(mfaCode='') {
   else localStorage.removeItem('ossuniserve_remember_user');
   logActivity(db, user, 'Logged in', { category: 'Authentication' });
   saveDB(db);
+  sessionStorage.removeItem('uniserve_staff_navigation_started');
   saveSession({ currentUser: user, token });
   location.href = user.role === 'SUPER_ADMIN' ? '../Super Admin/superadmin.html' : '../Admin/admin.html';
 }

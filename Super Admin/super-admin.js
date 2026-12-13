@@ -418,6 +418,7 @@ window.UniServeStaffPageAuth.protectHistory('SUPER_ADMIN', verified => {
 });
 function endSession(reason) {
   sessionStorage.removeItem('ossuniserve_session');
+  sessionStorage.removeItem('uniserve_staff_navigation_started');
   if (reason) sessionStorage.setItem('ossuniserve_notice', reason);
   location.replace('../Landing/landing.html#staff-login');
 }
@@ -513,15 +514,31 @@ function renderSidebar() {
   document.getElementById('navList').innerHTML = groups.map(group =>
     `<li class="nav-category" role="presentation">${group.label}</li>` + group.keys.map(key => {
       const n = NAV.find(item => item.key === key);
-      return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}')">${icon(n.ic)}<span>${n.label}</span></button></li>`;
+      return `<li><button class="nav-item ${state_view === n.key ? 'active' : ''}" title="${n.label}" onclick="navigate('${n.key}',{fromSidebar:true})">${icon(n.ic)}<span>${n.label}</span></button></li>`;
     }).join('')
   ).join('');
   if(typeof window.refreshSuperNotificationBadge==='function')window.refreshSuperNotificationBadge();
 }
-function navigate(key) {
+let staffModuleHistoryReady=false;
+function initializeStaffModuleHistory(key) {
+  const state=history.state||{};
+  if(!state.uniserveStaffModuleHistory)history.replaceState({uniserveStaffModuleHistory:true,module:key},'');
+  staffModuleHistoryReady=true;
+}
+window.addEventListener('popstate',event=>{
+  const entry=event.state;
+  if(!staffModuleHistoryReady||!entry?.uniserveStaffModuleHistory||!TITLES[entry.module])return;
+  navigate(entry.module,{fromPopstate:true});
+});
+function navigate(key, options={}) {
   UniServeUX.closeStaffPopovers?.();
   if (key === 'accessreview') key = 'users';
   if (!TITLES[key]) key = 'dashboard';
+  const changed=key!==state_view;
+  if(options.fromSidebar)sessionStorage.setItem('uniserve_staff_navigation_started','1');
+  if(staffModuleHistoryReady&&!options.initial&&!options.fromPopstate&&changed&&sessionStorage.getItem('uniserve_staff_navigation_started')==='1'){
+    history.pushState({uniserveStaffModuleHistory:true,module:key},'',location.pathname+location.search+'#staff-view='+encodeURIComponent(key));
+  }
   if (key === 'transactions' && state_view !== 'transactions' && typeof clearPersonnelTxnContextFilters === 'function') clearPersonnelTxnContextFilters();
   state_view = key;
   sessionStorage.setItem('uniserve_super_view:'+currentUser.id,key);
@@ -1299,4 +1316,4 @@ async function saveProfilePassword(){
 }
 
 renderSidebar();
-document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady)navigate(currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard');},{once:true});
+document.addEventListener('DOMContentLoaded',async()=>{if(await window.staffSessionReady){const initial=currentUser.requiresPasswordChange?'profile':sessionStorage.getItem('uniserve_super_view:'+currentUser.id)||'dashboard';initializeStaffModuleHistory(initial);navigate(initial,{initial:true});}},{once:true});
