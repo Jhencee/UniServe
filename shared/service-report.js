@@ -1,8 +1,6 @@
 (function (root) {
   let servicePreviewRevision = 0;
   const columns = ['No.', 'Requestor', 'Date of Request', 'Date of Request Acted Upon', 'Processing Time (Provisional)'];
-  // One explanation for the screen, print and Excel outputs.
-  const FOOTNOTE = 'Date of Request Acted Upon is the earliest recorded request action on or after the date of request: a request-status change to an action status, a recorded service fulfillment, or a recorded acted-upon date. Visit or queue completion alone is not treated as an action. Processing Time (Provisional) is the number of calendar days from the date of request to that action date, in Philippine time. It is a provisional reporting figure only: it is not the official ARTA processing time, applies no working-day rules or approved OSS policy, and is not used for ARTA monitoring or deadlines. — means no recorded value is available.';
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const instant = value => { if (!value) return null; const date = new Date(value); return Number.isFinite(date.getTime()) ? date : null; };
   const dateKey = value => {
@@ -71,10 +69,10 @@
     return `<div class="table-wrap"><table><thead><tr>${columns.map(column => `<th>${escape(column)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((row, index) => `<tr><td>${index + 1}</td><td>${escape(row.name)}</td><td>${escape(displayDate(row.receivedAt))}</td><td>${escape(displayDate(row.actedUponAt))}</td><td>${escape(row.processingTime)}</td></tr>`).join('') : emptyRow}</tbody></table></div>`;
   }
   function documentHtml(serviceName, academicYear, rows, signatures = '') {
-    return `<div class="compact-office-report service-report-document"><h2>${escape(serviceName.toLocaleUpperCase())}</h2><p>ACADEMIC YEAR ${escape(academicYear)}</p>${table(rows)}<p class="doc-footnote">${escape(FOOTNOTE)}</p>${signatures}</div>`;
+    return `<div class="compact-office-report service-report-document"><h2>${escape(serviceName.toLocaleUpperCase())}</h2><p>ACADEMIC YEAR ${escape(academicYear)}</p>${table(rows)}${signatures}</div>`;
   }
   function excelRows(serviceName, academicYear, rows) {
-    return [columns, ...rows.map((row, index) => [index + 1, row.name, displayDate(row.receivedAt), displayDate(row.actedUponAt), row.processingTime]), [], [FOOTNOTE]];
+    return [columns, ...rows.map((row, index) => [index + 1, row.name, displayDate(row.receivedAt), displayDate(row.actedUponAt), row.processingTime])];
   }
   root.ServiceReport = { columns, build, table, screenTable, documentHtml, excelRows, processingTime, dateKey };
   root.openServiceReport = async function () {
@@ -131,7 +129,7 @@
         const customDateRange = value.from || value.to ? `<span>Selected date range: ${escape(dateRange)}</span>` : '';
         const html = reportLetterhead() + `<div class="service-report-generated-meta">${customDateRange}<span class="service-report-generated-at">Generated: ${escape(generatedAt)} by ${escape(currentUser.fullName)}</span></div>` + documentHtml(service.label, value.academicYear, rows, reportSignatureBlock());
         if (mode === 'preview') {
-          if (target) target.innerHTML = '<section class="reports-native-section"><div class="reports-native-section-head"><h3>'+escape(service.label)+'</h3><p class="desc">Academic year '+escape(value.academicYear)+' · '+escape(dateRange)+' · '+rows.length+' record'+(rows.length === 1 ? '' : 's')+'</p></div>'+screenTable(rows)+'<p class="reports-summary-note">'+escape(FOOTNOTE)+'</p></section>';
+          if (target) target.innerHTML = '<section class="reports-native-section"><div class="reports-native-section-head"><h3>'+escape(service.label)+'</h3><p class="desc">Academic year '+escape(value.academicYear)+' · '+escape(dateRange)+' · '+rows.length+' record'+(rows.length === 1 ? '' : 's')+'</p></div>'+screenTable(rows)+'</section>';
           return;
         }
         if (mode === 'print') { printInjected(html, true); return; }
