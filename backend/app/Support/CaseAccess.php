@@ -61,6 +61,18 @@ class CaseAccess
         return !ServicePrivacy::confidential($queue['serviceKey'] ?? '') || self::activeQueue($queue) || self::canEdit($user, self::queueCaseId($queue));
     }
 
+    /**
+     * A confidential visitor still in an active queue session with no service record yet
+     * (a new walk-in or a checked-in appointment). The Admin serving them may check
+     * requirements and complete the visit without a case assignment; the record created
+     * at completion is protected as usual. Returning visitors linked to an existing
+     * transaction (including document pickups) still require the case assignment.
+     */
+    public static function openQueueSession(array $queue): bool
+    {
+        return self::activeQueue($queue) && empty($queue['transactionId']) && empty($queue['pickupTransactionId']);
+    }
+
     public static function activeQueue(array $queue): bool
     {
         return in_array($queue['status'] ?? '', ['Waiting','Called','Serving','Skipped','Unfinished'], true);

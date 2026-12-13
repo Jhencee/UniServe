@@ -638,3 +638,13 @@ button.ux-expandable-text[aria-expanded="true"] .ux-expandable-body { display:bl
 .ux-step-content { min-width:0; padding-top:2px; color:var(--text); font-size:.8rem; line-height:1.5; }
 .ux-step-empty { margin:0; color:var(--text-soft); font-size:.78rem; }
 @media (prefers-reduced-motion:reduce) { button.ux-expandable-text { transition:none; } }
+
+/* CSM report demonstration mode: an opt-in switch and a warning (not error) notice. */
+.csm-demo-toggle { display:inline-flex; align-items:center; align-self:center; gap:6px; margin-left:12px; padding:3px 10px; border:1px solid var(--border); border-radius:999px; color:var(--text-soft); font-size:.76rem; font-weight:500; line-height:1.4; white-space:nowrap; cursor:pointer; user-select:none; }
+.csm-demo-toggle input { width:14px; height:14px; margin:0; accent-color:var(--warn); cursor:pointer; }
+.csm-demo-toggle:hover { border-color:var(--warn); }
+.csm-demo-toggle:has(input:checked) { border-color:var(--warn); background:var(--warn-bg); color:var(--warn); }
+.csm-demo-toggle:has(input:focus-visible) { outline:2px solid var(--warn); outline-offset:2px; }
+.csm-demo-banner { margin:8px 0 12px; padding:8px 12px; border:1px solid var(--warn); border-left-width:4px; border-radius:var(--radius-sm,6px); background:var(--warn-bg); color:inherit; font-size:.8rem; line-height:1.5; }
+.csm-demo-banner strong { font-weight:600; }
+@media print { .csm-demo-banner { background:none; border-color:#b7791f; color:#000; } }

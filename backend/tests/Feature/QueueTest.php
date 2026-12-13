@@ -494,9 +494,10 @@ it('allows an authorized Admin to record directly fulfilled service without chan
  $life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();$history=json_decode($life->history,true);
  expect($history)->toHaveCount(1)->and($history[0]['from'])->toBe('Pending')->and($history[0]['actorId'])->toBe('queue-fixture-admin')->and($life->reference)->toBe($q['visitId'])->and(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('staff_id'))->toBe('other');
 });
-it('requires confidential access for an explicit service outcome',function(){
+it('requires confidential access for an explicit service outcome on a visit linked to an existing record',function(){
  config(['services.appointment_lifecycle_integration'=>true]);$q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();assignOutcomeQueue($q);
- $row=DB::table('queues')->where('id',$q['id'])->first();$payload=\App\Support\QueueData::read($row->portal_payload);$payload['serviceKey']='concern';DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($payload)]);
+ // A new walk-in in an open queue session no longer needs the case; a visit linked to an existing record still does.
+ $row=DB::table('queues')->where('id',$q['id'])->first();$payload=\App\Support\QueueData::read($row->portal_payload);$payload['serviceKey']='concern';$payload['transactionId']='T0000000000000099';DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($payload)]);
  $path='/api/queue/'.$q['id'];$this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Under Review'],$h)->assertForbidden();
  expect(DB::table('transaction_lifecycles')->count())->toBe(0);
 });
@@ -544,12 +545,28 @@ it('rolls back counter verification and missing-requirement writes on failure',f
  DB::statement("CREATE TRIGGER fail_requirement_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
  $this->patchJson($path.'/requirements',$d,$h)->assertStatus(500);expect(DB::table('transaction_lifecycles')->count())->toBe(0);
 });
-it('requires unlocked confidential access to verify physical requirements',function(){
+it('lets the serving Admin check requirements and complete a confidential queue visit without a case assignment',function(){
+ config(['services.appointment_lifecycle_integration'=>true]);$svc=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$svc['confidential']=true;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($svc)]);$d=walkInData();$q=$this->verifiedPostJson('/api/visits',$d)->assertCreated()->json('queue');$h=outcomeQueueHeaders();assignOutcomeQueue($q);$path='/api/queue/'.$q['id'];
+ // No confidential access and no case assignment at all.
+ DB::table('staff_users')->where('id','queue-fixture-admin')->update(['confidential_access'=>false]);$h=outcomeQueueHeaders();
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ $items=\App\Support\QueueData::requirements($q)['items'];if(!$items){$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['walkinRequirements']=['Identification'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);$items=\App\Support\QueueData::requirements($q)['items'];}
+ foreach($items as $item)$this->patchJson($path.'/requirements',['serviceKey'=>'good_moral','requirement'=>$item['label'],'checked'=>true,'physicalReceipt'=>true],$h)->assertOk();
+ $this->patchJson($path,['status'=>'Completed','serviceOutcome'=>'Completed','fulfillmentConfirmed'=>true],$h)->assertOk();
+ expect(DB::table('shared_transactions')->where('queue_id',$q['id'])->exists())->toBeTrue();
+ // Once the record exists, it is protected: the same Admin sees only a restricted entry.
+ $listed=collect($this->getJson('/api/queue',$h)->assertOk()->json('queues'))->firstWhere('id',$q['id']);
+ expect($listed['restricted']??false)->toBeTrue()->and($listed['name'])->toBe('Restricted record')->and($listed)->not->toHaveKey('email');
+});
+it('still requires the case assignment for a returning confidential visitor linked to an existing record',function(){
  config(['services.appointment_lifecycle_integration'=>true]);$d=walkInData();$d['serviceKey']='concern';$d['serviceLabel']='Concern';$q=$this->verifiedPostJson('/api/visits',$d)->assertCreated()->json('queue');$h=outcomeQueueHeaders();assignOutcomeQueue($q);$path='/api/queue/'.$q['id'];
  $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ // Link the queue visit to an existing service record, as a returning visit or document pickup is.
+ $stored=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));$stored['transactionId']='T0000000000000099';DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($stored)]);
  $items=\App\Support\QueueData::requirements($q)['items'];if(!$items){$catalog=json_decode(DB::table('service_catalog')->where('key','concern')->value('payload'),true);$catalog['walkinRequirements']=['Identification'];DB::table('service_catalog')->where('key','concern')->update(['payload'=>json_encode($catalog)]);$items=\App\Support\QueueData::requirements($q)['items'];}
- $request=['serviceKey'=>'concern','requirement'=>$items[0]['label'],'checked'=>true,'physicalReceipt'=>true];$this->patchJson($path.'/requirements',$request,$h)->assertForbidden();
- DB::table('confidential_cases')->insert(['id'=>'queue:'.$q['id'],'code'=>$q['visitId'],'assigned_admin_id'=>'queue-fixture-admin','created_at'=>now(),'updated_at'=>now()]);\Illuminate\Support\Facades\Cache::put('conf-unlock:queue-fixture-admin:queue:'.$q['id'].':view',true,300);
+ $request=['serviceKey'=>'concern','requirement'=>$items[0]['label'],'checked'=>true,'physicalReceipt'=>true];
+ $this->patchJson($path.'/requirements',$request,$h)->assertForbidden();
+ DB::table('confidential_cases')->insert(['id'=>'T0000000000000099','code'=>$q['visitId'],'assigned_admin_id'=>'queue-fixture-admin','created_at'=>now(),'updated_at'=>now()]);
  $this->patchJson($path.'/requirements',$request,$h)->assertOk();
 });
 it('keeps the lifecycle when a requirements follow-up is rescheduled and cancelled',function(){

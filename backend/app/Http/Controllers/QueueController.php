@@ -252,7 +252,7 @@ class QueueController extends Controller
             }
             if(config('services.appointment_lifecycle_integration',false)){
                 $key=$queue['assignmentKey']??(!empty($queue['appointmentId'])?'appointment:'.$queue['appointmentId']:'queue:'.$id);
-                if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless(\App\Support\CaseAccess::canEdit($actor,\App\Support\CaseAccess::queueCaseId($queue)),403,'Assigned Admin and active confidential access are required.');
+                if(\App\Support\ServicePrivacy::confidential($queue['serviceKey']??''))abort_unless(\App\Support\CaseAccess::openQueueSession($queue)||\App\Support\CaseAccess::canEdit($actor,\App\Support\CaseAccess::queueCaseId($queue)),403,'Assigned Admin and active confidential access are required.');
             }
             $service = DB::table('service_catalog')->where('key', $queue['serviceKey'])->first();
             $requirements = array_values(array_unique(array_filter(array_map('trim', \App\Support\ServiceRequirements::forVisit(json_decode($service->payload ?? '{}', true) ?? [], !empty($queue['appointmentId']) ? 'appointment' : 'walkin')))));
@@ -452,7 +452,7 @@ class QueueController extends Controller
             }
             if ($data['status']==='Serving' && $row->status!=='Serving') $queue['servingAt']=now()->toIso8601String();
             if ($data['status']==='Completed' && $row->status!=='Completed') $queue['completedAt']=now()->toIso8601String();
-            \App\Support\ServiceOutcome::save($queue,$actor,isset($data['serviceOutcome'])?['status'=>$data['serviceOutcome'],'reason'=>$data['outcomeReason']??null,'fulfillmentConfirmed'=>$data['fulfillmentConfirmed']??false]:null);
+            \App\Support\ServiceOutcome::save($queue,$actor,isset($data['serviceOutcome'])?['status'=>$data['serviceOutcome'],'reason'=>$data['outcomeReason']??null,'fulfillmentConfirmed'=>$data['fulfillmentConfirmed']??false]:null,(string)$row->status);
             $queue['assignedAdminId'] = $actor->id;
             $queue['assignedAdminName'] = $actor->full_name;
             DB::table('queues')->where('id', $id)->update([

@@ -2,12 +2,14 @@
 namespace App\Support;
 use Illuminate\Support\Facades\{DB,Crypt,Schema};
 class ServiceOutcome {
- public static function save(array &$q,object $actor,?array $outcome=null): void {
+ /** $sessionStatus: the queue status before this update, when saved from an active queue session. */
+ public static function save(array &$q,object $actor,?array $outcome=null,?string $sessionStatus=null): void {
   if(!Schema::hasTable('shared_transactions')){abort_if($outcome!==null,503,'Service records are unavailable.');return;}
   if($outcome!==null){
    abort_unless(config('services.appointment_lifecycle_integration',false)&&DB::transactionLevel()>0,503,'Service outcomes are not available yet.');
    $key=$q['assignmentKey']??(!empty($q['appointmentId'])?'appointment:'.$q['appointmentId']:'queue:'.$q['id']);
-   if(ServicePrivacy::confidential($q['serviceKey']??''))abort_unless(CaseAccess::canEdit($actor,CaseAccess::queueCaseId($q)),403,'Assigned Admin and active confidential access are required.');
+   $openSession=$sessionStatus!==null&&CaseAccess::openQueueSession(['status'=>$sessionStatus]+$q);
+   if(ServicePrivacy::confidential($q['serviceKey']??''))abort_unless($openSession||CaseAccess::canEdit($actor,CaseAccess::queueCaseId($q)),403,'Assigned Admin and active confidential access are required.');
    $old=$q['requestStatus']??null;abort_unless($old!==null,409,'The previous transaction status is unknown and needs review.');
    $next=match($outcome['status']){'Awaiting Requirements'=>'Awaiting Compliance','Ready for Release'=>'For Release','Disapproved'=>'Declined',default=>$outcome['status']};$reason=trim($outcome['reason']??'');
    if(in_array($next,['Approved','Declined'],true)){$assignment=DB::table('personnel_assignments')->where('id',$key)->lockForUpdate()->first();abort_unless($assignment&&$assignment->staff_id===$actor->id,403,'Only assigned personnel can make this decision.');}

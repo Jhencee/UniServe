@@ -10,7 +10,7 @@
   let demonstration=false;
   const DEMO_NOTICE='DEMONSTRATION DATA: fictional sample responses from batch uniserve-sample-2026-12. These are not official ARTA Client Satisfaction Measurement results and must not be reported, submitted or cited.';
   const title=data=>data?.demonstration?'Client Satisfaction Measurement Report (Demonstration Data)':'Client Satisfaction Measurement Report';
-  const banner=data=>data?.demonstration?`<p class="err-box csm-demo-banner" role="note"><strong>${esc(DEMO_NOTICE)}</strong></p>`:'';
+  const banner=data=>data?.demonstration?`<p class="csm-demo-banner" role="note"><strong>${esc(DEMO_NOTICE)}</strong></p>`:'';
   const toggleHtml=handler=>`<label class="csm-demo-toggle no-print"><input type="checkbox" ${demonstration?'checked':''} onchange="window.CsmReport.setDemonstration(this.checked);${handler}"> Show demonstration data</label>`;
   const setDemonstration=value=>{demonstration=value===true;};
   const statements=['I am satisfied with the service that I availed.','I spent a reasonable amount of time for my transaction.','The office followed the transaction requirements and steps based on the information provided.','The steps (including payment) I needed to do for my transaction were easy and simple.','I easily found information about my transaction from the office website.','I paid a reasonable amount of fees for my transaction.','I am confident my online transaction was secure.','The office online support was available, and support was quick to respond if I asked questions.','I got what I needed from the government office, or denial of request was sufficiently explained.'];

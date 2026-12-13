@@ -117,7 +117,8 @@ function showServiceConfidentialityPermissionChange() {
 async function applyServiceConfidentialityPermission(id) {
   const user=accountById(id),input=document.getElementById('mManageServiceConfidentiality');if(!user||!input)return;
   const allowed=input.checked,saved=user.manageServiceConfidentiality===true;
-  if(allowed===saved)return;
+  // Nothing changed: say so instead of silently ignoring the click.
+  if(allowed===saved){toast(`No change to save. ${escapeHtml(user.fullName)} ${saved?'already has':'does not have'} Manage Service Confidentiality. ${saved?'Untick':'Tick'} the box to change it.`,'warn');return;}
   const reason=document.getElementById('mManageServiceConfidentialityReason').value.trim(),password=document.getElementById('mManageServiceConfidentialityPassword').value;
   if(reason.length<5){toast('Enter a reason of at least 5 characters.','err');document.getElementById('mManageServiceConfidentialityReason').focus();return;}
   if(!password){toast('Enter your Super Admin password to confirm this change.','err');document.getElementById('mManageServiceConfidentialityPassword').focus();return;}
