@@ -27,6 +27,8 @@ final class FeedbackEligibility
 
     public static function statusEligible(array $queue, ?string $status = null): bool
     {
+        // Demonstration records never take part in feedback, CSAT or CSM response rates.
+        if (SampleData::isId($queue['id'] ?? null) || SampleData::hasMarker($queue)) return false;
         $status ??= (string) ($queue['status'] ?? '');
         return $status === 'Completed'
             && empty($queue['pickupOfVisitId'])

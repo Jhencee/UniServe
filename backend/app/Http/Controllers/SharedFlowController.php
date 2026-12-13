@@ -113,7 +113,7 @@ class SharedFlowController extends Controller {
  private function feedbackSummary():array {
   $counts=[1=>0,2=>0,3=>0,4=>0,5=>0];$completed=0;$withComment=0;$sum=0;$satisfied=0;
   foreach(DB::table('queues')->where('status','Completed')->get() as $row){
-   $q=\App\Support\QueueData::read($row->portal_payload);if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)continue;$completed++;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
+   $q=\App\Support\QueueData::read($row->portal_payload);if(\App\Support\SampleData::isId($row->id))continue;if(($q['feedback']['questionnaireVersion']??null)===\App\Support\CsmSurvey::VERSION)continue;$completed++;if(isset($q['feedback']['quality'])&&(\App\Support\ServicePrivacy::confidential($q['serviceKey']??'')||\App\Support\ServicePrivacy::confidential($q['feedback']['serviceKey']??'')))continue;$rating=$q['feedback']['rating']??null;
    if(!is_numeric($rating)||$rating<1||$rating>5)continue;
    $counts[(int)round($rating)]++;$sum+=(float)$rating;if($rating>=4)$satisfied++;if(trim($q['feedback']['comment']??'')!=='')$withComment++;
   }
