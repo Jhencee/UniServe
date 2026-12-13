@@ -148,6 +148,8 @@ const STUDENT_NO_RE = /^\d{4}-\d{5}-SM-\d$/;
 function isValidContact(v) { return PH_CONTACT_RE.test(String(v || '').trim()) || /^9\d{9}$/.test(String(v || '').trim()); }
 function normEmail(v) { return String(v || '').trim().toLowerCase(); }
 function isValidEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(normEmail(v)); }
+function isValidVisitorEmail(v, type) { const domain=normEmail(v).split('@').pop();return isValidEmail(v)&&(type==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(domain):type==='Guest'&&domain==='gmail.com'); }
+function visitorEmailPolicyMessage(type) { return type==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.'; }
 function isValidPersonName(v) { const name=String(v || '').trim(); return name.length >= 2 && name.length <= 74 && /^[\p{L}\p{M}][\p{L}\p{M}'\u2019\u2018 .-]*$/u.test(name); }
 function isValidStudentNo(v) { return STUDENT_NO_RE.test(String(v || '').trim().toUpperCase()); }
 function maskStudentNo(v) {
@@ -1051,7 +1053,8 @@ function validateVisitorFields(p, isStudent) {
   if (isStudent) ok = markField(`fw${P}IdNum`, isValidStudentNo(idNumber), 'Use the format 0000-00000-SM-0.') && ok;
   else ok = markField(`fw${P}IdType`, !!idType, 'Select the type of ID you will present.') && ok;
   ok = markField(`fw${P}Contact`, isValidContact(contact), 'Enter a valid PH mobile number (e.g. +639171234567).') && ok;
-  ok = markField(`fw${P}Email`, isValidEmail(email), 'Enter a valid email address.') && ok;
+  const visitorType=isStudent?'Student':'Guest';
+  ok = markField(`fw${P}Email`, isValidVisitorEmail(email,visitorType), visitorEmailPolicyMessage(visitorType)) && ok;
   if (!ok) { toast('Please fix the highlighted fields.', 'err'); focusFirstError(); return null; }
   return { first, last, idType, idNumber, contact, email, isPWD: !!document.getElementById(p + 'PWD')?.checked };
 }
@@ -1902,7 +1905,7 @@ function renderHistoryStep() {
       const appt=db.appointments.find(a=>(r.appointmentId&&a.id===r.appointmentId)||(a.visitId||a.requestReference||a.code)===r.ref),queue=db.queues.find(q=>(r.queueId&&q.id===r.queueId)||q.visitId===r.ref);
       const appointmentVisit=!!appt||r.entryType==='appointment'||!!r.appointmentId;
       return `<article class="visitor-history-item"><div class="visitor-history-icon" aria-hidden="true">${icon(appointmentVisit?'calendar':'ticket',18)}</div><div class="visitor-history-detail"><div class="visitor-history-title"><b>${escapeHtml(r.label)}</b>${statusPill(r.status)}</div><div class="visitor-history-meta"><span>${escapeHtml(formatVisitorDateTime(r.when))}</span><span class="visitor-history-ref">${escapeHtml(r.ref)}</span><span>${appointmentVisit?'Appointment':'Walk-in'}</span></div></div><div class="visitor-history-actions"><button class="btn btn-ghost btn-sm" onclick="openHistoryVisit('${escapeHtml(r.ref)}','${escapeHtml(r.queueId||'')}','${escapeHtml(r.appointmentId||'')}')">View visit</button></div></article>`;
-    }).join('')}</div>`:'<p class="field-hint">No visits were found for this email yet.</p>';
+    }).join('')}</div>`:'<div class="field-hint visitor-history-empty" role="status"><strong>No existing visits or records found</strong><p>No appointment or walk-in visits are linked to this verified email yet. If you have visited before, check that you verified the same email address you used at the time.</p></div>';
     body+='<div class="visitor-history-footer"><div class="visitor-history-footer-actions"><button class="btn btn-ghost btn-sm" onclick="openVisitorSessions()">Manage sessions</button><button class="btn btn-ghost btn-sm" onclick="changeHistoryEmail()">Use a different email</button></div></div>';
   }
   wrap.innerHTML=`<div class="card card-pad visitor-page-wrap history-page${f.step!=='verified'?' history-code-page':''}">${head}${body}</div>`;

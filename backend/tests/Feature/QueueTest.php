@@ -464,7 +464,7 @@ it('persists explicit service outcomes atomically and treats a retry as a no-op'
  expect($t['requestStatus'])->toBe('Completed')->and($t['serviceFulfilledAt'])->not->toBeEmpty()->and($t['serviceFulfilledBy'])->toBe('queue-fixture-admin')->and($t['assignmentKey'])->toBe($q['assignmentKey'])->and($t['receivedAt'])->toBe($q['receivedAt'])->and($t['artaSnapshot'])->toEqual($q['artaSnapshot'])->and($life->reference)->toBe($q['visitId'])->and(count(json_decode($life->history,true)))->toBe(3)->and(DB::table('shared_transactions')->where('queue_id',$q['id'])->count())->toBe(1);
 });
 it('preserves a Guest subtype from registration through its visitor log and service transaction',function(){
- config(['services.appointment_lifecycle_integration'=>true]);$data=walkInData();$data['visitorType']='Guest';$data['guestClass']='Alumni';
+ config(['services.appointment_lifecycle_integration'=>true]);$data=walkInData();$data['visitorType']='Guest';$data['email']='queue.guest@gmail.com';$data['guestClass']='Alumni';
  $q=$this->verifiedPostJson('/api/visits',$data)->assertCreated()->assertJsonPath('queue.visitorType','Guest')->assertJsonPath('queue.guestClass','Alumni')->json('queue');
  $headers=outcomeQueueHeaders();$path='/api/queue/'.$q['id'];assignOutcomeQueue($q);
  $this->patchJson($path,['status'=>'Called'],$headers)->assertOk();$this->patchJson($path,['status'=>'Serving'],$headers)->assertOk();$this->checkQueueRequirements($q['id'],$headers);

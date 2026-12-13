@@ -2277,7 +2277,7 @@ it('rolls back linked cancellation and its notification if the queue write fails
  expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Waiting')->and(DB::table('shared_appointments')->where('id',$a['id'])->value('status'))->toBe('Checked-in')->and(DB::table('notification_outbox')->where('kind','cancelled')->count())->toBe(0);
 });
 it('allows an authorized visitor to explicitly cancel a walk-in transaction with the switch disabled',function(){
- $d=['visitorType'=>'Guest','serviceKey'=>'good_moral','serviceLabel'=>'Good Moral','name'=>'Walk In','contact'=>'09123456789','email'=>'walkin@example.com'];
+ $d=['visitorType'=>'Guest','serviceKey'=>'good_moral','serviceLabel'=>'Good Moral','name'=>'Walk In','contact'=>'09123456789','email'=>'walkin@gmail.com'];
  $q=$this->verifiedPostJson('/api/visits',$d)->assertCreated()->json('queue');$token=['X-Visitor-Token'=>VisitorAccess::token($d['email'])];
  $this->postJson('/api/visits/'.$q['visitId'].'/cancel',['scope'=>'transaction','reason'=>'No longer needed'],$token)->assertOk()->assertJsonPath('queue.requestStatus','Cancelled')->assertJsonPath('queue.status','Cancelled');
  expect(DB::table('transaction_lifecycles')->count())->toBe(0);

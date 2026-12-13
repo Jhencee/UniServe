@@ -193,6 +193,8 @@
           if(!service)throw Error('Choose a service.');
           for(const id of ['assistedFirst','assistedLast','assistedContact','assistedEmail','assistedIdentity']){const input=document.getElementById(id);if(!input.reportValidity()){if(button)button.disabled=false;return;}}
           const first=value('assistedFirst'),last=value('assistedLast'),student=value('assistedType')==='Student',idNumber=student?value('assistedStudentNumber'):'';
+          const email=value('assistedEmail').trim().toLowerCase(),emailDomain=email.split('@').pop();
+          if(email&&!(student?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(emailDomain):emailDomain==='gmail.com'))throw Error(student?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.');
           const identityOther=document.getElementById('assistedIdentityOther');
           if(value('assistedIdentity')==='Other'&&!identityOther.reportValidity()){if(button)button.disabled=false;return;}
           const identityCheck=value('assistedIdentity')==='Other'?identityOther.value.trim():value('assistedIdentity');

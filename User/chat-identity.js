@@ -12,14 +12,15 @@ function renderChatIdentity() {
 }
 
 function chatProfileValidation(profile) {
-  return {firstName:isValidPersonName(profile.firstName),lastName:isValidPersonName(profile.lastName),type:['Student','Guest'].includes(profile.type),email:isValidEmail(profile.email)};
+  return {firstName:isValidPersonName(profile.firstName),lastName:isValidPersonName(profile.lastName),type:['Student','Guest'].includes(profile.type),email:isValidVisitorEmail(profile.email,profile.type)};
 }
 async function startContactChat() {
   if(!isOfficeHours()){const notice=document.getElementById('chatHoursNotice');if(notice)notice.hidden=false;return;}
   const firstName=document.getElementById('chatFirst').value.trim(),lastName=document.getElementById('chatLast').value.trim();
   const profile={firstName,lastName,name:[firstName,lastName].join(' '),type:document.getElementById('chatType').value,email:normEmail(document.getElementById('chatEmail').value)};
   const valid=chatProfileValidation(profile);let ok=true;
-  for(const [key,id,message] of [['type','fwChatType','Select your visitor type.'],['firstName','fwChatFirst','Enter a valid first name using letters.'],['lastName','fwChatLast','Enter a valid last name using letters.'],['email','fwChatEmail','Enter a valid email address.']])ok=markField(id,valid[key],message)&&ok;
+  const emailMessage=visitorEmailPolicyMessage(profile.type);
+  for(const [key,id,message] of [['type','fwChatType','Select your visitor type.'],['firstName','fwChatFirst','Enter a valid first name using letters.'],['lastName','fwChatLast','Enter a valid last name using letters.'],['email','fwChatEmail',emailMessage]])ok=markField(id,valid[key],message)&&ok;
   if(!ok){focusFirstError();return;}
   const continueChat=()=>{
     if(visitorHubOpen || visitorView!=='chat')return;

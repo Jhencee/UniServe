@@ -28,6 +28,7 @@ class SharedFlowController extends Controller {
   \App\Support\Availability::requireOpen();
   $d=$r->validate(['visitorName'=>'required|string|min:2|max:150','visitorType'=>'required|in:Student,Guest','email'=>'required|email|max:120']);
   $d['email']=strtolower(trim($d['email']));
+  \App\Support\VisitorEmailPolicy::assertAllowed($d['visitorType'],$d['email']);
   VisitorAccess::requireEmail($r,$d['email']);
   $d+=['contact'=>''];$message=$this->body($r);$id='C'.bin2hex(random_bytes(8));$alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';do{$code='';for($i=0;$i<6;$i++)$code.=$alphabet[random_int(0,strlen($alphabet)-1)];$codeHash=hash_hmac('sha256','chat-code:'.$code,config('app.key'));}while(DB::table('shared_chats')->where('email',$codeHash)->exists());
   $c=$d+['id'=>$id,'chatCodeEmailed'=>true,'status'=>'Open','messages'=>[['id'=>bin2hex(random_bytes(8)),'sender'=>'visitor','senderName'=>$d['visitorName'],'text'=>$message['text']??'','attachments'=>$message['attachments']??[],'ts'=>now()->toIso8601String()]],'staffUnread'=>1,'visitorUnread'=>0,'createdAt'=>now()->toIso8601String(),'updatedAt'=>now()->toIso8601String(),'shared'=>true];
