@@ -113,7 +113,7 @@ test('Admin Service Performance uses shared two-column card styling and section 
 test('Admin dashboard places live attention before shared-period historical analytics',()=>{
  const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
  const render=source.slice(source.indexOf('function renderDashboard() {'),source.indexOf('let adminQueuePollTimer'));
- const order=['Needs attention','Processing deadlines','Open work','adminLiveHeading','Transaction activity','artaPerformanceSlot','adminOfficeInsightsHtml'].map(label=>render.indexOf(label));
+ const order=['Needs attention','Processing deadlines and open work','adminLiveHeading','Transaction activity','artaPerformanceSlot','adminOfficeInsightsHtml'].map(label=>render.indexOf(label));
  assert.ok(order.every(index=>index>=0));assert.deepEqual(order,[...order].sort((a,b)=>a-b));
  assert.doesNotMatch(render,/artaProcessingStatusSlot|Queue status|Open work by category/);
  assert.match(render,/adminAnalyticsTabs\(\).*admin-activity-card/s);assert.match(render,/mountArtaDashboard\('admin',\{period:adminAnalyticsPeriod,from:adminAnalyticsPeriod==='all'\?'':dates\[0\]\|\|'',to:adminAnalyticsPeriod==='all'\?'':dates\[dates\.length-1\]\|\|''\},window\.adminDashboardRequestVersion\)/);

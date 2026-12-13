@@ -989,7 +989,6 @@ function renderDashboard() {
   const changes=db.appointments.filter(a=>!a.restricted&&a.status!=='Cancelled'&&(a.rescheduleRequested||a.calendarReview)).length;
   const todaysAppointments=db.appointments.filter(a=>!a.restricted&&a.date===date&&['Booked','Scheduled','Checked-in'].includes(a.status)).length;
   const unfinished=visible.filter(q=>q.status==='Unfinished').length;
-  const preparingDocuments=db.transactions.filter(t=>!t.restricted&&t.pickupStatus==='Preparing').length;
   const readyDocuments=db.transactions.filter(t=>!t.restricted&&t.pickupStatus==='Ready').length;
   const dates=adminAnalyticsDates(date,db);
   const txns=db.transactions.filter(t=>!t.restricted&&t.createdAt&&dates.includes(OfficeCalendar.parts(new Date(t.createdAt)).date));
@@ -997,12 +996,11 @@ function renderDashboard() {
   const trend=hourly?{labels:Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00'),values:Array.from({length:24},(_,i)=>txns.filter(t=>Number(OfficeCalendar.parts(new Date(t.createdAt)).time.slice(0,2))===i).length)}:{labels:dates.map(d=>d.slice(5)),values:dates.map(d=>txns.filter(t=>OfficeCalendar.parts(new Date(t.createdAt)).date===d).length)};
   const metric=(label,value)=>'<div class="stat-card"><div class="lbl dashboard-metric-label">'+dashboardMetricIcon(label)+label+'</div><div class="val">'+value+'</div></div>';
   // Hierarchy: what needs action first (clickable counts), then today's numbers, then trends and performance.
-  const openWork=[...(appointmentsAvailable?[['Appointment requests',requests,"openAppointmentsWithFilter('Requested')"],['Schedule changes',changes,"openAppointmentsWithFilter('Needs rescheduling')"]]:[]),...(queueAvailable?[['Unfinished visits',unfinished,"reviewRemainingVisits('Unfinished')"]]:[]),...(recordsAvailable?[['Ready for release',readyDocuments,"openTransactionsWithStatus('document:ready')"],['Preparing documents',preparingDocuments,"openTransactionsWithStatus('document:preparing')"]]:[])];
+  const openWork=[...(appointmentsAvailable?[['Appointment requests',requests,"openAppointmentsWithFilter('Requested')"],['Schedule changes',changes,"openAppointmentsWithFilter('Needs rescheduling')"]]:[]),...(queueAvailable?[['Unfinished visits',unfinished,"reviewRemainingVisits('Unfinished')"]]:[]),...(recordsAvailable?[['Ready for release',readyDocuments,"openTransactionsWithStatus('document:ready')"]]:[])];
   const tiles=typeof dashboardAttentionTiles==='function'?dashboardAttentionTiles:()=>'';
   document.getElementById('content').innerHTML='<div class="analytics-dashboard staff-overview admin-service-dashboard">'+
     '<section class="dash-section staff-attention" aria-labelledby="adminAttentionHeading"><h3 class="overview-section-title" id="adminAttentionHeading">Needs attention</h3>'+
-    '<div id="artaCurrentDeadlines"><p class="staff-attention-label">Processing deadlines</p><div class="stat-grid analytics-metrics staff-attention-grid arta-deadline-counts" role="group" aria-label="Processing deadlines">'+UniServeUX.loadingStatus('Loading processing deadlines')+'</div></div>'+
-    (openWork.length?'<p class="staff-attention-label">Open work</p><div class="stat-grid analytics-metrics staff-attention-grid" role="group" aria-label="Open work">'+tiles(openWork)+'</div>':'')+(availability.appointments==='failed'||availability.records==='failed'||availability.queue==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</section>'+
+    '<div class="card staff-attention-strip" role="group" aria-label="Processing deadlines and open work"><div id="artaCurrentDeadlines"><div class="staff-attention-set arta-deadline-counts">'+UniServeUX.loadingStatus('Loading processing deadlines')+'</div></div>'+tiles(openWork)+'</div>'+(availability.appointments==='failed'||availability.records==='failed'||availability.queue==='failed'?'<p class="field-hint">Some data could not be loaded.</p>':'')+'</section>'+
     '<section class="dash-section" aria-labelledby="adminLiveHeading"><h3 class="overview-section-title" id="adminLiveHeading">Today</h3><div class="stat-grid analytics-metrics">'+
     (availability.queue==='failed'?'<p class="field-hint" role="status">'+queueMessage+'</p>':'')+
     metric('Active queue',queueAvailable?waiting.length+called+serving:'&mdash;')+

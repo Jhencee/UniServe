@@ -27,7 +27,7 @@ test('dashboard uses current security charts without repeating account status',(
 });
 test('dashboard counts denied events and keeps a fourteen-day activity series',()=>{
  const {html,trend}=preview();
- assert.match(html,/<span>Failed or denied events<\/span><strong>1<\/strong>/);assert.match(html,/onclick="navigate\('activitylog'\)"><span>Failed or denied events/);
+ assert.match(html,/<span>Failed or denied \(14 days\)<\/span><strong>1<\/strong>/);assert.match(html,/onclick="navigate\('activitylog'\)"><span>Failed or denied \(14 days\)/);
  assert.equal(trend.values.length,14);assert.equal(trend.values.reduce((sum,value)=>sum+value,0),2);
  assert.ok(html.includes('Last 14 days'));
 });
@@ -35,7 +35,7 @@ test('dashboard counts denied events and keeps a fourteen-day activity series',(
 test('dashboard includes security outcomes and current configuration totals',()=>{
  const {html,charts}=preview(true);
  for(const heading of ['Needs attention','Configuration updates','Security and Access','Sign-ins and blocked access'])assert.ok(html.includes(heading));
- assert.match(html,/<span>Configuration updates<\/span><strong>1<\/strong>/);
+ assert.match(html,/<span>Configuration updates \(14 days\)<\/span><strong>1<\/strong>/);
  assert.ok(!html.includes('Actions by category'));assert.ok(!html.includes('Configuration and account changes'));
  const outcomes=charts.find(chart=>chart.label==='Successful sign-ins, failed sign-ins and denied access');
  assert.equal(outcomes.rows.find(row=>row.label==='Signed in').count,1);
