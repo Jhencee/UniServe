@@ -1511,6 +1511,9 @@ body .topbar h1 { font-size: 0.9rem; }
   white-space: nowrap;
 }
 .content {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
   padding: 36px 40px 72px;
   flex: 1;
   width: 100%;
@@ -4051,38 +4054,43 @@ body #content .report-filter-popover .staff-filter-field :is(input,select) { min
 }
 
 /* Super Admin Transaction Management follows the approved Admin transaction toolbar and table. */
-.super-transaction-card { overflow:visible; }
+.super-transaction-card { min-width:0; overflow:visible; }
 .super-transaction-card > .card-head { min-height:0; padding:14px 26px; }
-.super-transaction-toolbar { position:relative; z-index:24; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; padding:14px 26px; border-bottom:1px solid var(--border); background:var(--surface-2); }
+.super-transaction-toolbar { position:relative; z-index:2; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; padding:14px 26px; border-bottom:1px solid var(--border); background:var(--surface-2); }
 .super-transaction-toolbar > .search-box { flex:1 1 0%; width:auto; max-width:none; min-width:0; height:40px; margin:0; }
 .super-transaction-toolbar > .search-box input { box-sizing:border-box; width:100%; min-width:0; height:40px; min-height:40px; }
-.super-transaction-filter-popover { z-index:25; }
+.super-transaction-filter-popover { z-index:3; }
 .super-transaction-filter-popover > .staff-filter-panel { width:min(370px,calc(100vw - 32px)); }
-.super-transaction-table-wrap { overflow-x:auto; overscroll-behavior-x:contain; }
-.super-transaction-table-wrap > table { width:100%; min-width:940px; table-layout:fixed; }
+.super-transaction-table-wrap { width:100%; min-width:0; overflow-x:auto; overscroll-behavior-x:contain; }
+.super-transaction-table-wrap > table { width:100%; min-width:1120px; table-layout:fixed; }
 .super-transaction-table-wrap > table th,
-.super-transaction-table-wrap > table td { padding:11px 12px; }
+.super-transaction-table-wrap > table td { padding:10px 12px; vertical-align:middle; }
+.super-transaction-table-wrap > table th { white-space:nowrap; }
+.super-transaction-table-wrap > table td { overflow-wrap:normal; word-break:normal; }
 .super-transaction-table-wrap > table th:nth-child(1) { width:22%; }
-.super-transaction-table-wrap > table th:nth-child(2) { width:10%; }
-.super-transaction-table-wrap > table th:nth-child(3) { width:15%; }
+.super-transaction-table-wrap > table th:nth-child(2) { width:9%; }
+.super-transaction-table-wrap > table th:nth-child(3) { width:16%; }
 .super-transaction-table-wrap > table th:nth-child(4) { width:16%; }
-.super-transaction-table-wrap > table th:nth-child(5) { width:15%; }
-.super-transaction-table-wrap > table th:nth-child(6) { width:15%; }
+.super-transaction-table-wrap > table th:nth-child(5) { width:14%; }
+.super-transaction-table-wrap > table th:nth-child(6) { width:16%; }
 .super-transaction-table-wrap > table th:nth-child(7) { width:7%; min-width:64px; text-align:center; }
 .super-transaction-table-wrap > table td.appointment-action-cell { width:64px; min-width:64px; text-align:center; white-space:nowrap; }
 .super-transaction-table-wrap > table td.super-txn-reference { white-space:nowrap; }
-.super-txn-reference > .mono { display:block; font-size:.74rem; }
+.super-txn-reference > .mono { display:block; overflow:hidden; text-overflow:ellipsis; font-size:.74rem; }
 .super-txn-service { display:block; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.72rem; }
-.super-transaction-table-wrap .pill { display:inline-flex; max-width:100%; white-space:nowrap; }
+.super-transaction-table-wrap .pill { display:inline-flex; max-width:100%; white-space:normal; text-align:center; justify-content:center; line-height:1.25; }
 .super-txn-overdue-time { margin-top:3px; font-size:.69rem; }
 .super-transaction-card > .assignment-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 26px; border-top:1px solid var(--border); color:var(--text-soft); font-size:.78rem; }
 .super-transaction-card > .assignment-pagination > div { display:flex; align-items:center; gap:8px; }
-@media(max-width:700px) {
+@media(max-width:880px) {
  .super-transaction-card > .card-head { padding:14px 18px; }
- .super-transaction-toolbar { padding:12px 18px; gap:8px; }
- .super-transaction-toolbar > .search-box { flex:1 1 0%; }
- .super-transaction-filter-popover > .staff-filter-panel { right:0; width:min(370px,calc(100vw - 40px)); }
+ .super-transaction-toolbar { flex-wrap:wrap; padding:12px 18px; gap:8px; }
+ .super-transaction-toolbar > .search-box { flex:1 1 100%; width:100%; }
+ .super-transaction-filter-popover { margin-left:auto; }
  .super-transaction-card > .assignment-pagination { padding:12px 18px; flex-wrap:wrap; }
+}
+@media(max-width:700px) {
+ .super-transaction-filter-popover > .staff-filter-panel { right:0; width:min(370px,calc(100vw - 40px)); }
 }
 
 /* Transaction action dialogs reuse the shared Admin detail context and disclosure patterns. */
