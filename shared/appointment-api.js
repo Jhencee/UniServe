@@ -60,8 +60,9 @@
         const status=document.getElementById('appointmentEmailStatus');
         const button=document.getElementById('modalBtn1');
         const email=input.value.trim();
-        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(email)){
-          status.textContent='Enter a valid email address.';
+        const visitorType=context.visitorType||'Student';
+        if(typeof isValidVisitorEmail==='function'?!isValidVisitorEmail(email,visitorType):!(/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(email)&&(visitorType==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(email.trim().toLowerCase().split('@').pop()):email.trim().toLowerCase().endsWith('@gmail.com')))){
+          status.textContent=typeof visitorEmailPolicyMessage==='function'?visitorEmailPolicyMessage(visitorType):visitorType==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.';
           input.setAttribute('aria-invalid','true');input.focus();return;
         }
         input.removeAttribute('aria-invalid');
@@ -106,10 +107,10 @@
       else if(result.cancelled){const id=decodeURIComponent(path.split('/')[2]),a=loadDB().appointments.find(a=>a.id===id);if(a){const updated=cache(await request('/appointments/visit/'+encodeURIComponent(a.visitId||a.id)));showPassModalReadonly(updated.appointment,true);}}
     });return null;}throw e;}
   }
-  async function ensureEmail(email, onVerified) {
+  async function ensureEmail(email, onVerified, visitorType='Student') {
     try { await request('/history/session','POST',{email}); return true; }
     catch(e) {
-      if(e.status===401 || e.status===403) { verify(onVerified,{purpose:'submission',email}); return false; }
+      if(e.status===401 || e.status===403) { verify(onVerified,{purpose:'submission',email,visitorType}); return false; }
       throw e;
     }
   }

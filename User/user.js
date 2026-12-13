@@ -1095,7 +1095,7 @@ async function confirmWalkInPrompt() {
   const svc = visitSelectedService, isStudent = visitVisitorType === 'Student';
   const vals = validateVisitorFields('q', isStudent);
   if (!vals) return;
-  try { if(!await SharedAppointments.ensureEmail(vals.email,confirmWalkInPrompt)) return; }
+  try { if(!await SharedAppointments.ensureEmail(vals.email,confirmWalkInPrompt,visitVisitorType)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   try { if (await resumeActiveWalkIn()) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
@@ -1115,7 +1115,7 @@ async function confirmWalkInPrompt() {
 let walkInPending = false;
 async function confirmWalkIn(possibleDuplicate, vals, name, isSenior) {
   if (!requireVisitorTerms('q')) return;
-  try { if(!await SharedAppointments.ensureEmail(vals.email,()=>confirmWalkIn(possibleDuplicate,vals,name,isSenior))) return; }
+  try { if(!await SharedAppointments.ensureEmail(vals.email,()=>confirmWalkIn(possibleDuplicate,vals,name,isSenior),visitVisitorType)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   if (walkInPending) return;
   if (!isOfficeHours()) { toast(`Walk-in queue numbers can only be issued ${officeHoursLabel()}.`, 'err'); renderClosedScreen(); return; }
@@ -1243,7 +1243,7 @@ async function confirmSchedulePrompt() {
   const missingRequirements=missingAppointmentRequirements(svc,scheduleAttachments);
   if(missingRequirements.length){toast('Upload a file for each requirement: '+escapeHtml(missingRequirements.join(', '))+'.','err');document.getElementById('bkRequirementUploads')?.scrollIntoView({block:'center'});return;}
   Object.assign(vals,{office,date,time});
-  try { if(!await SharedAppointments.ensureEmail(vals.email,confirmSchedulePrompt)) return; }
+  try { if(!await SharedAppointments.ensureEmail(vals.email,confirmSchedulePrompt,visitVisitorType)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   const isSenior = isSeniorFromClassification(visitVisitorType, visitGuestClass);
   const name = joinName(vals.first, vals.last);
@@ -1264,7 +1264,7 @@ async function confirmSchedulePrompt() {
 }
 async function confirmSchedule(possibleDuplicate, readinessStatus, vals, name, isSenior) {
   if (!requireVisitorTerms('bk')) return;
-  try { if(!await SharedAppointments.ensureEmail(vals.email,()=>confirmSchedule(possibleDuplicate,readinessStatus,vals,name,isSenior))) return; }
+  try { if(!await SharedAppointments.ensureEmail(vals.email,()=>confirmSchedule(possibleDuplicate,readinessStatus,vals,name,isSenior),visitVisitorType)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   if (maintenanceOn()) { renderMaintenanceNotice(); return; }
   const svc = visitSelectedService, btn = document.getElementById('bkSubmitBtn');
@@ -1952,7 +1952,7 @@ async function sendHistoryCode() {
   if (historyRequestBusy) return;
   const email = normEmail(document.getElementById('hsEmail').value);
   if (!email) { visitorFormError('Enter your email address.', 'historyInlineError'); return; }
-  if (!isValidEmail(email)) { visitorFormError('Enter a valid email address.', 'historyInlineError'); return; }
+  if (!isValidVisitorEmail(email,'Student')) { visitorFormError('Use a @gmail.com address, or a @iskolarngbayan.pup.edu.ph address if you are a student.', 'historyInlineError'); return; }
   historyFlow.email = email;
   if (!await issueHistoryCode()) return;
   historyFlow.step = 'code';

@@ -28,7 +28,7 @@ async function startContactChat() {
     profile.name=capitalize(profile.name);
     chatFlow={step:'message',profile,message:'',bubbles:[{sender:'staff',text:`Hi ${profile.name}! What would you like to ask or report to OSS?`}]};renderChatFlowScreen();
   };
-  try { if(await SharedAppointments.ensureEmail(profile.email,continueChat)) continueChat(); }
+  try { if(await SharedAppointments.ensureEmail(profile.email,continueChat,profile.type)) continueChat(); }
   catch(error) { toast(escapeHtml(error.message),'err'); }
 }
 let contactChatPending=false;

@@ -14,6 +14,7 @@ class VisitorHistoryController extends Controller
     {
         $data=$request->validate(['email'=>['required','email','max:120']]);
         $email=strtolower($data['email']);
+        \App\Support\VisitorEmailPolicy::assertAllowedForHistory($email);
         abort_unless(config('mail.default')==='smtp' && config('mail.mailers.smtp.username') && config('mail.mailers.smtp.password'),503,'Email verification is unavailable until office email delivery is configured.');
         $cooldown='history-cooldown:'.hash('sha256',$email);
         abort_unless(Cache::add($cooldown,true,60),429,'Please wait one minute before requesting another code.');

@@ -23,4 +23,11 @@ final class VisitorEmailPolicy
             : 'Guests may use a @gmail.com email address.';
         throw ValidationException::withMessages(['email' => $message]);
     }
+
+    public static function assertAllowedForHistory(?string $email): void
+    {
+        if ($email === null || trim($email) === '') return;
+        if (self::allows('Student', $email)) return;
+        throw ValidationException::withMessages(['email' => 'Use a @gmail.com address, or a @iskolarngbayan.pup.edu.ph address if you are a student.']);
+    }
 }
