@@ -378,7 +378,8 @@
       try{cache(await request('/appointments/'+encodeURIComponent(id)+'/check-in','POST',{}));closeModal();await renderAppointments(true);renderSidebar();toast('Checked in.','ok');}catch(e){toast(escapeHtml(e.message),'err');}
     };
 
-  } else {
+  } else if(typeof visitorView!=='undefined') {
+    // Visitor portal only: Super Admin loads this file without data-portal="admin" and has no visitorView.
     let appointmentRefreshBusy=false;
     setInterval(async()=>{
       if(appointmentRefreshBusy||window.UniServeRealtime?.connected||document.visibilityState==='hidden'||document.getElementById('activeModal'))return;
