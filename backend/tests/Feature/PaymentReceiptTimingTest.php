@@ -134,3 +134,12 @@ it('shows a walk-in payment recorded under receipt records as done on the counte
  expect(collect($queue['requirementReadiness']['items'])->firstWhere('label','Payment received')['source'])->toBe('recorded')->and($queue['requirementReadiness']['ready'])->toBeTrue();
  expect(paymentTimingEvidence($q['assignmentKey'])['originalDeadline']['result']['deadline'])->toBe('2026-10-13T17:00:00+08:00');
 });
+
+it('tells staff the request submission time when a receipt time is too early',function(){
+ paymentTimingService(['Identity document'],['Identity document'],'required');$h=paymentTimingHeaders();
+ $q=$this->verifiedPostJson('/api/visits',paymentTimingWalkIn())->assertCreated()->json('queue');$url='/api/receipt-evidence/queue/'.$q['id'];
+ expect(manilaTime($this->getJson($url,$h)->assertOk()->json('requestSubmittedAt')))->toBe('2026-10-12T10:00:00+08:00');
+ $this->postJson($url,['kind'=>'payment','eventAt'=>'2026-10-11T13:04:00+08:00','evidence'=>'Official receipt number 11111','revision'=>0],$h)
+  ->assertUnprocessable()->assertJsonPath('message','The receipt time cannot be earlier than when the request was submitted (Oct 12, 2026 · 10:00 AM). Enter that time or later.');
+ $this->postJson($url,['kind'=>'payment','eventAt'=>'2026-10-12T10:00:00+08:00','evidence'=>'Official receipt number 11111','revision'=>0],$h)->assertOk();
+});

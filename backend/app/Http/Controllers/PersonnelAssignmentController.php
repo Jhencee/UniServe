@@ -703,6 +703,13 @@ class PersonnelAssignmentController extends Controller {
    return ['revision'=>$payload['correctionRevision'],'decision'=>$record];
   }))->header('Cache-Control','no-store, private');
  }
+ /** The original request's reference and submission time: the earliest moment any receipt event can have happened. */
+ private function originalRequest(array $s): array {
+  $reference=$s['reference'];$receivedAt=$s['data']['receivedAt']??null;
+  if(str_starts_with($s['key'],'appointment:')){$origin=DB::table('shared_appointments')->where('id',substr($s['key'],12))->first();if($origin){$original=json_decode(Crypt::decryptString($origin->payload),true);$reference=$original['requestReference']??$original['code']??$reference;$receivedAt=$original['receivedAt']??$receivedAt;}}
+  elseif(str_starts_with($s['key'],'queue:')){$origin=DB::table('queues')->where('id',substr($s['key'],6))->first();if($origin&&$origin->portal_payload){$original=QueueData::read($origin->portal_payload);$reference=$original['visitId']??$reference;$receivedAt=$original['receivedAt']??$receivedAt;}}
+  return ['reference'=>$reference,'receivedAt'=>is_string($receivedAt)&&$receivedAt!==''?$receivedAt:null];
+ }
  public function evidence(Request $r,string $kind,string $id){
   $actor=StaffAuth::user($r,'ADMIN');$s=$this->evidenceSubject($actor,$kind,$id);
   $row=DB::table('personnel_assignments')->where('id',$s['key'])->first();$payload=$this->evidencePayload($row,$s['key']);
@@ -714,7 +721,7 @@ class PersonnelAssignmentController extends Controller {
    $requirementsCount=is_array($requirementsSnapshot)&&is_array($requirementsSnapshot['requirements']??null)?count($requirementsSnapshot['requirements']):null;
    $paymentRequirement=($s['snapshot']['serviceKey']??null)===$s['serviceKey']?($s['snapshot']['paymentRequirement']??'unverified'):'unverified';
    $paymentState=$paymentRequirement==='required'?\App\Support\PaymentReceiptEvidence::state($s['key'],$s['serviceKey'],$s['data']):['status'=>$paymentRequirement==='not_required'?'not_required':'unverified','receivedAt'=>null];
-   return response()->json(['revision'=>(int)($row->receipt_evidence_revision??0),'history'=>$payload['history'],'legacyPending'=>$pending,'conflicts'=>$conflicts,'needsReview'=>$needsReview,'transferRevision'=>(int)($s['data']['transferRevision']??0),'serviceKey'=>$s['serviceKey'],'paymentRequirement'=>$paymentRequirement,'paymentStatus'=>$paymentState['status'],'paymentReceivedAt'=>$paymentState['receivedAt'],'requirementsCount'=>$requirementsCount,'artaTiming'=>$timing])->header('Cache-Control','no-store, private');
+   return response()->json(['revision'=>(int)($row->receipt_evidence_revision??0),'history'=>$payload['history'],'legacyPending'=>$pending,'conflicts'=>$conflicts,'needsReview'=>$needsReview,'transferRevision'=>(int)($s['data']['transferRevision']??0),'serviceKey'=>$s['serviceKey'],'paymentRequirement'=>$paymentRequirement,'paymentStatus'=>$paymentState['status'],'paymentReceivedAt'=>$paymentState['receivedAt'],'requirementsCount'=>$requirementsCount,'requestSubmittedAt'=>$this->originalRequest($s)['receivedAt'],'artaTiming'=>$timing])->header('Cache-Control','no-store, private');
  }
  public function reconcileEvidence(Request $r,string $kind,string $id){
   $actor=StaffAuth::user($r,'ADMIN');$d=$r->validate(['revision'=>'required|integer|min:0']);
@@ -755,10 +762,8 @@ class PersonnelAssignmentController extends Controller {
    if($d['kind']==='requirements')abort_unless(count($requirementsSnapshot['requirements'])>0,409,'For a service with no listed documents, record the explicit service acceptance event.');
    if($d['kind']==='payment')abort_unless(($snapshot['paymentRequirement']??'unverified')==='required',409,'Payment evidence requires a verified payment requirement in this transaction snapshot.');
    $eventAt=\Carbon\CarbonImmutable::parse($d['eventAt']);
-   $reference=$s['reference'];$receivedAt=$data['receivedAt']??null;
-   if(str_starts_with($s['key'],'appointment:')){$origin=DB::table('shared_appointments')->where('id',substr($s['key'],12))->first();if($origin){$original=json_decode(Crypt::decryptString($origin->payload),true);$reference=$original['requestReference']??$original['code']??$reference;$receivedAt=$original['receivedAt']??$receivedAt;}}
-   elseif(str_starts_with($s['key'],'queue:')){$origin=DB::table('queues')->where('id',substr($s['key'],6))->first();if($origin&&$origin->portal_payload){$original=QueueData::read($origin->portal_payload);$reference=$original['visitId']??$reference;$receivedAt=$original['receivedAt']??$receivedAt;}}
-   if($receivedAt)abort_if($eventAt->lessThan(\Carbon\CarbonImmutable::parse($receivedAt)),422,'The event cannot precede the original request.');
+   ['reference'=>$reference,'receivedAt'=>$receivedAt]=$this->originalRequest($s);
+   if($receivedAt){$submitted=\Carbon\CarbonImmutable::parse($receivedAt);abort_if($eventAt->lessThan($submitted),422,'The receipt time cannot be earlier than when the request was submitted ('.$submitted->setTimezone('Asia/Manila')->format('M j, Y · g:i A').'). Enter that time or later.');}
    DB::table('personnel_assignments')->insertOrIgnore(['id'=>$s['key'],'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
    $row=DB::table('personnel_assignments')->where('id',$s['key'])->lockForUpdate()->first();
    abort_unless((int)$row->receipt_evidence_revision===(int)$d['revision'],409,'Evidence changed. Refresh before saving.');
