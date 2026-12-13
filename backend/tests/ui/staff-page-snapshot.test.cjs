@@ -36,12 +36,21 @@ test('removing confidential capability cannot restore previously rendered confid
  assert.equal(s.c.showStaffPageSnapshot('appointments'),false);
  assert.doesNotMatch(s.target.innerHTML,/Permitted visitor/);
 });
-test('failed refresh clears sensitive live content and reports a safe retry state',async()=>{
- const target={innerHTML:'<tr class="confidential-appointment-row"><td>Private visitor</td></tr>',querySelector:selector=>selector==='.confidential-appointment-row'?{}:null};
- const c={state_view:'appointments',document:{getElementById:()=>target},request:async()=>{throw Error('authorization refresh failed');},cache(){},loadSharedQueue:async()=>{},renderAppointments:()=>{},toast:()=>{},escapeHtml:String};
+test('failed refresh keeps the panel, hides confidential row details and reports the failure',async()=>{
+ const cell=text=>({innerHTML:text});const button={disabled:false,tabIndex:0};
+ const privateRow={cells:[cell('Private visitor'),cell('Confidential service')],classList:{added:[],add(name){this.added.push(name);}},querySelectorAll:selector=>selector==='td'?privateRow.cells:[button]};
+ const publicRow={cells:[cell('Public visitor')]};
+ const attributes={};const toasts=[];
+ const target={innerHTML:'<section class="panel">kept</section>',querySelector:selector=>selector==='.confidential-appointment-row'?privateRow:null,querySelectorAll:selector=>selector==='.confidential-appointment-row'?[privateRow]:[],setAttribute:(name,value)=>{attributes[name]=value;},removeAttribute:name=>{delete attributes[name];}};
+ const c={state_view:'appointments',document:{getElementById:()=>target},request:async()=>{assert.equal(attributes['aria-busy'],'true');assert.doesNotMatch(privateRow.cells.map(x=>x.innerHTML).join(' '),/Private visitor|Confidential service/);throw Error('authorization refresh failed');},cache(){},loadSharedQueue:async()=>{},renderAppointments:()=>{},toast:(message,tone)=>toasts.push([message,tone]),escapeHtml:String,window:{}};
  vm.createContext(c);
  vm.runInContext(appointmentApiSource.slice(appointmentApiSource.indexOf('const original=renderAppointments;'),appointmentApiSource.indexOf('adminCheckInAppointment=async function(id){')),c);
  await c.renderAppointments(true);
- assert.match(target.innerHTML,/Could not verify current appointment access/);
- assert.doesNotMatch(target.innerHTML,/Private visitor/);
+ assert.equal(target.innerHTML,'<section class="panel">kept</section>');
+ assert.doesNotMatch(privateRow.cells.map(x=>x.innerHTML).join(' '),/Private visitor|Confidential service/);
+ assert.equal(publicRow.cells[0].innerHTML,'Public visitor');
+ assert.ok(privateRow.classList.added.includes('is-verifying-access'));
+ assert.equal(button.disabled,true);
+ assert.equal(attributes['aria-busy'],undefined);
+ assert.deepEqual(toasts,[['Could not verify current appointment access. Confidential details stay hidden until the next refresh.','err']]);
 });

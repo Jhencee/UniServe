@@ -364,9 +364,12 @@
     renderAppointments=async function(keep){
       const content=state_view==='appointments'?document.getElementById('content'):null;
       const hadConfidentialDetails=!!content?.querySelector('.confidential-appointment-row');
-      if(hadConfidentialDetails)content.innerHTML='<div class="card card-pad" role="status">Verifying current appointment access…</div>';
+      // Keep the panel in place; hide only confidential row details (shown as loading bars) until access is re-verified.
+      const maskConfidentialRows=()=>content.querySelectorAll('.confidential-appointment-row').forEach(row=>{row.classList.add('is-verifying-access');row.querySelectorAll('td').forEach((cell,index)=>{cell.innerHTML=index===0&&window.UniServeUX?.spinner?UniServeUX.spinner('Verifying appointment access',14):'<span class="ux-skeleton-bar" aria-hidden="true" style="--ux-skeleton-width:'+(index%2?60:80)+'%"></span>';});row.querySelectorAll('button,a,input,select').forEach(control=>{control.disabled=true;control.tabIndex=-1;});});
+      if(hadConfidentialDetails){content.setAttribute('aria-busy','true');maskConfidentialRows();}
       try{await Promise.all([request('/appointments?metadata=1').then(cache),typeof loadSharedQueue==='function'?loadSharedQueue():Promise.resolve()]);if(state_view==='appointments')original(keep);}
-      catch(e){if(state_view==='appointments'){if(hadConfidentialDetails){content.innerHTML='<div class="card card-pad"><p role="alert">Could not verify current appointment access. Confidential details were cleared.</p><button type="button" class="btn btn-primary btn-sm" onclick="renderAppointments(true)">Retry</button></div>';}else toast(escapeHtml(e.message),'err');}}
+      catch(e){if(state_view==='appointments'){if(hadConfidentialDetails){maskConfidentialRows();content.querySelectorAll('.confidential-appointment-row .ux-spinner').forEach(spin=>spin.remove());toast('Could not verify current appointment access. Confidential details stay hidden until the next refresh.','err');}else toast(escapeHtml(e.message),'err');}}
+      finally{content?.removeAttribute('aria-busy');}
     };
     adminCheckInAppointment=async function(id){
       const a=loadDB().appointments.find(a=>a.id===id);
