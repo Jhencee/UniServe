@@ -326,7 +326,7 @@ a {
 }
 
 .field select,
-.ux-select {
+select.ux-select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 40px;
@@ -336,7 +336,7 @@ a {
   background-position: right 14px center;
 }
 
-.ux-select {
+select.ux-select {
   width: 100%;
   min-height: 44px;
   padding-left: 14px;
@@ -350,10 +350,10 @@ a {
     border-color 0.15s,
     box-shadow 0.15s;
 }
-.ux-select:hover {
+select.ux-select:hover {
   border-color: var(--text-soft);
 }
-.ux-select:focus {
+select.ux-select:focus {
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
@@ -3968,7 +3968,7 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
 .feedback-modal-form .csm-rating-visual svg { color:var(--text-soft); }
 .feedback-modal-form .csm-rating-label { color:var(--text); font-size:.64rem; font-weight:400; }
 .feedback-modal-form .csm-rating-option-na { min-width:48px; max-width:58px; }
-.feedback-modal-form .csm-rating-option-na .csm-rating-visual { padding:0 5px; }
+.feedback-modal-form .csm-rating-option-na .csm-rating-visual { padding-left:5px; padding-right:5px; }
 .feedback-modal-form .csm-rating-option-na .csm-na-mark { color:var(--text-soft); font-size:.73rem; font-weight:500; }
 .feedback-modal-form .csm-rating-option input:checked + .csm-rating-visual,
 .feedback-modal-form .csm-rating-option:hover .csm-rating-visual { border:0; background:transparent; color:var(--text); }
@@ -4029,3 +4029,8 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
 }
 /* The N/A choice shows its mark once; the label stays available to screen readers. */
 .feedback-modal-form .csm-rating-option-na .csm-rating-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+/* N/A is centred at the height of the faces so the six choices line up. */
+.feedback-modal-form .csm-rating-option-na .csm-na-mark { display:inline-flex; align-items:center; justify-content:center; height:22px; min-height:0; font-size:.72rem; font-weight:600; line-height:1; }
+@media(max-width:520px) { .feedback-modal-form .csm-rating-option-na .csm-na-mark { height:28px; } }
+@media(max-width:340px) { .feedback-modal-form .csm-rating-option-na .csm-na-mark { height:24px; font-size:.66rem; } }
+@media(min-width:521px) { .feedback-modal-form .csm-rating-option-na .csm-rating-visual { justify-content:flex-start; padding-top:5px; } }
