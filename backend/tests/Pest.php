@@ -48,3 +48,17 @@ function something()
 {
     // ..
 }
+
+/**
+ * Reproduce Wasmer's production PHP, whose iconv rejects "//TRANSLIT" targets with
+ * "iconv(): Wrong encoding ... is not allowed". Unqualified iconv() calls inside
+ * App\Support resolve to this stand-in; other conversions use the real function.
+ */
+function simulateWasmerIconv(): void
+{
+    if (function_exists('App\Support\iconv')) return;
+    eval('namespace App\Support; function iconv(string $from, string $to, string $value): string|false {
+        if (str_contains(strtoupper($to), "//TRANSLIT")) { trigger_error("iconv(): Wrong encoding, conversion from \"$from\" to \"$to\" is not allowed", E_USER_WARNING); return false; }
+        return \iconv($from, $to, $value);
+    }');
+}

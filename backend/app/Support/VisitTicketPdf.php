@@ -158,8 +158,10 @@ class VisitTicketPdf
 
     private static function clean(string $value): string
     {
-        $converted = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $value);
-        return preg_replace('/[\x00-\x1F\x7F]/', ' ', $converted === false ? '' : $converted) ?? '';
+        // Transliterate in PHP: Wasmer's PHP iconv rejects "ASCII//TRANSLIT//IGNORE",
+        // which raised an ErrorException and failed every ticket-issuing request.
+        $converted = preg_replace('/[^\x00-\x7F]/', '', \Illuminate\Support\Str::ascii($value)) ?? '';
+        return preg_replace('/[\x00-\x1F\x7F]/', ' ', $converted) ?? '';
     }
 
     private static function pdfText(string $value): string

@@ -312,6 +312,15 @@ it('links uploaded appointment files to a valid requirement for staff review',fu
  $input=appointmentInput();$input['attachments'][0]['requirement']='Not a requirement';
  $this->verifiedPostJson('/api/appointments',$input)->assertUnprocessable();
 });
+it('creates an appointment request when the runtime iconv cannot transliterate (Wasmer production)',function(){
+ simulateWasmerIconv();
+ $input=appointmentInput();$input['name']='José Peña';
+ $appointment=$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->json('appointment');
+ expect(DB::table('shared_appointments')->where('id',$appointment['id'])->exists())->toBeTrue();
+ $outbox=DB::table('notification_outbox')->where('visit_id',$appointment['id'])->where('kind','request-received')->first();
+ $pdf=\App\Support\PrivateNotification::read($outbox)['attachment']['content'];
+ expect($pdf)->toStartWith('%PDF-1.4')->toContain('(Jose P.)')->and(preg_match('/[^\x00-\x7F]/',$pdf))->toBe(0);
+});
 it('requires verification of the submitted Gmail when creating an appointment',function(){
  $this->postJson('/api/appointments',appointmentInput())->assertUnauthorized();
  $this->postJson('/api/appointments',appointmentInput(),['X-Visitor-Token'=>VisitorAccess::token('wrong@gmail.com')])->assertForbidden();

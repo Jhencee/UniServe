@@ -23,6 +23,12 @@ function walkInData(): array
 
 function outcomeQueueHeaders(): array {return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','queue-fixture-admin')->first())];}
 function assignOutcomeQueue(array $q): void {DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'queue-fixture-admin','staff_name'=>'Queue Fixture','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}
+it('registers a walk-in when the runtime iconv cannot transliterate (Wasmer production)',function(){
+ simulateWasmerIconv();
+ $data=walkInData();$data['name']='José Peña';
+ // The ticket error is caught here, so the failure showed as a silently missing ticket email.
+ $this->verifiedPostJson('/api/visits',$data)->assertCreated()->assertJsonPath('ticketEmailStatus','queued');
+});
 it('reports assigned dashboard transactions and excludes unreliable completions',function(){
  $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');assignOutcomeQueue($q);$admin=outcomeQueueHeaders();$this->getJson('/api/arta-dashboard')->assertUnauthorized();$this->getJson('/api/arta-dashboard?from=2026-10-13&to=2026-10-13&service=good_moral',$admin)->assertOk()->assertJsonPath('counts.total',1)->assertJsonPath('counts.myAssigned',1)->assertJsonPath('counts.pendingInProgress',1)->assertJsonPath('counts.unavailable',1)->assertJsonPath('onTimeRate',null)->assertJsonPath('csat.count',0)->assertJsonStructure(['currentCounts'=>['due_today','overdue','review_required']]);
  $this->getJson('/api/arta-dashboard?from=2026-10-14',$admin)->assertOk()->assertJsonPath('counts.total',0);$this->getJson('/api/arta-dashboard?to=2026-10-13',$admin)->assertOk()->assertJsonPath('counts.total',1);$this->getJson('/api/arta-dashboard?classification=Complex',$admin)->assertOk()->assertJsonPath('counts.total',0);$this->getJson('/api/arta-dashboard?from=2026-10-15&to=2026-10-13',$admin)->assertUnprocessable();
