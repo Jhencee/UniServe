@@ -56,7 +56,17 @@
 #artaClientRatings .arta-service-volume,#artaDashboard .arta-service-volume { box-sizing:border-box; width:100%; min-width:0; }
 #artaClientRatings .arta-service-volume .dashboard-bars,#artaDashboard .arta-service-volume .dashboard-bars { box-sizing:border-box; width:100%; min-width:0; }
 #artaClientRatings .arta-service-volume .dashboard-bar-row,#artaDashboard .arta-service-volume .dashboard-bar-row { min-width:0; grid-template-columns:minmax(0,38%) minmax(0,1fr) max-content; gap:10px; }
-#artaClientRatings .arta-service-volume .arta-chart-note,#artaDashboard .arta-service-volume .arta-chart-note { margin:8px 0 0; }
+#artaClientRatings .arta-service-volume .arta-chart-note,#artaDashboard .arta-service-volume .arta-chart-note { margin:8px 0 0; color:var(--text-soft); font-size:.7rem; line-height:1.4; }
+#artaClientRatings .arta-status-counts,#artaDashboard .arta-status-counts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; box-sizing:border-box; width:100%; min-width:0; }
+#artaClientRatings .arta-status-count,#artaDashboard .arta-status-count { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--border); border-radius:7px; background:var(--surface-2); color:var(--text-soft); font-size:.72rem; }
+#artaClientRatings .arta-status-count span,#artaDashboard .arta-status-count span { min-width:0; overflow-wrap:anywhere; }
+#artaClientRatings .arta-status-count strong,#artaDashboard .arta-status-count strong { color:var(--text); font-size:.9rem; font-weight:600; font-variant-numeric:tabular-nums; }
+#artaClientRatings .arta-status-count-0 strong,#artaDashboard .arta-status-count-0 strong { color:var(--accent); }
+#artaClientRatings .arta-status-count-1 strong,#artaDashboard .arta-status-count-1 strong { color:var(--success,#36815f); }
+#artaClientRatings .arta-status-count-3 strong,#artaDashboard .arta-status-count-3 strong { color:var(--danger); }
+#artaClientRatings .arta-csm-content,#artaDashboard .arta-csm-content { display:grid; gap:10px; box-sizing:border-box; width:100%; min-width:0; }
+#artaClientRatings .arta-csm-content .dashboard-bars,#artaDashboard .arta-csm-content .dashboard-bars { box-sizing:border-box; width:100%; min-width:0; }
+#artaClientRatings .arta-csm-content .dashboard-bar-row,#artaDashboard .arta-csm-content .dashboard-bar-row { min-width:0; grid-template-columns:minmax(0,38%) minmax(0,1fr) max-content; gap:10px; }
 #artaDashboard .dashboard-bar-track { height:8px; border-radius:4px; overflow:hidden; }
 #artaDashboard .dashboard-bar-fill { background:var(--dashboard-chart-1,var(--accent)) !important; border-radius:4px; }
 #artaDashboard .arta-comparisons .dashboard-bar-row:nth-child(even) .dashboard-bar-fill { background:var(--danger) !important; }
