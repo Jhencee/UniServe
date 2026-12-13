@@ -584,13 +584,14 @@ body .follow-up-tasks .task-history-detail { display:block; margin-top:4px; colo
 body .document-review-actions button[data-review-id] { margin:0 0 0 auto; }
 body .document-review-actions .document-history-action { margin:0; }
 
-/* Shared action rhythm for staff dialogs and visitor passes. */
-body .modal-foot .btn, body .document-review-form button[data-review-id], body .document-review .document-history-action { min-height:40px; font-size:.78rem; line-height:1.4; }
-body .modal-foot { align-items:center; gap:8px; }
+/* Shared action rhythm for dialogs: consistent sizing without forcing unrelated actions into fixed-width columns. */
+body .modal-foot .btn { box-sizing:border-box; height:40px; min-height:40px; padding:8px 14px; border-radius:var(--radius-sm,7px); font-family:var(--font-body,inherit); font-size:.78rem; font-weight:600; line-height:1.2; white-space:nowrap; }
+body .document-review-form button[data-review-id], body .document-review .document-history-action { min-height:40px; font-size:.78rem; line-height:1.4; }
+body .modal-foot { align-items:center; justify-content:flex-end; gap:8px; }
 :is(.record-detail-clean,.transaction-detail) .kv > span:first-child { color:var(--text-soft); }
 :is(.record-detail-clean,.transaction-detail) .staff-record-context > .mono { font-size:.74rem; }
 .helper-empty p, .staff-chat-empty p { line-height:1.65; max-width:36rem; margin-left:auto; margin-right:auto; }
-@media(max-width:600px) { body .modal-foot .btn, body .document-review-form button[data-review-id], body .document-review .document-history-action { min-height:44px; } }
+@media(max-width:600px) { body .modal-foot .btn { height:44px; min-height:44px; } body .document-review-form button[data-review-id], body .document-review .document-history-action { min-height:44px; } }
 
 @media screen {
  body #content .empty-row td { padding:28px 20px; text-align:center; color:var(--text-soft); font-size:.8rem; line-height:1.65; background:var(--surface); }

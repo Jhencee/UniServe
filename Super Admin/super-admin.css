@@ -3388,6 +3388,21 @@ html[data-theme="dark"] { --trend-color: var(--accent); }
 .cl-line { stroke: var(--trend-color) !important; stroke-width: 3; }
 .cl-dot { stroke: var(--trend-color) !important; opacity: 0; }
 .cl-point-group:last-of-type .cl-dot, .cl-point-group:hover .cl-dot { opacity: 1; }
+
+/* Confidential Access has five related actions; reserve enough desktop width to keep them together. */
+#activeModal > .modal:has(.service-confidentiality-permission-check) { box-sizing:border-box; width:min(780px,calc(100vw - 32px)); max-width:780px; }
+#activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot { flex-wrap:nowrap; gap:8px; padding:14px 22px; }
+#activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot .btn { flex:0 1 auto; min-width:0; padding-right:12px; padding-left:12px; text-align:center; }
+@media(max-width:760px) {
+ #activeModal > .modal:has(.service-confidentiality-permission-check) { width:calc(100vw - 32px); max-width:620px; }
+ #activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot { flex-wrap:wrap; justify-content:stretch; padding:12px 18px; }
+ #activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot .btn { flex:1 1 calc(50% - 4px); }
+}
+@media(max-width:480px) {
+ #activeModal > .modal:has(.service-confidentiality-permission-check) { width:calc(100vw - 24px); }
+ #activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot { padding:10px 14px; }
+ #activeModal > .modal:has(.service-confidentiality-permission-check) > .modal-foot .btn { flex:1 1 100%; }
+}
 .cl-val-label { opacity: 0; transition: opacity .15s ease; }
 .cl-point-group:hover .cl-val-label { opacity: 1; }
 .cl-point-group { pointer-events: all; }
