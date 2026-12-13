@@ -53,6 +53,10 @@
 :is(#artaDashboard,#artaClientRatings) .arta-chart-summary small { font-size:.75rem; color:var(--text-soft); }
 #artaDashboard .dashboard-bars { gap:10px; }
 #artaDashboard .dashboard-bar-row { grid-template-columns:minmax(0,43%) minmax(0,1fr) minmax(24px,auto); }
+#artaClientRatings .arta-service-volume,#artaDashboard .arta-service-volume { box-sizing:border-box; width:100%; min-width:0; }
+#artaClientRatings .arta-service-volume .dashboard-bars,#artaDashboard .arta-service-volume .dashboard-bars { box-sizing:border-box; width:100%; min-width:0; }
+#artaClientRatings .arta-service-volume .dashboard-bar-row,#artaDashboard .arta-service-volume .dashboard-bar-row { min-width:0; grid-template-columns:minmax(0,38%) minmax(0,1fr) max-content; gap:10px; }
+#artaClientRatings .arta-service-volume .arta-chart-note,#artaDashboard .arta-service-volume .arta-chart-note { margin:8px 0 0; }
 #artaDashboard .dashboard-bar-track { height:8px; border-radius:4px; overflow:hidden; }
 #artaDashboard .dashboard-bar-fill { background:var(--dashboard-chart-1,var(--accent)) !important; border-radius:4px; }
 #artaDashboard .arta-comparisons .dashboard-bar-row:nth-child(even) .dashboard-bar-fill { background:var(--danger) !important; }
