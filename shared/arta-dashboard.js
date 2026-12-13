@@ -53,7 +53,8 @@
    const workload=role==='admin'?[['My assigned',c.myAssigned],['Pending',c.pendingInProgress],['Extensions',c.pendingExtensions]]:[['Assigned',c.assigned],['Unassigned',c.unassigned],['Extensions',c.pendingExtensions],['Delays',c.documentedDelays]];
    const workloadChart=workload.some(row=>row[1])?columns(workload,'Workload indicators'):empty('No workload recorded in this period.');
    const requestStatusRows=[['Active',Number(c.active)||0],['Completed',Number(c.completed)||0],['Cancelled',Number(c.cancelled)||0],['Declined',Number(c.disapproved)||0]];
-   const requestStatusChart=`<div class="arta-status-counts">${requestStatusRows.map(([label,count],index)=>`<div class="arta-status-count arta-status-count-${index}"><span>${esc(label)}</span><strong>${count}</strong></div>`).join('')}</div>`;
+   const requestStatusTotal=requestStatusRows.reduce((sum,[,count])=>sum+count,0);
+   const requestStatusChart=dashboardChart(requestStatusRows.map(([label,count])=>({label,count})),'donut',`Transaction counts by status: ${requestStatusRows.map(([label,count])=>`${label} ${count}`).join(', ')}`,['var(--dashboard-chart-1,var(--accent))','var(--dashboard-chart-6,#36815f)','var(--dashboard-chart-3,var(--text-soft))','var(--danger)'],{centerValue:requestStatusTotal,centerLabel:'requests'});
    const serviceVolumeRows=(data.services||[]).map(item=>({label:item.service||item.serviceKey||'Service',count:Number(item.total)||0})).sort((a,b)=>b.count-a.count);
    const serviceVolumeTotal=Number(c.total)||0;
    const serviceVolumeChart=serviceVolumeRows.length?`<div class="arta-service-volume">${dashboardBarChart(serviceVolumeRows,'Requests by service')}<p class="arta-chart-note">${serviceVolumeTotal} request${serviceVolumeTotal===1?'':'s'} in the selected period</p></div>`:empty('No requests in the selected period.');
