@@ -61,8 +61,8 @@
         const button=document.getElementById('modalBtn1');
         const email=input.value.trim();
         const visitorType=context.visitorType||'Student';
-        if(typeof isValidVisitorEmail==='function'?!isValidVisitorEmail(email,visitorType):!(/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(email)&&(visitorType==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(email.trim().toLowerCase().split('@').pop()):email.trim().toLowerCase().endsWith('@gmail.com')))){
-          status.textContent=typeof visitorEmailPolicyMessage==='function'?visitorEmailPolicyMessage(visitorType):visitorType==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.';
+        if(!allowedVisitorEmail(email,visitorType)){
+          status.textContent=visitorEmailError(visitorType);
           input.setAttribute('aria-invalid','true');input.focus();return;
         }
         input.removeAttribute('aria-invalid');
@@ -95,8 +95,23 @@
       }}
     ]);
     const emailInput=document.getElementById('appointmentEmail');
-    const bindSend=()=>window.CodeCooldown?.bind(document.getElementById('modalBtn1'),'visitor:'+emailInput.value.trim(),'Send Code');
-    emailInput.addEventListener('input',bindSend);bindSend();
+    const sendButton=document.getElementById('modalBtn1'),status=document.getElementById('appointmentEmailStatus');
+    const updateSendState=()=>{
+      const email=emailInput.value.trim(),valid=allowedVisitorEmail(email,context.visitorType||'Student'),key='visitor:'+email;
+      if(!valid){window.CodeCooldown?.unbind(sendButton);sendButton.disabled=true;sendButton.textContent='Send Code';emailInput.setAttribute('aria-invalid',email?'true':'false');status.textContent=email?visitorEmailError(context.visitorType||'Student'):'';return;}
+      emailInput.removeAttribute('aria-invalid');status.textContent='';
+      if(window.CodeCooldown?.remaining(key))window.CodeCooldown.bind(sendButton,key,'Send Code');
+      else{window.CodeCooldown?.unbind(sendButton);sendButton.disabled=false;sendButton.textContent='Send Code';}
+    };
+    emailInput.addEventListener('input',updateSendState);updateSendState();
+  }
+  function allowedVisitorEmail(email,type){
+    if(typeof isValidVisitorEmail==='function')return isValidVisitorEmail(email,type);
+    const value=String(email||'').trim().toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)&&(type==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(value.split('@').pop()):value.endsWith('@gmail.com'));
+  }
+  function visitorEmailError(type){
+    return typeof visitorEmailPolicyMessage==='function'?visitorEmailPolicyMessage(type):type==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.';
   }
   async function visitorRequest(path,method='GET',body) {
     try{return cache(await request(path,method,body));}
