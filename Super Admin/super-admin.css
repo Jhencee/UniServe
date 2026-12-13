@@ -3479,9 +3479,6 @@ table.report-diff-table tbody tr:last-child td { border-bottom:1px solid var(--b
 .arta-toolbar > .ux-select { flex:0 0 190px; width:190px; max-width:none; }
 .arta-readiness-control { position:relative; flex:0 0 36px; width:36px; height:36px; }
 .arta-readiness-trigger { color:var(--text-soft); }
-.arta-readiness-trigger.is-ready { color:var(--ok,#16803c); }
-.arta-readiness-trigger.is-missing { color:var(--maroon,#711f35); }
-.arta-readiness-trigger.is-unavailable { color:var(--text-soft); }
 .arta-readiness-popover { position:absolute; z-index:1000; top:calc(100% + 8px); right:0; box-sizing:border-box; width:min(344px,calc(100vw - 32px)); max-height:min(72vh,520px); overflow:auto; padding:14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
 .arta-readiness-popover { overscroll-behavior:contain; }
 .arta-readiness-popover[hidden] { display:none !important; }
@@ -3541,7 +3538,6 @@ table.report-diff-table tbody tr:last-child td { border-bottom:1px solid var(--b
 .arta-mobile-label { display:none; }
 .arta-service-table .arta-details-row > td { padding:0 18px 15px; background:var(--surface); }
 .arta-service-table .arta-details-row[hidden] { display:none !important; }
-html[data-theme="dark"] .arta-readiness-trigger.is-missing { color:#d49aa8; }
 html[data-theme="dark"] .arta-readiness-overall.is-missing,html[data-theme="dark"] .arta-readiness-result.is-missing { color:#f0c46a; }
 html[data-theme="dark"] .arta-status-badge.is-incomplete,html[data-theme="dark"] .arta-status-badge.is-unverified { background:rgba(240,196,106,.12); color:#f0c46a; }
 html[data-theme="dark"] .arta-status-badge.is-verified { background:rgba(74,222,128,.1); color:#4ade80; }

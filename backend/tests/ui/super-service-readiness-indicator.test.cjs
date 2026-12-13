@@ -40,8 +40,10 @@ test('readiness indicator retains its position and warning state without the Nee
  assert.match(html,/Approval authorities/);
 });
 
-test('missing readiness indicator uses maroon in light and dark themes',()=>{
+test('readiness icon uses the calendar neutral color in both themes',()=>{
  const css=fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/super-admin.css'),'utf8');
- assert.match(css,/\.arta-readiness-trigger\.is-missing\s*\{\s*color:var\(--maroon,#711f35\)/);
- assert.match(css,/html\[data-theme="dark"\] \.arta-readiness-trigger\.is-missing\s*\{\s*color:#d49aa8/);
+ assert.match(css,/\.arta-readiness-trigger\s*\{\s*color:var\(--text-soft\);/);
+ assert.doesNotMatch(css,/\.arta-readiness-trigger\.is-(?:ready|missing|unavailable)/);
+ assert.doesNotMatch(css,/html\[data-theme="dark"\] \.arta-readiness-trigger/);
+ assert.match(css,/\.icon-btn\s*\{[^}]*color:\s*var\(--text-soft\);/s);
 });
