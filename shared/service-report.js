@@ -10,6 +10,18 @@
   };
   const displayDate = value => { const date = instant(value); return date ? new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' }).format(date) : '—'; };
   const displayDateTime = value => { const date = instant(value); return date ? new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(date) : 'Unavailable'; };
+  const actionStatuses = new Set(['Under Review','Awaiting Compliance','Awaiting Requirements','In Progress','Approved','Declined','Disapproved','For Release','Ready for Release','Completed','Released']);
+  function actedUpon(record) {
+    const received = instant(record.receivedAt), candidates = [];
+    if (Array.isArray(record.requestStatusHistory)) for (const event of record.requestStatusHistory) {
+      const at = instant(event?.at); if (actionStatuses.has(event?.to) && at && (!received || at >= received)) candidates.push(at);
+    }
+    for (const value of [record.actedUponAt, record.serviceFulfilledAt]) {
+      const at = instant(value); if (at && (!received || at >= received)) candidates.push(at);
+    }
+    candidates.sort((a, b) => a - b);
+    return candidates[0] || null;
+  }
   // UniServe has no defined Service Transaction Report processing-time field or formula.
   // Do not derive an interval from lifecycle timestamps or ARTA standards.
   const processingTime = () => '—';
@@ -20,8 +32,12 @@
       const key = record.assignmentKey || record.transactionId || (record.queueId ? `queue:${record.queueId}` : '') || (record.appointmentId ? `appointment:${record.appointmentId}` : '') || record.id || record.code;
       if (!key) continue;
       const existing = unique.get(key), received = instant(record.receivedAt)?.getTime() ?? Infinity, existingReceived = instant(existing?.receivedAt)?.getTime() ?? Infinity;
-      if (!existing || received < existingReceived) unique.set(key, { ...record, actedUponAt: record.actedUponAt || existing?.actedUponAt });
-      else if (!existing.actedUponAt && record.actedUponAt) existing.actedUponAt = record.actedUponAt;
+      if (!existing || received < existingReceived) unique.set(key, { ...record, actedUponAt: record.actedUponAt || existing?.actedUponAt, requestStatusHistory: [...(existing?.requestStatusHistory || []), ...(record.requestStatusHistory || [])], serviceFulfilledAt: record.serviceFulfilledAt || existing?.serviceFulfilledAt });
+      else {
+        existing.requestStatusHistory = [...(existing.requestStatusHistory || []), ...(record.requestStatusHistory || [])];
+        if (!existing.actedUponAt && record.actedUponAt) existing.actedUponAt = record.actedUponAt;
+        if (!existing.serviceFulfilledAt && record.serviceFulfilledAt) existing.serviceFulfilledAt = record.serviceFulfilledAt;
+      }
     }
     return Array.from(unique.values())
       .filter(record => {
@@ -31,8 +47,8 @@
       })
       .sort((a, b) => (instant(b.receivedAt)?.getTime() ?? 0) - (instant(a.receivedAt)?.getTime() ?? 0))
       .map(record => {
-        const actedUponAt = instant(record.actedUponAt) && instant(record.receivedAt) && instant(record.actedUponAt) >= instant(record.receivedAt) ? record.actedUponAt : null;
-        return { name: record.name || (record.restricted ? 'Restricted record' : '—'), receivedAt: instant(record.receivedAt) ? record.receivedAt : null, actedUponAt, processingTime: processingTime(record.receivedAt, actedUponAt) };
+        const actedUponAt = actedUpon(record);
+        return { name: record.name || (record.restricted ? 'Restricted record' : '—'), receivedAt: instant(record.receivedAt) ? record.receivedAt : null, actedUponAt: actedUponAt ? actedUponAt.toISOString() : null, processingTime: processingTime(record.receivedAt, actedUponAt) };
       });
   }
   function table(rows) {

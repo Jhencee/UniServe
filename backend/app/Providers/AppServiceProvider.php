@@ -23,5 +23,12 @@ class AppServiceProvider extends ServiceProvider
             try { \Illuminate\Support\Facades\Cache::put('system:worker-heartbeat',now()->toIso8601String(),600); }
             catch (\Throwable $e) { report($e); }
         });
+        // Queued mail jobs (verification codes, tickets, documents, outbox delivery) report failures
+        // to stderr with the job class and exception class only, so they are visible in host logs.
+        \Illuminate\Support\Facades\Queue::exceptionOccurred(function(\Illuminate\Queue\Events\JobExceptionOccurred $event){
+            // Every App\Jobs class delivers mail. Under the sync driver the queue name reads "sync", so match the class.
+            $job=$event->job->resolveName();if(!str_starts_with($job,'App\\Jobs\\'))return;
+            \App\Support\MailDiagnostics::failure('queue',['job'=>$job,'queue'=>$event->job->getQueue(),'attempts'=>$event->job->attempts()],$event->exception);
+        });
     }
 }

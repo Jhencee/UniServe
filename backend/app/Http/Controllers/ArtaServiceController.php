@@ -101,6 +101,34 @@ class ArtaServiceController extends Controller {
    $row=DB::table('service_catalog')->where('key',$key)->lockForUpdate()->first();
    abort_unless($row,404,'Service not found.');
    $payload=json_decode($row->payload,true)??[];$old=$payload['arta']??[];
+   if($hasStandards){
+    // The editor always sends the classification and duration. Enforce them only when standards are being
+    // verified or when either value actually changes, so an unrelated edit to a service whose classification
+    // or duration has not been recorded yet saves without requiring (or inventing) official values.
+    $classification=array_key_exists('classification',$data)?$data['classification']:($old['classification']??null);
+    $durationFields=['processingDuration','processingTime','processingUnit'];
+    $durationProvided=(bool)array_intersect($durationFields,array_keys($data));
+    $oldDuration=\App\Support\ArtaDuration::normalize($old['processingDuration']??null,$old['processingTime']??null,$old['processingUnit']??null);
+    $duration=$durationProvided
+     ? \App\Support\ArtaDuration::normalize($data['processingDuration']??null,$data['processingTime']??null,$data['processingUnit']??null)
+     : $oldDuration;
+    $positiveDuration=$duration!==null&&\App\Support\ArtaDuration::isPositive($duration);
+    $classificationChanged=array_key_exists('classification',$data)&&$data['classification']!==($old['classification']??null);
+    $durationChanged=$durationProvided&&($positiveDuration?$duration:null)!==($oldDuration!==null&&\App\Support\ArtaDuration::isPositive($oldDuration)?$oldDuration:null);
+    $validClassification=in_array($classification,['Simple','Complex','Highly Technical'],true);
+    $oldPositiveDuration=$oldDuration!==null&&\App\Support\ArtaDuration::isPositive($oldDuration);
+    $oldValidClassification=in_array($old['classification']??null,['Simple','Complex','Highly Technical'],true);
+    // A recorded classification or duration cannot be blanked by a save, and an explicit legacy period must be valid.
+    $explicitInvalidLegacyPeriod=$durationProvided&&!array_key_exists('processingDuration',$data)&&($data['processingTime']??null)!==null&&!$positiveDuration;
+    if(($verificationRequested||($classificationChanged&&$oldValidClassification))&&!$validClassification)throw ValidationException::withMessages(['classification'=>'Select a valid service classification.']);
+    if(($verificationRequested||($durationProvided&&$oldPositiveDuration)||$explicitInvalidLegacyPeriod)&&!$positiveDuration)throw ValidationException::withMessages(['processingDuration'=>'Enter a positive whole-number processing time.']);
+    // An empty duration that was already empty is not an edit: leave the stored record untouched.
+    if($durationProvided&&!$durationChanged&&!$positiveDuration)foreach($durationFields as $field)unset($data[$field]);
+    if($validClassification&&$positiveDuration&&($verificationRequested||$classificationChanged||$durationChanged)){
+     $maximum=\App\Support\ArtaReadiness::STATUTORY_LIMITS[$classification];
+     if(($duration['workingDays']??0)>$maximum)throw ValidationException::withMessages(['processingDuration'=>"The maximum processing time for {$classification} services is {$maximum} working days."]);
+    }
+   }
    $this->validateStructuredProcedures($data,$old,$verificationRequested);
    $materialChanged=$this->materialConfigurationChanged($data,$old);
    // Type of transaction is required to verify standards; drafts may leave it blank. A service verified before
@@ -137,8 +165,13 @@ class ArtaServiceController extends Controller {
 
  private function materialConfigurationChanged(array $data,array $old): bool {
   $beforeDuration=\App\Support\ArtaDuration::normalize($old['processingDuration']??null,$old['processingTime']??null,$old['processingUnit']??null);
-  $afterDuration=\App\Support\ArtaDuration::normalize($data['processingDuration']??null,$data['processingTime']??null,$data['processingUnit']??null);
-  if($beforeDuration!==$afterDuration)return true;
+  $durationFields=['processingDuration','processingTime','processingUnit'];
+  if(array_intersect($durationFields,array_keys($data))){
+   $afterDuration=array_key_exists('processingDuration',$data)
+    ? \App\Support\ArtaDuration::normalize($data['processingDuration'])
+    : \App\Support\ArtaDuration::normalize(null,$data['processingTime']??$old['processingTime']??null,$data['processingUnit']??$old['processingUnit']??null);
+   if($beforeDuration!==$afterDuration)return true;
+  }
   foreach(['classification','transactionType','whoMayAvail','charterReference','charterPageReference','charterDocumentSnapshot','effectiveDate','procedures','fees','personnel','paymentRequirement'] as $field){
    if(!array_key_exists($field,$data))continue;
    $before=$old[$field]??null;$after=$data[$field];

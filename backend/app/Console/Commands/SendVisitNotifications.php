@@ -155,6 +155,7 @@ class SendVisitNotifications extends Command
                     $status=($protectedUncertain||$transportUncertain)?'uncertain':($failed?'failed':'pending');
                     $error=$transportUncertain||$protectedUncertain?'Delivery outcome could not be confirmed.':($definitelyRejected?'SMTP explicitly rejected the message.':($definitePreAcceptance?'SMTP connection failed before message acceptance.':'Mail preparation failed before transport.'));
                     DB::table('notification_outbox')->where('id',$row->id)->update(['status'=>$status,'last_error'=>$error,'body'=>$row->kind==='admin-credentials'?'':$row->body,'updated_at'=>now()]);
+                    \App\Support\MailDiagnostics::failure('outbox',['kind'=>$row->kind,'status'=>$status],$e);
                     $category=match($row->kind){'admin-credentials'=>'Accounts','arta-extension','arta-extension-effective','arta-suspension','service-disapproved','document-ready','pickup-ready'=>'Transactions','feedback-required'=>'Feedback',default=>'Appointments'};
                     $action=$status==='uncertain'?'Appointment email outcome uncertain':'Appointment email delivery failed';
                     \App\Support\SystemAudit::record((object)['id'=>null,'full_name'=>'System'],$category,$action,$row->visit_id,[['field'=>'Email type','from'=>'','to'=>$row->kind]]);
@@ -174,6 +175,7 @@ class SendVisitNotifications extends Command
                 // Failures before the transport call are safe to retry. The transport call
                 // has its own handler because an exception there can follow SMTP acceptance.
                 $failed=$row->attempts>=4;
+                \App\Support\MailDiagnostics::failure('outbox',['kind'=>$row->kind,'status'=>$transportAccepted?'uncertain':($failed?'failed':'pending')],$e);
                 DB::table('notification_outbox')->where('id',$row->id)->where('status','sending')->update(['status'=>$transportAccepted?'uncertain':($failed?'failed':'pending'),'last_error'=>$transportAccepted?'Transport accepted the message but delivery status could not be saved.':'Notification preparation failed before transport.','body'=>$row->kind==='admin-credentials'?'':$row->body,'updated_at'=>now()]);
                 $category=match($row->kind){'admin-credentials'=>'Accounts','arta-extension','arta-extension-effective','arta-suspension','service-disapproved','document-ready','pickup-ready'=>'Transactions','feedback-required'=>'Feedback',default=>'Appointments'};
                 $action=match($row->kind){'admin-credentials'=>'Admin credentials email outcome uncertain','arta-extension'=>'ARTA extension notice delivery failed','arta-extension-effective'=>'Effective ARTA deadline update delivery failed','arta-suspension'=>'ARTA processing interruption notice delivery failed','service-disapproved'=>'Disapproval email delivery failed','document-ready','pickup-ready'=>'Document pickup email delivery failed','feedback-required'=>'Feedback reminder delivery failed',default=>'Appointment email delivery failed'};

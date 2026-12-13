@@ -11,8 +11,8 @@ vm.runInContext(source.slice(source.indexOf('function visitProgressHtml('),sourc
 vm.runInContext(source.slice(source.indexOf('function hasActivePickup('),source.indexOf('function feedbackSectionHtml(')),context);
 vm.runInContext(source.slice(source.indexOf('function feedbackSectionHtml('),source.indexOf('function setFeedbackStars(')),context);
 test('feedback is shown for the original visit, not its pickup',()=>{
- assert.match(context.feedbackSectionHtml({id:'original',status:'Completed'}),/Submit Evaluation/);
- assert.match(context.feedbackSectionHtml({status:'Completed',feedback:{rating:5}}),/Feedback Received/);
+ assert.match(context.feedbackSectionHtml({id:'original',status:'Completed',evaluationEligible:true}),/Share Feedback/);
+ assert.match(context.feedbackSectionHtml({status:'Completed',evaluationEligible:true,feedback:{rating:5}}),/Thank you for sharing your feedback/);
  assert.equal(context.feedbackSectionHtml({status:'Completed',pickupOfVisitId:'VIS-ORIGINAL'}),'');
  assert.equal(context.feedbackSectionHtml({status:'Completed',pickupTransactionId:'transaction',feedback:{rating:5}}),'');
 });

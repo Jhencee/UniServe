@@ -15,6 +15,7 @@ final class ArtaSnapshot {
   if($duration===null||!ArtaDuration::isPositive($duration))return null;
   $officialStandards=($a['standardsVerified']??false)===true&&is_string($verifiedAt)&&$verifiedAt!=='';
   if((!$officialStandards&&!$localMock)||!is_string($reference)||mb_strlen(trim($reference))<10||!in_array($a['classification']??null,['Simple','Complex','Highly Technical'],true))return null;
+  if((ArtaReadiness::statutoryLimitStatus($a['classification'],$duration)['assessment']??null)==='exceeds_cap')return null;
   $effectiveDate=$a['effectiveDate']??null;
   if(!is_string($effectiveDate)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$effectiveDate)||!checkdate((int)substr($effectiveDate,5,2),(int)substr($effectiveDate,8,2),(int)substr($effectiveDate,0,4)))return null;
   if($effectiveDate>CarbonImmutable::now('Asia/Manila')->toDateString())return null;

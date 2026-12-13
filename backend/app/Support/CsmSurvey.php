@@ -54,8 +54,44 @@ final class CsmSurvey
         ];
     }
 
+    /**
+     * A stored response is counted only when it is a complete current-version questionnaire:
+     * CC1-CC3 within their Annex A ranges and all nine SQD answers present as 1-5 or N/A.
+     */
+    public static function complete(array $feedback): bool
+    {
+        if (($feedback['questionnaireVersion'] ?? null) !== self::VERSION) return false;
+        foreach (['cc1' => 4, 'cc2' => 5, 'cc3' => 4] as $field => $max) {
+            $value = $feedback[$field] ?? null;
+            if (!is_numeric($value) || (int) $value != $value || (int) $value < 1 || (int) $value > $max) return false;
+        }
+        $sqd = $feedback['sqd'] ?? null;
+        if (!is_array($sqd)) return false;
+        foreach (range(0, 8) as $number) {
+            $value = $sqd[$number] ?? $sqd[(string) $number] ?? null;
+            if ($value === 'na') continue;
+            if (!is_numeric($value) || (int) $value != $value || (int) $value < 1 || (int) $value > 5) return false;
+        }
+        return true;
+    }
+
     public static function summary(array $responses, array $transactions = []): array
     {
+        // Count each original transaction once and drop incomplete or older-version submissions,
+        // so every report that uses this summary applies the same response set.
+        $accepted = [];
+        $seenReferences = [];
+        foreach ($responses as $response) {
+            $f = $response['feedback'] ?? $response;
+            if (!is_array($f) || !self::complete($f)) continue;
+            $reference = (string) ($f['originalReference'] ?? $f['reference'] ?? '');
+            if ($reference !== '') {
+                if (isset($seenReferences[$reference])) continue;
+                $seenReferences[$reference] = true;
+            }
+            $accepted[] = $response;
+        }
+        $responses = $accepted;
         $dimensions = [];
         foreach (range(0, 8) as $number) $dimensions[$number] = self::emptyScale();
         $charter = ['cc1' => array_fill(1, 4, 0), 'cc2' => array_fill(1, 5, 0), 'cc3' => array_fill(1, 4, 0)];
@@ -74,7 +110,7 @@ final class CsmSurvey
                 if ($value >= 1 && $value <= $max) $charter[$field][$value]++;
             }
             foreach (range(0, 8) as $number) {
-                $value = $f['sqd'][$number] ?? null;
+                $value = $f['sqd'][$number] ?? $f['sqd'][(string) $number] ?? null;
                 if (!is_numeric($value) || (int) $value < 1 || (int) $value > 5) {
                     if ($value === 'na') $dimensions[$number]['na']++;
                     continue;

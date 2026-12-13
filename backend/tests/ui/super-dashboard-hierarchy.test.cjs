@@ -17,11 +17,12 @@ function preview(withSettings=false){
  vm.runInContext(source.slice(source.indexOf('function renderDashboard() {'),source.indexOf('let reportPeriod =')),c);
  c.renderDashboard();return {html:content.innerHTML,trend,charts};
 }
-test('dashboard uses charts for account breakdowns without repeating account status',()=>{
+test('dashboard uses current security charts without repeating account status',()=>{
  const {html}=preview();
- assert.ok(html.indexOf('Activity over time')<html.indexOf('id="securityChartHeading"'));
- assert.ok(!html.includes('dashboard-account-facts'));assert.ok(html.includes('Staff accounts by role'));assert.ok(html.includes('dashboard-bars'));assert.ok(!html.includes('Account status'));
- assert.ok(!html.includes('dashboard-donut'));assert.ok(html.includes('Review activity'));
+ assert.ok(html.indexOf('Current overview')<html.indexOf('id="securityChartHeading"'));
+ assert.ok(html.indexOf('id="securityChartHeading"')<html.indexOf('Activity over time'));
+ assert.ok(!html.includes('dashboard-account-facts'));assert.ok(!html.includes('Staff accounts by role'));assert.ok(html.includes('dashboard-bars'));assert.ok(!html.includes('Account status'));
+ assert.ok(html.includes('Active service administrators by confidential access'));assert.ok(html.includes('Review activity'));
 });
 test('dashboard counts denied events and keeps a fourteen-day activity series',()=>{
  const {html,trend}=preview();
@@ -30,15 +31,16 @@ test('dashboard counts denied events and keeps a fourteen-day activity series',(
  assert.ok(html.includes('Last 14 days'));
 });
 
-test('dashboard includes security outcomes, category analysis and configuration trends',()=>{
+test('dashboard includes security outcomes and current configuration totals',()=>{
  const {html,charts}=preview(true);
- for(const heading of ['Security and Access','Sign-ins and blocked access','Actions by category','Configuration and account changes'])assert.ok(html.includes(heading));
+ for(const heading of ['Current overview','Configuration updates','Security and Access','Sign-ins and blocked access'])assert.ok(html.includes(heading));
+ assert.ok(!html.includes('Actions by category'));assert.ok(!html.includes('Configuration and account changes'));
  const outcomes=charts.find(chart=>chart.label==='Successful sign-ins, failed sign-ins and denied access');
  assert.equal(outcomes.rows.find(row=>row.label==='Signed in').count,1);
  assert.equal(outcomes.rows.find(row=>row.label==='Access denied').count,1);
  assert.equal(outcomes.rows.find(row=>row.label==='Sign-in failed').count,0);
 });
 
-test('dashboard uses distinct charts for distributions, comparisons and permissions',()=>{const {charts}=preview();assert.equal(charts.find(c=>c.label==='Staff accounts by role').type,'stacked');assert.equal(charts.find(c=>c.label==='Successful sign-ins, failed sign-ins and denied access').type,'bars');assert.equal(charts.find(c=>c.label==='Active service administrators by confidential access').type,'donut');});
+test('dashboard uses distinct charts for access outcomes and confidential permissions',()=>{const {charts}=preview();assert.equal(charts.find(c=>c.label==='Successful sign-ins, failed sign-ins and denied access').type,'bars');assert.equal(charts.find(c=>c.label==='Active service administrators by confidential access').type,'donut');assert.equal(charts.length,2);});
 
 test('security line graph omits the fill while overall activity keeps its area',()=>{const c={escapeHtml:String,document:{addEventListener(){}}};vm.createContext(c);vm.runInContext(fs.readFileSync(require('node:path').resolve(__dirname,'../../../shared/dashboard-analytics.js'),'utf8'),c);vm.runInContext(source.slice(source.indexOf('function svgLineChart('),source.indexOf('function svgBarChart(')),c);const trend={labels:['Day 1','Day 2'],values:[1,2]};assert.ok(c.svgLineChart(trend,'Activity','events').includes('class="cl-area"'));assert.ok(!c.svgLineChart(trend,'Security','events',{area:false}).includes('class="cl-area"'));});

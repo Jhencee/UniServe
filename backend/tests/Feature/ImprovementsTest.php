@@ -9,13 +9,14 @@ use Illuminate\Support\Facades\Schema;
 
 beforeEach(function() {
     \Illuminate\Support\Facades\Queue::fake([\App\Jobs\DeliverAppointmentNotifications::class]);
-    Schema::create('staff_users',function(Blueprint $t){$t->string('id')->primary();$t->string('full_name');$t->string('role');$t->string('password_hash');$t->boolean('is_active');});
+    Schema::create('staff_users',function(Blueprint $t){$t->string('id')->primary();$t->string('full_name');$t->string('email')->nullable();$t->string('role');$t->string('password_hash');$t->boolean('is_active');});
     DB::table('staff_users')->insert([
         ['id'=>'admin','full_name'=>'OSS Admin','role'=>'ADMIN','password_hash'=>'test','is_active'=>true],
         ['id'=>'super','full_name'=>'Super Admin','role'=>'SUPER_ADMIN','password_hash'=>'test','is_active'=>true],
     ]);
     (require database_path('migrations/2026_10_12_000003_office_calendar.php'))->up();
     (require database_path('migrations/2026_10_12_000004_audit_and_notifications.php'))->up();
+    (require database_path('migrations/2026_12_12_000001_add_audit_actor_identity.php'))->up();
     Schema::create('queues',function(Blueprint $t){$t->string('id')->primary();$t->json('portal_payload');$t->timestamp('created_at')->useCurrent();});
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
 });
@@ -74,7 +75,7 @@ it('requires staff identity for shared events and reserves audit viewing for Sup
     $this->postJson('/api/audit',$data,improvementHeaders())->assertOk();
     $this->postJson('/api/audit',$data,improvementHeaders())->assertOk();
     expect(DB::table('system_audit')->where('source','browser')->count())->toBe(1);
-    $this->getJson('/api/audit?q=VIS-TEST&category=Appointments&actor=OSS',improvementHeaders('super'))->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.actor_name','OSS Admin')->assertJsonPath('data.0.source','browser');
+    $this->getJson('/api/audit?q=VIS-TEST&category=Appointments&actor=admin',improvementHeaders('super'))->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.actor_name','OSS Admin')->assertJsonPath('data.0.source','browser');
 });
 it('queues email and reminder without sending at request time and deduplicates retries',function(){
     Mail::shouldReceive('html')->never();
@@ -100,7 +101,7 @@ it('stores confirmed and rescheduled appointment pass details with explicit stat
         $this->postJson('/api/notifications',$data,improvementHeaders())->assertAccepted();
         $row=DB::table('notification_outbox')->where('kind',$kind)->first();
         $body=\App\Support\PrivateNotification::read($row)['body'];
-        expect($body)->toContain('Status: '.$status,'Service: Good Moral','Appointment date: Oct 14, 2026','Appointment time: 9:00 AM','Visit ID: VIS-TEST','Arrival guidelines','Office of Student Services')->not->toContain("\nDate:","\nTime:");
+        expect($body)->toContain('Status: '.$status,'Service: Good Moral','Appointment date: Oct 14, 2026','Appointment time: 9:00 AM','Visit ID: VIS-TEST','Arrival Guidelines','Office of Student Services')->not->toContain("\nDate:","\nTime:");
     }
 });
 it('rejects emails for closed days and lunch hours',function(){

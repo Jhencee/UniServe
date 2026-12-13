@@ -146,17 +146,15 @@ final class ArtaReadiness
         if (is_array($duration)) {
             $components = ArtaDuration::normalize($duration);
             if ($components === null || !ArtaDuration::isPositive($components)) return self::notReady('A positive processing duration is required.');
-            if (!ArtaDuration::isSingleUnit($components)) return ['ready' => false, 'reason' => 'Compound duration limits cannot be assessed until an official comparison rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
-            if ($components['workingDays'] > 0 && $components['workingDays'] <= $maximum && $classification === 'Highly Technical') return ['ready' => false, 'reason' => 'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
-            if ($components['workingDays'] > 0 && $components['workingDays'] <= $maximum) return ['ready' => true, 'reason' => null, 'maximumWorkingDays' => $maximum, 'comparison' => 'within_statutory_limit', 'assessment' => 'within_limit'];
             if ($components['workingDays'] > $maximum) return ['ready' => false, 'reason' => "The prescribed period exceeds the {$maximum} working-day limit for {$classification} services.", 'maximumWorkingDays' => $maximum, 'comparison' => 'exceeds_statutory_limit', 'assessment' => 'exceeds_cap'];
+            if (!ArtaDuration::isSingleUnit($components)) return ['ready' => false, 'reason' => 'Compound duration limits cannot be assessed until an official comparison rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
+            if ($components['workingDays'] > 0 && $components['workingDays'] <= $maximum) return ['ready' => true, 'reason' => null, 'maximumWorkingDays' => $maximum, 'comparison' => 'within_statutory_limit', 'assessment' => 'within_limit'];
             return ['ready' => false, 'reason' => 'Hour and minute periods cannot be compared with the working-day limit until an official rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
         }
         if (!is_int($duration) || $duration < 1 || !in_array($unit, ['Working Days', 'Hours', 'Minutes'], true)) {
             return self::notReady('A classification and prescribed processing period are required.');
         }
         if ($unit === 'Working Days' && $duration > $maximum) return ['ready' => false, 'reason' => "The prescribed period exceeds the {$maximum} working-day limit for {$classification} services.", 'maximumWorkingDays' => $maximum, 'comparison' => 'exceeds_statutory_limit', 'assessment' => 'exceeds_cap'];
-        if ($unit === 'Working Days' && $classification === 'Highly Technical') return ['ready' => false, 'reason' => 'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
         if ($unit === 'Working Days') return ['ready' => true, 'reason' => null, 'maximumWorkingDays' => $maximum, 'comparison' => 'within_statutory_limit', 'assessment' => 'within_limit'];
         return ['ready' => false, 'reason' => 'Hour and minute periods cannot be compared with the working-day limit until an official rule is confirmed.', 'maximumWorkingDays' => $maximum, 'comparison' => 'not_assessed', 'assessment' => 'not_assessed'];
     }
@@ -372,6 +370,7 @@ final class ArtaReadiness
         if (!in_array($a['classification'] ?? null, array_keys(self::STATUTORY_LIMITS), true)) $missing[] = 'Set the service classification.';
         $duration = ArtaDuration::normalize($a['processingDuration'] ?? null, $a['processingTime'] ?? null, $a['processingUnit'] ?? null);
         if ($duration === null || !ArtaDuration::isPositive($duration)) $missing[] = 'Set a positive prescribed Charter processing duration.';
+        elseif ((($limit = self::statutoryLimitStatus($a['classification'] ?? null, $duration))['assessment'] ?? null) === 'exceeds_cap') $missing[] = $limit['reason'] ?? 'The prescribed period exceeds the classification maximum.';
         $standardsRecorded = ($a['standardsVerified'] ?? false) === true
             && is_string($a['charterReference'] ?? null) && mb_strlen(trim($a['charterReference'])) >= 10
             && !empty($a['standardsVerifiedAt']) && self::validDate($a['effectiveDate'] ?? null);

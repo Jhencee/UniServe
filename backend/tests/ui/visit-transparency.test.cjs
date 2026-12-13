@@ -1,4 +1,5 @@
 const test = require('node:test');
+const {realUniServeUX,prepareContext,appHelpers}=require('./support/ux.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -6,7 +7,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.resolve(__dirname, '../../../User/user.js'), 'utf8');
 const sandbox = { escapeHtml: value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])), fmtDateTime: value => String(value) };
-for (const name of ['serviceStandardsHtml', 'processingDeadlineHtml']) {
+for (const name of ['serviceDurationDisplay', 'serviceStandardsHtml', 'processingDeadlineHtml']) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `${name} exists`);
   const next = source.indexOf('\nfunction ', start + 1);
@@ -50,9 +51,9 @@ test('never exposes serialized procedure records or unsafe charter links', () =>
   assert.match(linked, /href="https:\/\/example\.gov\.ph\/charter\.pdf"/);
 });
 
-test('labels calculated and unavailable service-processing deadlines accurately', () => {
-  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',deadline:'2026-10-14T17:00:00+08:00'}}), /Service-processing deadline/);
-  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',extended:true,deadline:'2026-10-14T17:00:00+08:00'}}), /Updated service-processing deadline/);
+test('labels calculated and unavailable processing deadlines accurately', () => {
+  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',deadline:'2026-10-14T17:00:00+08:00'}}), /Processing deadline:<\/strong> 2026-10-14T17:00:00\+08:00/);
+  assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'calculated',extended:true,deadline:'2026-10-14T17:00:00+08:00'}}), /Updated processing deadline:<\/strong> 2026-10-14T17:00:00\+08:00/);
   assert.match(sandbox.processingDeadlineHtml({processingDeadline:{status:'unavailable'}}), /Not available/);
   assert.doesNotMatch(sandbox.processingDeadlineHtml({processingDeadline:{status:'unavailable'}}), /2026/);
 });

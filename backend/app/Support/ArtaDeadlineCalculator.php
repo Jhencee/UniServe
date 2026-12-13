@@ -210,7 +210,6 @@ final class ArtaDeadlineCalculator
             $scope=$profile['assessmentScope']??'unresolved';
             if($scope==='local_test_only')return ['status'=>($service['processingTime']??PHP_INT_MAX)<=$maximum?'within_cap':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>'local_test_only','reason'=>'Local testing comparison only; this is not an official statutory assessment.'];
             $within=($service['processingTime']??PHP_INT_MAX)<=$maximum;
-            if($within&&($service['classification']??null)==='Highly Technical')return ['status'=>'not_assessed','basis'=>'agency_limit_unverified','maximumWorkingDays'=>$maximum,'scope'=>'unresolved','reason'=>'The agency-prescribed Highly Technical limit may be shorter than 20 working days and has not been verified.'];
             return ['status'=>$within?'within_limit':'exceeds_cap','basis'=>'prescribed_working_days','maximumWorkingDays'=>$maximum,'scope'=>$scope==='officially_confirmed'?'officially_confirmed':'statutory_rule','reason'=>$within?null:'The prescribed Charter period exceeds the statutory working-day limit.'];
         }
         $comparison=$profile['hourMinuteStatutoryComparison']??null;

@@ -13,7 +13,9 @@ function labels(status, extras = {}) {
   return [...html.matchAll(/class="kebab-item(?: appointment-cancel-item)?"[^]*?">([^<]+)<\/button>/g)].map(match => match[1].trim());
 }
 test('cancelled appointments offer only details', () => {
-  assert.deepEqual(labels('Cancelled', {followUpTasks:[{id:'task'}], attachments:[{}]}), ['View details']);
+  const html=context.appointmentActionsHtml({id:'test',shared:true,status:'Cancelled',date:'2026-11-25',followUpTasks:[{id:'task'}],attachments:[{}]});
+  assert.match(html,/aria-label="View details for appointment test"/);
+  assert.doesNotMatch(html,/kebab-item|Follow-up tasks|Review requirements|Cancel appointment/);
 });
 test('requested and booked actions reflect scheduling and uploaded requirements', () => {
   assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Follow-up tasks','Update service request','Review requirements','Review request','Decline','Email details']);

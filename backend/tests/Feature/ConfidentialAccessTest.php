@@ -8,40 +8,18 @@ beforeEach(function(){
     Schema::create('staff_users',function(Blueprint $t){$t->string('id')->primary();$t->string('full_name');$t->string('username')->nullable();$t->string('email')->nullable();$t->string('role');$t->string('password_hash');$t->boolean('is_active');$t->boolean('confidential_access');$t->timestamps();});
     (require database_path('migrations/2026_10_13_000005_confidential_access.php'))->up();
     (require database_path('migrations/2026_10_12_000004_audit_and_notifications.php'))->up();
+    (require database_path('migrations/2026_12_08_000004_add_temporary_staff_password_policy.php'))->up();
     foreach(['owner','other','head','super','blocked'] as $id) DB::table('staff_users')->insert(['id'=>$id,'username'=>$id,'full_name'=>$id,'role'=>$id==='super'?'SUPER_ADMIN':'ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true,'confidential_access'=>$id!=='blocked','confidential_approver'=>$id==='head']);
     DB::table('confidential_cases')->insert(['id'=>'case1','code'=>'OSS-001','assigned_admin_id'=>'owner','created_at'=>now(),'updated_at'=>now()]);
 });
 afterEach(function(){foreach(['confidential_requests','confidential_cases','notification_outbox','system_audit','staff_users'] as $table)Schema::dropIfExists($table);});
 function confHeaders($id){$headers=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];if($id==='super')test()->postJson('/api/password/confirm',['password'=>'FixturePassword123'],$headers)->assertOk();return $headers;}
-it('notifies only the requester about active approvals and removes expired or revoked approvals',function(){
- $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Case review'],confHeaders('other'))->assertCreated()->json('id');
- $this->getJson('/api/confidential/approvals',confHeaders('other'))->assertOk()->assertJsonCount(0,'approvals');
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30],confHeaders('super'))->assertOk();
- $this->getJson('/api/confidential/approvals',confHeaders('other'))->assertOk()->assertJsonCount(1,'approvals')->assertJsonPath('approvals.0.id',$id)->assertJsonPath('approvals.0.code','OSS-001');
- foreach(['owner','head','blocked'] as $user)$this->getJson('/api/confidential/approvals',confHeaders($user))->assertOk()->assertJsonCount(0,'approvals');
- $this->getJson('/api/confidential/approvals')->assertUnauthorized();
- $this->getJson('/api/confidential/approvals',confHeaders('super'))->assertForbidden();
- DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->subMinute()]);
- $this->getJson('/api/confidential/approvals',confHeaders('other'))->assertJsonCount(0,'approvals');
- DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->addMinutes(30),'status'=>'Revoked']);
- $this->getJson('/api/confidential/approvals',confHeaders('other'))->assertJsonCount(0,'approvals');
-});
-
 it('authorizes staff approval channels only for the owning Admin',function(){
  config(['broadcasting.connections.reverb.key'=>'fixture','broadcasting.connections.reverb.secret'=>'fixture-secret']);
  $data=['socket_id'=>'123.456','channel_name'=>'private-admin-other'];
  $this->postJson('/api/realtime/auth',$data,confHeaders('other'))->assertOk();
  foreach(['owner','head','super'] as $user)$this->postJson('/api/realtime/auth',$data,confHeaders($user))->assertForbidden();
 });
-it('shows pending access notifications only to Super Admin and removes reviewed requests',function(){
- $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Case review'],confHeaders('other'))->assertCreated()->json('id');
- $this->getJson('/api/confidential/notifications')->assertUnauthorized();
- foreach(['owner','other','blocked','head'] as $user)$this->getJson('/api/confidential/notifications',confHeaders($user))->assertForbidden();
- $this->getJson('/api/confidential/notifications',confHeaders('super'))->assertOk()->assertJsonCount(1,'requests')->assertJsonPath('requests.0.id',$id)->assertJsonPath('requests.0.requester_name','other')->assertJsonPath('requests.0.code','OSS-001');
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Denied','minutes'=>30],confHeaders('super'))->assertOk();
- $this->getJson('/api/confidential/notifications',confHeaders('super'))->assertOk()->assertJsonCount(0,'requests');
-});
-
 it('restricts the access notification realtime channel to Super Admin',function(){
  config(['broadcasting.connections.reverb.key'=>'fixture','broadcasting.connections.reverb.secret'=>'fixture-secret']);
  $data=['socket_id'=>'123.456','channel_name'=>'private-super-admin'];
@@ -56,89 +34,12 @@ it('records approval expiry once and keeps readable case references in case hist
  expect(DB::table('confidential_requests')->value('status'))->toBe('Expired');
  $this->getJson('/api/confidential/cases/expiry-case/history',confHeaders('owner'))->assertOk()->assertJsonCount(1,'events');
 });
-function confUnlock($scope='view'){return ['password'=>'FixturePassword123','reason'=>'Review supporting documents','scope'=>$scope];}
-it('approves and revokes a separate appointment edit grant',function(){
- Schema::create('shared_appointments',function(Blueprint $t){$t->string('id')->primary();$t->string('visit_id');$t->string('service_key');$t->string('status');$t->string('queue_id')->nullable();});
- try {
-  DB::table('shared_appointments')->insert(['id'=>'edit-appointment','visit_id'=>'VIS-EDIT','service_key'=>'incident_report','status'=>'Booked']);
-  $case='appointment:edit-appointment';
-  $id=$this->postJson('/api/confidential/requests',['caseId'=>$case,'scope'=>'edit','reason'=>'Arrange the schedule'],confHeaders('other'))->assertCreated()->json('id');
-  $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30,'note'=>'Approved'],confHeaders('super'))->assertOk();
-  $appointment=DB::table('shared_appointments')->where('id','edit-appointment')->first();$user=DB::table('staff_users')->where('id','other')->first();
-  expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
-  $this->postJson('/api/confidential/cases/'.urlencode($case).'/unlock',confUnlock(),confHeaders('other'))->assertOk();
-  expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeTrue();
-  $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Revoked','minutes'=>30],confHeaders('super'))->assertOk();
-  expect(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
-  $this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'edit','reason'=>'Arrange the schedule'],confHeaders('other'))->assertUnprocessable();
- } finally {Schema::dropIfExists('shared_appointments');}
-});
-it('requires Super Admin approval and authorized Admin access for confidential cases',function(){
-    $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Review supporting documents'],confHeaders('other'))->assertCreated()->json('id');
-    $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30],confHeaders('head'))->assertForbidden();
-    $this->getJson('/api/confidential',confHeaders('super'))->assertOk()->assertJsonPath('approver',true)->assertJsonPath('requests.0.id',$id);
-    $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30],confHeaders('super'))->assertOk();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('other'))->assertOk();
-    $this->patchJson('/api/confidential/cases/case1',['adminId'=>'blocked'],confHeaders('super'))->assertUnprocessable();
-    $this->patchJson('/api/confidential/cases/case1',['adminId'=>'other','password'=>'FixturePassword123'],confHeaders('super'))->assertOk();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('head'))->assertForbidden();
-    $this->patchJson('/api/admins/other',['confidentialApprover'=>true],confHeaders('super'))->assertUnprocessable();
-});
-it('allows assigned staff to view but requires separate print approval',function(){
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('owner'))->assertOk();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('owner'))->assertForbidden();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('other'))->assertForbidden();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('super'))->assertForbidden();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertForbidden();
-});
-it('requires password confirmation even for the assigned admin',function(){
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock()+[],confHeaders('owner'))->assertOk();
-    $data=confUnlock();$data['password']='wrong';
-    $this->postJson('/api/confidential/cases/case1/unlock',$data,confHeaders('owner'))->assertUnprocessable();
-});
-it('supports approval, expiry and immediate revocation checks',function(){
-    $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'print','reason'=>'Assist with case review'],confHeaders('other'))->assertCreated()->json('id');
-    $decision=['decision'=>'Approved','minutes'=>30,'note'=>'Approved for official review'];
-    $this->patchJson('/api/confidential/requests/'.$id,$decision,confHeaders('other'))->assertForbidden();
-    $this->patchJson('/api/confidential/requests/'.$id,$decision,confHeaders('super'))->assertOk();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('other'))->assertOk();
-    $this->getJson('/api/confidential/cases/case1/status',confHeaders('other'))->assertOk();
-    DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->subMinute()]);
-    $this->getJson('/api/confidential/cases/case1/status',confHeaders('other'))->assertForbidden();
-    DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->addMinutes(20)]);
-    $decision['decision']='Revoked';
-    $this->patchJson('/api/confidential/requests/'.$id,$decision,confHeaders('super'))->assertOk();
-    $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('other'))->assertForbidden();
-    expect(DB::table('system_audit')->count())->toBeGreaterThan(2);
-});
-it('prevents self approval and restricts assignment to approvers',function(){
-    $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Review case assignment'],confHeaders('head'))->assertCreated()->json('id');
-    $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30,'note'=>'Approved for review'],confHeaders('head'))->assertForbidden();
-    $this->patchJson('/api/confidential/cases/case1',['adminId'=>'other','password'=>'FixturePassword123'],confHeaders('owner'))->assertForbidden();
-    $this->patchJson('/api/confidential/cases/case1',['adminId'=>'other','password'=>'FixturePassword123'],confHeaders('super'))->assertOk();
-    $this->getJson('/api/confidential/cases/case1/status',confHeaders('owner'))->assertForbidden();
-});
-it('limits request visibility and rejects duplicate pending requests',function(){
-    $data=['caseId'=>'case1','scope'=>'view','reason'=>'Review supporting documents'];
-    $this->postJson('/api/confidential/requests',$data,confHeaders('other'))->assertCreated();
-    $this->postJson('/api/confidential/requests',$data,confHeaders('other'))->assertConflict();
-    $this->getJson('/api/confidential',confHeaders('owner'))->assertJsonCount(0,'requests');
-    $this->getJson('/api/confidential',confHeaders('super'))->assertJsonCount(1,'requests');
-    $this->getJson('/api/confidential')->assertUnauthorized();
-});
-it('lets only Super Admin grant confidential access and revokes approvals when access is removed',function(){
-    $this->patchJson('/api/admins/other',['confidentialApprover'=>true],confHeaders('owner'))->assertForbidden();
-    $this->patchJson('/api/admins/other',['confidentialApprover'=>true],confHeaders('super'))->assertUnprocessable();
-    $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Assist with case review'],confHeaders('owner'))->assertCreated()->json('id');
-    $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30,'note'=>'Approved for case review'],confHeaders('super'))->assertOk();
-    $this->patchJson('/api/admins/owner',['confidentialAccess'=>false],confHeaders('super'))->assertOk();
-    expect(DB::table('confidential_requests')->where('id',$id)->value('status'))->toBe('Revoked');
-});
 it('blocks default-password accounts until rotation and revokes the old token',function(){
  DB::table('staff_users')->where('id','owner')->update(['password_hash'=>Hash::make('1234')]);$old=confHeaders('owner');
  $this->getJson('/api/confidential',$old)->assertForbidden();
- $this->postJson('/api/password',['username'=>'owner','password'=>'1234','new_password'=>'short'])->assertUnprocessable();
- $result=$this->postJson('/api/password',['username'=>'owner','password'=>'1234','new_password'=>'SecurePassword123!'])->assertOk()->json();
+ $this->postJson('/api/password',['current_password'=>'1234','new_password'=>'SecurePassword123!','new_password_confirmation'=>'SecurePassword123!'])->assertUnauthorized();
+ $this->postJson('/api/password',['current_password'=>'1234','new_password'=>'short','new_password_confirmation'=>'short'],$old)->assertUnprocessable();
+ $result=$this->postJson('/api/password',['current_password'=>'1234','new_password'=>'SecurePassword123!','new_password_confirmation'=>'SecurePassword123!'],$old)->assertOk()->json();
  $this->getJson('/api/confidential',$old)->assertUnauthorized();
  $this->getJson('/api/confidential',['Authorization'=>'Bearer '.$result['token']])->assertOk();
 });
@@ -147,78 +48,106 @@ it('revokes the current staff token on logout',function(){
  $this->getJson('/api/confidential',$headers)->assertUnauthorized();
 });
 
-it('lets a regular Admin request access without exposing the record before approval',function(){
- $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Review this case for follow-up'],confHeaders('blocked'))->assertCreated()->json('id');
- $this->getJson('/api/confidential',confHeaders('super'))->assertOk()->assertJsonPath('requests.0.requester_name','blocked');
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertForbidden();
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>60],confHeaders('super'))->assertOk();
- expect((bool)DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertOk();
- expect(DB::table('confidential_cases')->where('id','case1')->value('assigned_admin_id'))->toBe('owner');
-});
-
-it('approves only the requested case without restoring disabled assignments',function(){
- DB::table('confidential_cases')->insert(['id'=>'older-case','code'=>'OSS-OLD','assigned_admin_id'=>'blocked','created_at'=>now(),'updated_at'=>now()]);
- $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Review this specific case'],confHeaders('blocked'))->assertCreated()->json('id');
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30],confHeaders('super'))->assertOk();
- expect((bool)DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertOk();
- $this->postJson('/api/confidential/cases/older-case/unlock',confUnlock(),confHeaders('blocked'))->assertForbidden();
- $user=DB::table('staff_users')->where('id','blocked')->first();
- \Illuminate\Support\Facades\Cache::put('conf-unlock:blocked:older-case:view',true,300);
- expect(\App\Support\CaseAccess::canView($user,'case1'))->toBeTrue()->and(\App\Support\CaseAccess::canView($user,'older-case'))->toBeFalse();
- DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->subMinute()]);
- expect(\App\Support\CaseAccess::canView($user,'case1'))->toBeFalse();
- $this->getJson('/api/confidential/cases/case1/status',confHeaders('blocked'))->assertForbidden();
- DB::table('confidential_requests')->where('id',$id)->update(['expires_at'=>now()->addMinutes(30)]);
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Revoked','minutes'=>30],confHeaders('super'))->assertOk();
- expect(\App\Support\CaseAccess::canView($user,'case1'))->toBeFalse();
-});
-
-it('does not allow the former Head Admin permission to bypass access requests',function(){
- $this->getJson('/api/confidential/cases/case1/status?scope=print',confHeaders('head'))->assertForbidden();
- $this->postJson('/api/confidential/cases/case1/unlock',array_merge(confUnlock(),['password'=>'wrong']),confHeaders('head'))->assertUnprocessable();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('head'))->assertForbidden();
+// Current contract (replaces the retired record-wide request/approval/unlock tests):
+// record access = permanent case assignment + confidential access. Temporary access is file-specific
+// and covered by ConfidentialFileAccessTest. Retired endpoints stay closed (410) for every role.
+it('keeps retired record-wide request, review and unlock endpoints closed for every role',function(){
+ foreach(['owner','other','head','blocked','super'] as $user){
+  $h=confHeaders($user);
+  $this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Review supporting documents'],$h)->assertStatus(410);
+  $this->patchJson('/api/confidential/requests/any',['decision'=>'Approved','minutes'=>30],$h)->assertStatus(410);
+  // Stay inside the shared 10-per-minute unlock throttle window per staff member.
+  \Carbon\CarbonImmutable::setTestNow(now()->addSeconds(61));
+  foreach(['case1','rpt:all'] as $case)foreach(['view','print'] as $scope)$this->postJson('/api/confidential/cases/'.$case.'/unlock',['password'=>'FixturePassword123','reason'=>'Review supporting documents','scope'=>$scope],$h)->assertStatus(410);
+ }
+ // Nothing was requested or unlocked: no request rows, no cached unlocks, and record access is unchanged.
  expect(DB::table('confidential_requests')->count())->toBe(0);
+ foreach(['owner','other','head','blocked'] as $user)foreach(['view','print'] as $scope)expect(\Illuminate\Support\Facades\Cache::get('conf-unlock:'.$user.':case1:'.$scope))->toBeNull();
+ foreach(['other','head','blocked'] as $user)expect(\App\Support\CaseAccess::canView(DB::table('staff_users')->where('id',$user)->first(),'case1'))->toBeFalse();
 });
-it('enables access only when assigning a case with the correct Super Admin password',function(){
- $list=$this->getJson('/api/confidential',confHeaders('super'))->assertOk()->json('admins');expect(array_column($list,'id'))->toContain('blocked');
- $this->patchJson('/api/confidential/cases/case1',['adminId'=>'blocked','password'=>'wrong'],confHeaders('super'))->assertUnprocessable();
- expect((bool) DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse();
+
+it('grants record access only through the permanent assignment, never through legacy approvals or cached unlocks',function(){
+ $this->getJson('/api/confidential/cases/case1/status')->assertUnauthorized();
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('owner'))->assertOk();
+ $this->getJson('/api/confidential/cases/case1/history',confHeaders('owner'))->assertOk();
+ // Print is no longer a record-level scope, even for the assigned Admin.
+ $this->getJson('/api/confidential/cases/case1/status?scope=print',confHeaders('owner'))->assertForbidden();
+ foreach(['other','head','blocked','super'] as $user){$this->getJson('/api/confidential/cases/case1/status',confHeaders($user))->assertForbidden();$this->getJson('/api/confidential/cases/case1/history',confHeaders($user))->assertForbidden();}
+ // A pre-retirement approved request or a cached unlock no longer opens a case.
+ DB::table('confidential_requests')->insert(['id'=>'legacy-approval','case_id'=>'case1','requester_id'=>'other','scope'=>'view','status'=>'Approved','reason'=>'Legacy pre-retirement request','expires_at'=>now()->addMinutes(30),'created_at'=>now(),'updated_at'=>now()]);
+ \Illuminate\Support\Facades\Cache::put('conf-unlock:other:case1:view',true,300);
+ expect(\App\Support\CaseAccess::canView(DB::table('staff_users')->where('id','other')->first(),'case1'))->toBeFalse();
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('other'))->assertForbidden();
+ // Losing confidential access removes access even to the assigned case.
+ DB::table('staff_users')->where('id','owner')->update(['confidential_access'=>false]);
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('owner'))->assertForbidden();
+ \Illuminate\Support\Facades\Cache::forget('conf-unlock:other:case1:view');
+});
+
+it('assigns cases only by Super Admin with the correct password and enables access only on success',function(){
+ $headers=[];foreach(['owner','head','other','super'] as $user)$headers[$user]=confHeaders($user);
+ $assign=fn($id,$data,$user)=>$this->patchJson('/api/confidential/cases/'.$id,$data,$headers[$user]);
+ foreach(['owner','head','other'] as $user)$assign('case1',['adminId'=>'blocked','password'=>'FixturePassword123'],$user)->assertForbidden();
+ $this->patchJson('/api/confidential/cases/case1',['adminId'=>'blocked','password'=>'FixturePassword123'])->assertUnauthorized();
+ $assign('case1',['adminId'=>'blocked'],'super')->assertUnprocessable();
+ $assign('case1',['adminId'=>'blocked','password'=>'wrong'],'super')->assertUnprocessable();
+ $assign('case1',['adminId'=>'super','password'=>'FixturePassword123'],'super')->assertUnprocessable();
+ $assign('missing',['adminId'=>'blocked','password'=>'FixturePassword123'],'super')->assertNotFound();
+ expect((bool)DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse()->and(DB::table('confidential_cases')->where('id','case1')->value('assigned_admin_id'))->toBe('owner');
+ // Restoring access is refused while the Admin still holds other assignments.
+ DB::table('confidential_cases')->insert(['id'=>'older-case','code'=>'OSS-OLD','assigned_admin_id'=>'blocked','created_at'=>now(),'updated_at'=>now()]);
+ $assign('case1',['adminId'=>'blocked','password'=>'FixturePassword123'],'super')->assertConflict();
+ expect((bool)DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse();
+ DB::table('confidential_cases')->where('id','older-case')->delete();
+ $assign('case1',['adminId'=>'blocked','password'=>'FixturePassword123'],'super')->assertOk();
+ expect((bool)DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeTrue()->and(DB::table('confidential_cases')->where('id','case1')->value('assigned_admin_id'))->toBe('blocked');
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('blocked'))->assertOk();
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('owner'))->assertForbidden();
+ expect(DB::table('system_audit')->where('action','Confidential access enabled for case assignment')->count())->toBe(1)->and(DB::table('system_audit')->where('action','Confidential case assigned')->count())->toBe(1);
+});
+
+it('does not let the former Head Admin approver flag grant, review or bypass access',function(){
+ $this->patchJson('/api/admins/other',['confidentialApprover'=>true],confHeaders('owner'))->assertForbidden();
+ $this->patchJson('/api/admins/other',['confidentialApprover'=>true],confHeaders('super'))->assertUnprocessable();
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('head'))->assertForbidden();
+ $this->getJson('/api/confidential/cases/case1/status?scope=print',confHeaders('head'))->assertForbidden();
+ $this->getJson('/api/confidential/notifications',confHeaders('head'))->assertForbidden();
+ $this->patchJson('/api/confidential/cases/case1',['adminId'=>'head','password'=>'FixturePassword123'],confHeaders('head'))->assertForbidden();
  expect(DB::table('confidential_cases')->where('id','case1')->value('assigned_admin_id'))->toBe('owner');
- $this->patchJson('/api/confidential/cases/missing',['adminId'=>'blocked','password'=>'FixturePassword123'],confHeaders('super'))->assertNotFound();
- expect((bool) DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeFalse();
- $this->patchJson('/api/confidential/cases/case1',['adminId'=>'blocked','password'=>'FixturePassword123'],confHeaders('super'))->assertOk();
- expect((bool) DB::table('staff_users')->where('id','blocked')->value('confidential_access'))->toBeTrue();
- expect(DB::table('confidential_cases')->where('id','case1')->value('assigned_admin_id'))->toBe('blocked');
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertOk();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('blocked'))->assertForbidden();
-});
-it('allows Super Admin to approve and edit a decision without a note and invalidates unlocks',function(){
- $this->patchJson('/api/admins/blocked',['confidentialAccess'=>true],confHeaders('super'))->assertOk();
- $id=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'print','reason'=>'Prepare an authorized report'],confHeaders('blocked'))->assertCreated()->json('id');
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>30],confHeaders('super'))->assertOk();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('blocked'))->assertOk();
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Denied','minutes'=>30],confHeaders('super'))->assertOk();
- expect(\Illuminate\Support\Facades\Cache::get('conf-unlock:blocked:case1:print'))->toBeNull();
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock(),confHeaders('blocked'))->assertForbidden();
- $this->patchJson('/api/confidential/requests/'.$id,['decision'=>'Approved','minutes'=>60],confHeaders('super'))->assertOk();
 });
 
-it('lets Super Admin grant print permission and supersedes duplicate pending decisions',function(){
- $this->patchJson('/api/admins/blocked',['confidentialAccess'=>true],confHeaders('super'))->assertOk();
- $one=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'view','reason'=>'Case review'],confHeaders('blocked'))->assertCreated()->json('id');
- $two=$this->postJson('/api/confidential/requests',['caseId'=>'case1','scope'=>'print','reason'=>'Prepare report'],confHeaders('blocked'))->assertCreated()->json('id');
- $this->patchJson('/api/confidential/requests/'.$one,['decision'=>'Approved','minutes'=>30,'scope'=>'print'],confHeaders('super'))->assertOk();
- expect(DB::table('confidential_requests')->where('id',$two)->value('status'))->toBe('Revoked');
- $this->postJson('/api/confidential/cases/case1/unlock',confUnlock('print'),confHeaders('blocked'))->assertOk();
+it('restricts confidential listings by role and to the caller’s own cases',function(){
+ DB::table('confidential_cases')->insert(['id'=>'case2','code'=>'OSS-002','assigned_admin_id'=>'other','created_at'=>now(),'updated_at'=>now()]);
+ $this->getJson('/api/confidential')->assertUnauthorized();
+ $this->getJson('/api/confidential/notifications')->assertUnauthorized();
+ $this->getJson('/api/confidential/approvals')->assertUnauthorized();
+ foreach(['owner','other','head','blocked'] as $user)$this->getJson('/api/confidential/notifications',confHeaders($user))->assertForbidden();
+ $this->getJson('/api/confidential/notifications',confHeaders('super'))->assertOk();
+ $this->getJson('/api/confidential/approvals',confHeaders('super'))->assertForbidden();
+ $owner=$this->getJson('/api/confidential',confHeaders('owner'))->assertOk()->assertJsonPath('approver',false)->json();
+ expect(array_column($owner['cases'],'id'))->toBe(['case1'])->and($owner['requests'])->toBe([]);
+ $super=$this->getJson('/api/confidential',confHeaders('super'))->assertOk()->assertJsonPath('approver',true)->json();
+ expect(array_column($super['cases'],'id'))->toContain('case1','case2')->and(array_column($super['admins'],'id'))->toContain('blocked')->not->toContain('super');
 });
 
-it('does not allow the former Head Admin to unlock combined confidential reports',function(){
- $path='/api/confidential/cases/rpt:all/unlock';
- $this->postJson($path,confUnlock('print'),confHeaders('owner'))->assertForbidden();
- $data=confUnlock('print');$data['password']='wrong';
- $this->postJson($path,$data,confHeaders('head'))->assertUnprocessable();
- $this->postJson($path,confUnlock('print'),confHeaders('head'))->assertForbidden();
- expect(DB::table('system_audit')->where('action','Unlocked confidential report with password')->count())->toBe(0);
+it('allows confidential appointment edits only for the permanently assigned Admin',function(){
+ Schema::create('shared_appointments',function(Blueprint $t){$t->string('id')->primary();$t->string('visit_id');$t->string('service_key');$t->string('status');$t->string('queue_id')->nullable();});
+ try {
+  DB::table('shared_appointments')->insert(['id'=>'edit-appointment','visit_id'=>'VIS-EDIT','service_key'=>'incident_report','status'=>'Booked']);
+  DB::table('confidential_cases')->insert(['id'=>'appointment:edit-appointment','code'=>'VIS-EDIT','assigned_admin_id'=>'owner','created_at'=>now(),'updated_at'=>now()]);
+  $appointment=DB::table('shared_appointments')->where('id','edit-appointment')->first();$staff=fn($id)=>DB::table('staff_users')->where('id',$id)->first();
+  // An approved legacy edit request does not grant editing.
+  DB::table('confidential_requests')->insert(['id'=>'legacy-edit','case_id'=>'appointment:edit-appointment','requester_id'=>'other','scope'=>'edit','status'=>'Approved','reason'=>'Legacy pre-retirement request','expires_at'=>now()->addMinutes(30),'created_at'=>now(),'updated_at'=>now()]);
+  expect(\App\Support\CaseAccess::canEditAppointment($staff('other'),$appointment))->toBeFalse()->and(\App\Support\CaseAccess::canEditAppointment($staff('owner'),$appointment))->toBeTrue();
+  $this->patchJson('/api/confidential/cases/'.urlencode('appointment:edit-appointment'),['adminId'=>'other','password'=>'FixturePassword123'],confHeaders('super'))->assertOk();
+  expect(\App\Support\CaseAccess::canEditAppointment($staff('other'),$appointment))->toBeTrue()->and(\App\Support\CaseAccess::canEditAppointment($staff('owner'),$appointment))->toBeFalse();
+ } finally {Schema::dropIfExists('shared_appointments');}
+});
+
+it('revokes legacy approvals and record access when account management removes confidential access',function(){
+ DB::table('confidential_requests')->insert(['id'=>'legacy-approval','case_id'=>'case1','requester_id'=>'owner','scope'=>'view','status'=>'Approved','reason'=>'Legacy pre-retirement request','expires_at'=>now()->addMinutes(30),'created_at'=>now(),'updated_at'=>now()]);
+ $this->patchJson('/api/admins/owner',['confidentialAccess'=>false],confHeaders('other'))->assertForbidden();
+ $this->patchJson('/api/admins/owner',['confidentialAccess'=>false],confHeaders('super'))->assertOk();
+ expect(DB::table('confidential_requests')->where('id','legacy-approval')->value('status'))->toBe('Revoked')->and((bool)DB::table('staff_users')->where('id','owner')->value('confidential_access'))->toBeFalse();
+ $this->getJson('/api/confidential/cases/case1/status',confHeaders('owner'))->assertForbidden();
 });

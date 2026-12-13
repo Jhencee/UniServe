@@ -5,7 +5,7 @@ function setup(){
  entries.push({category:'Queue',action:'Called visitor',user:'Staff',ts:'2026-10-20T08:00:00Z'});
  const db={activityLog:entries,users:[],systemSettings:{}};let exported;
  const elements={},c={loadDB:()=>db,AUDIT_CATEGORIES:['Settings','Queue'],categoryOf:e=>e.category,auditActionLabel:String,escapeHtml:String,currentUser:{fullName:'Super Admin'},reportLetterhead:()=>'',reportSignatureBlock:()=>'',fmtDateTime:()=> '2026-10-20',today:()=> '2026-10-20',actionText:String,SpreadsheetExport:{download:(filename,rows,widths,options)=>exported={filename,rows,widths,options}},logActivity(){},saveDB(){},toast(){},document:{getElementById:id=>elements[id]||(elements[id]={})}};
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const SYSTEM_REPORT_TYPES'),source.indexOf('const RANGES =')),c);
+ c.window=c;/* browser window is the global object */vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const SYSTEM_REPORT_TYPES'),source.indexOf('const RANGES =')),c);
  return {c,db,elements,run:code=>vm.runInContext(code,c),exported:()=>exported};
 }
 test('overview counts every event beyond 150 without reproducing event history',()=>{const s=setup();s.c.buildReport();const html=s.elements.reportSheet.innerHTML;assert.ok(html.includes('177'));assert.ok(html.includes('176'));assert.ok(!html.includes('report-event'));});

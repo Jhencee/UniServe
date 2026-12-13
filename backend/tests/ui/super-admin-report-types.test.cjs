@@ -3,7 +3,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/super-
 function setup(){
  let exported;const db={activityLog:[{ts:'2026-10-25T16:30:00Z',category:'Accounts',action:'Created account',user:'Head'},{ts:'2026-10-25T15:30:00Z',category:'Authentication',action:'Logged in',user:'Head'},{ts:'2026-10-26T02:00:00Z',category:'Settings',action:'Updated settings',user:'Head',changes:[{field:'Timeout',from:20,to:30}]}],users:[{fullName:'Admin',role:'ADMIN',active:true}],systemSettings:{sessionTimeout:30}};
  const c={loadDB:()=>db,categoryOf:e=>e.category,auditActionLabel:String,AUDIT_CATEGORIES:['Accounts','Authentication','Settings','Confidential','Data'],ROLES:{ADMIN:{label:'Admin'}},auditIntegrity:()=>({total:3,unsealed:1,bad:[]}),today:()=> '2026-10-26',SpreadsheetExport:{download:(...args)=>exported=args},fmtDateTime:()=> '2026-10-26',actionText:String,currentUser:{fullName:'Head'},logActivity(){},saveDB(){},toast(){}};
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const SYSTEM_REPORT_TYPES'),source.indexOf('const RANGES =')),c);
+ c.window=c;/* browser window is the global object */vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const SYSTEM_REPORT_TYPES'),source.indexOf('const RANGES =')),c);
  return {c,db,run:code=>vm.runInContext(code,c),exported:()=>exported};
 }
 test('report dates use Manila boundaries and normalize inverted ranges',()=>{const s=setup();s.run("systemReportRange={from:'2026-10-26',to:'2026-10-26'}");assert.equal(s.c.systemReportModel(s.db).sections[0].rows[0][1],2);s.c.renderReports=()=>{};s.c.setSystemReportDate('from','2026-10-27');assert.equal(s.run('systemReportRange.to'),'2026-10-27');});

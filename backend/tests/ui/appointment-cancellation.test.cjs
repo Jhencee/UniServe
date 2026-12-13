@@ -47,7 +47,9 @@ test('visitor cancellation waits for fresh email verification before changing th
     toast:message=>assert.fail(message), escapeHtml:String,
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('  window.cancelSharedAppointment='), source.indexOf("  if(typeof visitorView==='undefined') {")), context);
+  const start=source.indexOf('  window.cancelSharedAppointment=');
+  const end=source.indexOf('\n  };',start)+5;
+  vm.runInContext(source.slice(start,end), context);
   await context.window.cancelSharedAppointment('a1');
   assert.equal(requests.length, 0);
   assert.equal(verification.options.purpose, 'cancellation');

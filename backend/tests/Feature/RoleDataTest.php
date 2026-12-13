@@ -34,18 +34,21 @@ it('uses capability and permanent assignment for confidential appointment viewin
   ->and(\App\Support\CaseAccess::canEditAppointment($user,$appointment))->toBeFalse();
 });
 
-it('identifies locked visitor log cases and reveals details only after Head Admin unlock',function(){
+it('identifies locked visitor log cases and reveals details only to the assigned Admin',function(){
  roleAuditAppointment();
  $log=['id'=>'log-private','visitId'=>'VIS-PRIVATE','name'=>'Private Visitor','email'=>'owner@gmail.com','timeIn'=>now()->toIso8601String(),'timeOut'=>now()->toIso8601String(),'shared'=>true];
  DB::table('shared_visitor_log')->insert(['id'=>'log-private','queue_id'=>'private','payload'=>Illuminate\Support\Facades\Crypt::encryptString(json_encode($log)),'created_at'=>now(),'updated_at'=>now()]);
  $locked=$this->getJson('/api/service-records',roleDataHeaders('head'))->assertOk()->json('visitorLog.0');
  expect($locked['restricted'])->toBeTrue()->and($locked['confidentialCaseId'])->toBe('private-case')->and(array_key_exists('email',$locked))->toBeFalse();
+ // A cached record unlock no longer reveals details to an unassigned Admin.
  Cache::put('conf-unlock:head:private-case:view',true,300);
- $this->getJson('/api/service-records',roleDataHeaders('head'))->assertOk()->assertJsonPath('visitorLog.0.email','owner@gmail.com');
+ $locked=$this->getJson('/api/service-records',roleDataHeaders('head'))->assertOk()->json('visitorLog.0');expect($locked['restricted'])->toBeTrue()->and(array_key_exists('email',$locked))->toBeFalse();
  Cache::forget('conf-unlock:head:private-case:view');
- $locked=$this->getJson('/api/service-records',roleDataHeaders('head'))->assertOk()->json('visitorLog.0');expect($locked['restricted'])->toBeTrue();
+ // The permanently assigned Admin with confidential access sees the entry.
+ $this->getJson('/api/service-records',roleDataHeaders('admin'))->assertOk()->assertJsonPath('visitorLog.0.email','owner@gmail.com');
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $locked=$this->getJson('/api/service-records',roleDataHeaders('admin'))->assertOk()->json('visitorLog.0');expect($locked['restricted'])->toBeTrue()->and(array_key_exists('email',$locked))->toBeFalse();
 });
-
 it('keeps the update feed staff-only and hides private contents from system alerts',function(){
  roleAuditAppointment();
  $row=DB::table('shared_appointments')->where('id','private-appt')->first();$a=json_decode(Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
@@ -61,16 +64,18 @@ it('keeps the update feed staff-only and hides private contents from system aler
 
 it('routes access decisions and mail failures to authorized recipients only',function(){
  roleAuditAppointment();
- DB::table('confidential_requests')->insert(['id'=>'denied-update','case_id'=>'private-case','requester_id'=>'admin','scope'=>'view','status'=>'Denied']);
+ DB::table('confidential_requests')->insert(['id'=>'denied-update','case_id'=>'private-case','requester_id'=>'head','scope'=>'view','status'=>'Denied']);
  DB::table('notification_outbox')->insert(App\Support\PrivateNotification::fields('owner@gmail.com','PRIVATE SUBJECT','PRIVATE BODY')+['visit_id'=>'VIS-PRIVATE','scheduled_at'=>now(),'send_at'=>now(),'kind'=>'confirmation','status'=>'failed','attempts'=>5,'dedup_key'=>'failed-update','actor_id'=>'system','created_at'=>now(),'updated_at'=>now()]);
- $admin=$this->getJson('/api/attention',roleDataHeaders('admin'))->assertOk()->json('notifications');expect(collect($admin)->pluck('title')->all())->toContain('Access request denied')->not->toContain('Appointment email failed');
- Cache::put('conf-unlock:admin:private-case:view',true,300);
- $admin=$this->getJson('/api/attention',roleDataHeaders('admin'))->assertOk()->json('notifications');expect(collect($admin)->pluck('title')->all())->toContain('Appointment email failed');
- $head=$this->getJson('/api/attention',roleDataHeaders('head'))->assertOk()->json('notifications');expect(collect($head)->pluck('title')->all())->not->toContain('Access request denied','Appointment email failed');
+ // The assigned Admin is told about the failed appointment email for their case.
+ $admin=$this->getJson('/api/attention',roleDataHeaders('admin'))->assertOk()->json('notifications');expect(collect($admin)->pluck('title')->all())->toContain('Appointment email failed')->not->toContain('Access request denied');
+ // An unassigned Admin is not, even with a cached unlock; it sees only the decision on its own earlier request (case code, no details).
+ Cache::put('conf-unlock:head:private-case:view',true,300);
+ $head=$this->getJson('/api/attention',roleDataHeaders('head'))->assertOk()->json('notifications');expect(collect($head)->pluck('title')->all())->not->toContain('Appointment email failed')->toContain('Access request denied');
+ Cache::forget('conf-unlock:head:private-case:view');
  $super=$this->getJson('/api/attention',roleDataHeaders('super'))->assertOk()->json('notifications');expect(collect($super)->pluck('title')->all())->toContain('Email delivery needs attention');
  expect(json_encode($super))->not->toContain('VIS-PRIVATE')->not->toContain('owner@gmail.com')->not->toContain('PRIVATE BODY');
+ expect(json_encode($head))->not->toContain('owner@gmail.com')->not->toContain('PRIVATE BODY');
 });
-
 it('denies unassigned viewers despite legacy grants and lets the assigned Admin edit without a record unlock',function(){
  roleAuditAppointment();
  DB::table('staff_users')->insert(['id'=>'viewer','full_name'=>'Viewer','role'=>'ADMIN','password_hash'=>'test','is_active'=>true,'confidential_access'=>true,'confidential_approver'=>false]);
@@ -90,13 +95,16 @@ it('resolves missing queue transaction links and fails closed when no case exist
  roleAuditAppointment();
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));unset($q['transactionId']);$q['assignedAdminId']='head';
  DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
- $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['restricted'])->toBeTrue()->and(array_key_exists('email',$record))->toBeFalse();
+ // Queue handling assignment and cached unlocks do not open the confidential case.
  Cache::put('conf-unlock:head:private-case:view',true,300);
- $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['email'])->toBe('owner@gmail.com');
- DB::table('shared_transactions')->where('id','private-case')->delete();
  $record=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['restricted'])->toBeTrue()->and(array_key_exists('email',$record))->toBeFalse();
+ Cache::forget('conf-unlock:head:private-case:view');
+ // The missing link is resolved through the stored transaction, so the case's assigned Admin sees it.
+ $record=collect($this->getJson('/api/queue',roleDataHeaders('admin'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['email']??null)->toBe('owner@gmail.com');
+ // With no resolvable case the record fails closed, even for that Admin.
+ DB::table('shared_transactions')->where('id','private-case')->delete();
+ $record=collect($this->getJson('/api/queue',roleDataHeaders('admin'))->assertOk()->json('queues'))->firstWhere('id','private');expect($record['restricted'])->toBeTrue()->and(array_key_exists('email',$record))->toBeFalse();
 });
-
 it('allows active linked confidential visits in the queue without exposing their records',function(){
  roleAuditAppointment();
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));$q['status']='Waiting';$q['source']='Appointment';
@@ -151,16 +159,20 @@ it('enforces assignment and capability on completed confidential appointments wi
 
 it('protects confidential notification status and cancellation',function(){
  roleAuditAppointment();
- foreach(['admin','head','super'] as $user){
+ Cache::put('conf-unlock:head:private-case:view',true,300);
+ foreach(['head','super'] as $user){
   $this->getJson('/api/notifications?visitId=VIS-PRIVATE',roleDataHeaders($user))->assertForbidden();
   $this->deleteJson('/api/notifications',['visitId'=>'VIS-PRIVATE'],roleDataHeaders($user))->assertForbidden();
  }
+ Cache::forget('conf-unlock:head:private-case:view');
  $this->deleteJson('/api/notifications',['visitId'=>'VIS-PRIVATE'])->assertUnauthorized();
- Cache::put('conf-unlock:admin:private-case:view',true,300);
+ // Only the assigned Admin with confidential access may read or cancel them.
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $this->getJson('/api/notifications?visitId=VIS-PRIVATE',roleDataHeaders('admin'))->assertForbidden();
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
  $this->getJson('/api/notifications?visitId=VIS-PRIVATE',roleDataHeaders('admin'))->assertOk();
  $this->deleteJson('/api/notifications',['visitId'=>'VIS-PRIVATE'],roleDataHeaders('admin'))->assertOk();
 });
-
 it('returns anonymous feedback aggregates and public queue references for Super Admin',function(){
  foreach(['normal'=>5,'private'=>2] as $id=>$rating){$q=QueueData::read(DB::table('queues')->where('id',$id)->value('portal_payload'));$q['status']='Completed';$q['feedback']=['rating'=>$rating,'comment'=>'PRIVATE COMMENT'];DB::table('queues')->where('id',$id)->update(['status'=>'Completed','portal_payload'=>QueueData::write($q)]);}
  $result=$this->getJson('/api/reports',roleDataHeaders('super'))->assertOk()->json();
@@ -217,12 +229,18 @@ it('visitor tracking returns only the verified owner’s visit',function(){
 });
 it('Admin sees limited confidential walk-in intake details while private information remains protected',function(){
  foreach(['admin','head'] as $role){$rows=collect($this->getJson('/api/queue',roleDataHeaders($role))->assertOk()->json('queues'))->keyBy('id');expect($rows['normal']['email'])->toBe('owner@gmail.com');expect($rows['private']['name'])->toBe('Private Visitor');foreach(['email','contact','attachments'] as $field)expect(array_key_exists($field,$rows['private']))->toBeFalse();}
+ // Queue handling alone does not open private fields.
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));$q['assignedAdminId']='head';DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
  $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
- DB::table('confidential_cases')->insert(['id'=>'queue:private','code'=>'VIS-PRIVATE','assigned_admin_id'=>'head']);
- $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
+ // A cached unlock does not open them for an Admin who is not assigned to the case.
+ DB::table('confidential_cases')->insert(['id'=>'queue:private','code'=>'VIS-PRIVATE','assigned_admin_id'=>'admin']);
  Cache::put('conf-unlock:head:queue:private:view',true,300);
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
+ Cache::forget('conf-unlock:head:queue:private:view');
+ // The permanent case assignment with confidential access does.
+ DB::table('confidential_cases')->where('id','queue:private')->update(['assigned_admin_id'=>'head']);
  $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect($rows['private']['email'])->toBe('owner@gmail.com');
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('admin'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
 });
 it('Super Admin receives restricted reports and cannot enter Admin records or queue',function(){
  $this->getJson('/api/queue',roleDataHeaders('super'))->assertForbidden();
@@ -274,49 +292,86 @@ it('includes confidential document status in redacted report totals without pers
 it('does not expose unrelated transactions in logbook or appointment report snapshots',function(){
  roleAuditAppointment();
  $this->postJson('/api/report-data',['kind'=>'logbook','includeConf'=>true],roleDataHeaders('head'))->assertOk()->assertJsonCount(0,'transactions');
- $this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
+ // An unassigned Admin is refused even with an approved legacy print grant and a cached print unlock.
  Cache::put('conf-unlock:head:private-case:print',true,300);
- $this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('head'))->assertOk()->assertJsonCount(0,'transactions')->assertJsonPath('appointments.0.name','Private Visitor');
+ $this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
  Cache::forget('conf-unlock:head:private-case:print');
+ $this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('admin'))->assertOk()->assertJsonCount(0,'transactions')->assertJsonPath('appointments.0.name','Private Visitor');
 });
-
 it('includes completed visit detail only in its authorized individual report',function(){
  roleAuditAppointment();
  $q=QueueData::read(DB::table('queues')->where('id','private')->value('portal_payload'));
  $q['assignedAdminName']='Handling staff';$q['notes']='PRIVATE SERVICE NOTES';$q['serviceHistory']=[['serviceLabel'=>'Incident report','outcome'=>'Completed']];
  DB::table('queues')->where('id','private')->update(['portal_payload'=>QueueData::write($q)]);
- $snapshot=$this->postJson('/api/report-data',['kind'=>'combined','includeConf'=>false],roleDataHeaders('head'))->assertOk()->json();
- expect(json_encode($snapshot))->not->toContain('PRIVATE SERVICE NOTES');
+ foreach(['head','admin'] as $user){$snapshot=$this->postJson('/api/report-data',['kind'=>'combined','includeConf'=>false],roleDataHeaders($user))->assertOk()->json();expect(json_encode($snapshot))->not->toContain('PRIVATE SERVICE NOTES');}
  Cache::put('conf-unlock:head:private-case:print',true,300);
- $snapshot=$this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('head'))->assertOk()->json();
+ $this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
+ Cache::forget('conf-unlock:head:private-case:print');
+ $snapshot=$this->postJson('/api/report-data',['kind'=>'appointment','id'=>'private-appt','includeConf'=>true],roleDataHeaders('admin'))->assertOk()->json();
  $visit=collect($snapshot['queues'])->firstWhere('id','private');
  expect($visit['assignedAdminName'])->toBe('Handling staff')->and($visit['notes'])->toBe('PRIVATE SERVICE NOTES')->and($visit['requirementReadiness'])->toHaveKey('items');
  expect(json_encode($snapshot))->not->toContain('PRIVATE FILE');
 });
-
 it('keeps service report unlocks scoped to the selected service and blocks other roles',function(){
  roleAuditAppointment();
  Cache::put('report-print:head:svc:incident_report',true,300);
  $this->postJson('/api/report-data',['kind'=>'service','serviceKey'=>'incident_report','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
  $this->postJson('/api/report-data',['kind'=>'combined','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
  $this->postJson('/api/report-data',['kind'=>'service','serviceKey'=>'concern','includeConf'=>true],roleDataHeaders('head'))->assertForbidden();
- $redacted=$this->postJson('/api/report-data',['kind'=>'service','serviceKey'=>'incident_report','includeConf'=>false],roleDataHeaders('admin'))->assertOk()->json('transactions.0');
+ // Authorization is decided before field validation: unauthenticated 401, forbidden scope 403, then validation for authorized callers.
+ $this->postJson('/api/report-data',['kind'=>'service','includeConf'=>false])->assertUnauthorized();
+ $this->postJson('/api/report-data',['kind'=>'service','includeConf'=>true],roleDataHeaders('admin'))->assertForbidden();
+ $this->postJson('/api/report-data',['kind'=>'service','includeConf'=>false],roleDataHeaders('super'))->assertForbidden();
+ $this->postJson('/api/report-data',['kind'=>'service','serviceKey'=>'incident_report','includeConf'=>false],roleDataHeaders('admin'))->assertUnprocessable()->assertJsonValidationErrors('academicYearId');
+ (require database_path('migrations/2026_12_08_000001_create_academic_years_table.php'))->up();
+ $fixture=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id','private-case')->value('payload')),true);$fixture['receivedAt']='2026-10-13T10:00:00+08:00';DB::table('shared_transactions')->where('id','private-case')->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($fixture))]);
+ DB::table('academic_years')->insert(['id'=>'ay-2026','label'=>'AY 2026-2027','start_date'=>'2026-08-01','end_date'=>'2027-07-31','is_current'=>true,'created_at'=>now(),'updated_at'=>now()]);
+ $redacted=$this->postJson('/api/report-data',['kind'=>'service','serviceKey'=>'incident_report','includeConf'=>false,'academicYearId'=>'ay-2026'],roleDataHeaders('admin'))->assertOk()->json('transactions.0');
  expect($redacted['restricted'])->toBeTrue()->and(array_key_exists('email',$redacted))->toBeFalse();
  $this->postJson('/api/report-data',['kind'=>'combined','includeConf'=>false],roleDataHeaders('super'))->assertForbidden();
  Cache::forget('report-print:head:svc:incident_report');
 });
 
-it('rechecks View and Print approvals on output even when an unlock remains cached',function(){
+it('rechecks the permanent assignment on every report output, regardless of legacy approvals or cached unlocks',function(){
  roleAuditAppointment();
- DB::table('confidential_requests')->insert(['id'=>'report-permission','case_id'=>'private-case','requester_id'=>'admin','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(5)]);
- Cache::put('conf-unlock:admin:private-case:print',true,300);
  $payload=['kind'=>'transaction','id'=>'private-case','includeConf'=>true];
- $this->postJson('/api/report-data',$payload,roleDataHeaders('admin'))->assertForbidden();
- DB::table('confidential_requests')->where('id','report-permission')->update(['scope'=>'print']);
+ // The unassigned Admin holds an approved legacy print grant (fixture) and a cached print unlock: still refused.
+ Cache::put('conf-unlock:head:private-case:print',true,300);
+ $this->postJson('/api/report-data',$payload,roleDataHeaders('head'))->assertForbidden();
+ Cache::forget('conf-unlock:head:private-case:print');
+ // The assigned Admin is allowed without any approval.
  $this->postJson('/api/report-data',$payload,roleDataHeaders('admin'))->assertOk()->assertJsonPath('transactions.0.name','Private Visitor');
- DB::table('confidential_requests')->where('id','report-permission')->update(['status'=>'Revoked']);
+ // Losing confidential access or the assignment closes the report at the next request.
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
  $this->postJson('/api/report-data',$payload,roleDataHeaders('admin'))->assertForbidden();
- DB::table('confidential_requests')->where('id','report-permission')->update(['status'=>'Approved','expires_at'=>now()->subMinute()]);
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>true]);
+ DB::table('confidential_cases')->where('id','private-case')->update(['assigned_admin_id'=>'head']);
  $this->postJson('/api/report-data',$payload,roleDataHeaders('admin'))->assertForbidden();
- Cache::forget('conf-unlock:admin:private-case:print');
+ $this->postJson('/api/report-data',$payload,roleDataHeaders('head'))->assertOk();
+});
+// Record access is granted only by the permanent case assignment plus confidential access
+// (CaseAccess::canView). Legacy approvals and cached unlocks must never widen it.
+it('keeps confidential records closed to unassigned staff despite approvals or cached unlocks',function(){
+ roleAuditAppointment();
+ foreach(['view','print'] as $op)Cache::put('conf-unlock:head:private-case:'.$op,true,300);
+ DB::table('confidential_requests')->insert(['id'=>'legacy-view','case_id'=>'private-case','requester_id'=>'head','scope'=>'view','status'=>'Approved','expires_at'=>now()->addMinutes(30)]);
+ $payload=['kind'=>'transaction','id'=>'private-case','includeConf'=>true];
+ $this->postJson('/api/report-data',$payload,roleDataHeaders('head'))->assertForbidden();
+ $this->postJson('/api/report-data',$payload,roleDataHeaders('super'))->assertForbidden();
+ foreach(['head','super'] as $user){
+  $this->getJson('/api/notifications?visitId=VIS-PRIVATE',roleDataHeaders($user))->assertForbidden();
+  $this->deleteJson('/api/notifications',['visitId'=>'VIS-PRIVATE'],roleDataHeaders($user))->assertForbidden();
+ }
+ $public=$this->postJson('/api/report-data',['kind'=>'transaction','id'=>'private-case','includeConf'=>false],roleDataHeaders('head'));
+ expect($public->getContent())->not->toContain('owner@gmail.com')->not->toContain('Private Visitor');
+ // Losing confidential access removes the assigned Admin's access too.
+ DB::table('staff_users')->where('id','admin')->update(['confidential_access'=>false]);
+ $this->postJson('/api/report-data',$payload,roleDataHeaders('admin'))->assertForbidden();
+});
+it('hides private walk-in fields from unassigned Admins even with a cached unlock',function(){
+ foreach(['admin','head'] as $role){$rows=collect($this->getJson('/api/queue',roleDataHeaders($role))->assertOk()->json('queues'))->keyBy('id');foreach(['email','contact','attachments'] as $field)expect(array_key_exists($field,$rows['private']))->toBeFalse();}
+ Cache::put('conf-unlock:head:queue:private:view',true,300);
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('head'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
+ DB::table('confidential_cases')->insert(['id'=>'queue:private','code'=>'VIS-PRIVATE','assigned_admin_id'=>'head']);
+ $rows=collect($this->getJson('/api/queue',roleDataHeaders('admin'))->assertOk()->json('queues'))->keyBy('id');expect(array_key_exists('email',$rows['private']))->toBeFalse();
 });

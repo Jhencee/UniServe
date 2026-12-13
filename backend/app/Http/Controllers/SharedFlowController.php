@@ -58,8 +58,14 @@ class SharedFlowController extends Controller {
  }
  public function feedback(Request $r,string $id){
   abort_if($r->bearerToken(),403,'Only visitors may submit evaluations.');
-  $d=\App\Support\CsmSurvey::validate($r);$token=$r->input('feedbackToken');
-  if($token!==null)$r->validate(['feedbackToken'=>'required|string|max:8192']);
+  // Identify and authorize the visitor before validating the survey fields:
+  // a missing or invalid credential is 401, another visitor's transaction is 403.
+  $token=$r->input('feedbackToken');
+  if($token!==null){abort_unless(is_string($token)&&$token!==''&&strlen($token)<=8192,401,'This feedback link is invalid or expired.');\App\Support\FeedbackLink::open($token);}
+  elseif(!$r->header('X-Visit-Token'))VisitorAccess::email($r);
+  $preflight=DB::table('queues')->where('id',$id)->first();abort_unless($preflight,404);$preflightQueue=\App\Support\QueueData::read($preflight->portal_payload);
+  if(is_string($token)&&$token!=='')\App\Support\FeedbackLink::claims($token,$preflight,$preflightQueue);else VisitorAccess::ownsQueue($r,$preflightQueue);
+  $d=\App\Support\CsmSurvey::validate($r);
   $queue=DB::transaction(function()use($r,$id,$d,$token){
    $row=DB::table('queues')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);$q=\App\Support\QueueData::read($row->portal_payload);
    if(is_string($token)&&$token!=='')\App\Support\FeedbackLink::claims($token,$row,$q);else VisitorAccess::ownsQueue($r,$q);

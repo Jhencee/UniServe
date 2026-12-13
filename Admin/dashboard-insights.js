@@ -85,9 +85,13 @@ function adminOfficeInsightCards(db,dates,availability={},scope='activity') {
   const status=(key,label,emptyMessage)=>availability[key]&&availability[key]!=='ready'?emptyChart(availability[key]==='loading'?'Loading '+label.toLowerCase()+'…':label+' data is unavailable.'):emptyChart(emptyMessage);
   const timing=adminTimingColumns(data);
   const outcomes=data.attendance.some(row=>row.count)?'<div class="appointment-outcomes-chart">'+dashboardChart(data.attendance,'donut','Appointment outcomes: '+data.attendance.map(row=>row.label+' '+row.count).join(', '))+'</div>':emptyChart('No appointment activity in this period.');
-  if(scope==='quality')return card('Wait and service time','Single-service visits completed in this period',availability.queue&&availability.queue!=='ready'?status('queue','Wait and service time','No valid timing records in this period.'):timing,'admin-timing-card');
+  const visitOutcomes=data.outcomes.some(row=>row.count)?dashboardChart(data.outcomes,'segments','Current outcomes of checked-in visits'):emptyChart('No checked-in visits in this period.');
+  if(scope==='quality')return card('Wait and service time','Single-service visits completed in this period',availability.queue&&availability.queue!=='ready'?status('queue','Wait and service time','No valid timing records in this period.'):timing,'admin-timing-card')+
+    card('Visitor feedback','Ratings from completed visits in this period',availability.queue&&availability.queue!=='ready'?status('queue','Visitor feedback','No feedback on completed visits in this period.'):adminSatisfactionChart(data)+(data.feedbackTrend.length?adminFeedbackTrend(data.feedbackTrend):''),'admin-feedback-card');
   return card('Service demand','Checked-in visits by service',availability.queue&&availability.queue!=='ready'?status('queue','Service demand','No service demand in this period.'):data.services.some(row=>row.count)?dashboardBarChart(data.services):emptyChart('No service demand in this period.'),'admin-demand-card')+
-    card('Appointment outcomes','Current status of scheduled appointments',availability.appointments&&availability.appointments!=='ready'?status('appointments','Appointment outcomes','No appointment activity in this period.'):outcomes,'admin-appointments-card');
+    card('Appointment outcomes','Current status of scheduled appointments',availability.appointments&&availability.appointments!=='ready'?status('appointments','Appointment outcomes','No appointment activity in this period.'):outcomes,'admin-appointments-card')+
+    card('Visit outcomes','Current outcomes of checked-in visits',availability.queue&&availability.queue!=='ready'?status('queue','Visit outcomes','No checked-in visits in this period.'):visitOutcomes,'admin-visit-outcomes-card')+
+    card('Arrival patterns','Checked-in visits by weekday and hour',availability.queue&&availability.queue!=='ready'?status('queue','Arrival patterns','No recorded check-in times in this period.'):adminArrivalMatrix(data),'admin-arrival-card');
 }
 function adminOfficeInsightsHtml(db,dates,availability={}) {
   adminOfficeInsightsContext={db,dates,availability};

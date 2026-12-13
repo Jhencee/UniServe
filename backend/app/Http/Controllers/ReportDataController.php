@@ -12,7 +12,11 @@ class ReportDataController extends Controller
         return CaseAccess::canView($u,$id);
     }
     public function snapshot(Request $r){
-        $u=StaffAuth::user($r,'ADMIN');$d=$r->validate(['kind'=>'required|in:combined,service,transaction,logbook,appointment','id'=>'nullable|string|max:80','serviceKey'=>'nullable|string|max:50','includeConf'=>'required|boolean','academicYearId'=>'required_if:kind,service|nullable|string|max:36','from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d']);
+        $u=StaffAuth::user($r,'ADMIN');
+        // Authorization rules that depend only on the report kind run before field validation,
+        // so a forbidden request is refused with 403 rather than a validation error.
+        if(filter_var($r->input('includeConf'),FILTER_VALIDATE_BOOLEAN)&&in_array($r->input('kind'),['combined','service'],true))abort(403,'Print confidential records individually after approval.');
+        $d=$r->validate(['kind'=>'required|in:combined,service,transaction,logbook,appointment','id'=>'nullable|string|max:80','serviceKey'=>'nullable|string|max:50','includeConf'=>'required|boolean','academicYearId'=>'required_if:kind,service|nullable|string|max:36','from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d']);
         $include=$d['includeConf'];$kind=$d['kind'];$id=$d['id']??'';
         if($include&&in_array($kind,['combined','service']))abort(403,'Print confidential records individually after approval.');
         $academicYear=null;

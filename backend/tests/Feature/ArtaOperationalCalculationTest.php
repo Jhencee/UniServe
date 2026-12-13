@@ -104,12 +104,22 @@ it('assesses statutory limits by classification without converting units', funct
     'Simple above limit' => ['Simple', ['workingDays' => 4], 'exceeds_cap'],
     'Complex at limit' => ['Complex', ['workingDays' => 7], 'within_limit'],
     'Complex above limit' => ['Complex', ['workingDays' => 8], 'exceeds_cap'],
-    'Highly Technical within 20 needs the agency limit' => ['Highly Technical', ['workingDays' => 20], 'not_assessed'],
+    'Highly Technical within 20 is within the maximum' => ['Highly Technical', ['workingDays' => 20], 'within_limit'],
     'Highly Technical above 20' => ['Highly Technical', ['workingDays' => 21], 'exceeds_cap'],
+    'compound duration cannot hide an over-limit working-day component' => ['Simple', ['workingDays' => 4, 'hours' => 1], 'exceeds_cap'],
     'hours are not converted' => ['Simple', ['hours' => 4], 'not_assessed'],
     'minutes are not converted' => ['Complex', ['minutes' => 45], 'not_assessed'],
     'compound is not compared' => ['Simple', ['workingDays' => 1, 'hours' => 2], 'not_assessed'],
 ]);
+
+it('keeps Highly Technical deadline and ARTA assessment aligned with its saved 20-day maximum', function () {
+    $input = operationalCalculationInput(['workingDays' => 20], classification: 'Highly Technical');
+    $result = ArtaDeadlineCalculator::calculate($input);
+    expect($result['status'])->toBe('calculated')
+        ->and($result['statutoryLimitAssessment']['status'])->toBe('within_limit')
+        ->and(ArtaReadiness::statutoryAssessmentForService('Highly Technical', ['workingDays' => 20]))
+            ->toMatchArray(['status' => 'within_limit', 'maximumWorkingDays' => 20]);
+});
 
 it('never treats a calculated operational deadline as statutory compliance for hour periods', function () {
     $result = ArtaDeadlineCalculator::calculate(operationalCalculationInput(['hours' => 2]));

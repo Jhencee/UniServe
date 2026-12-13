@@ -81,6 +81,7 @@ class AdminManagementController extends Controller
             'email.email' => 'Enter a valid email address.',
             'email.unique' => 'That email address is already in use.',
         ]);
+        if (array_key_exists('manageServiceConfidentiality',$data)) abort_if(mb_strlen(trim((string)($data['manageServiceConfidentialityReason']??'')))<5,422,'Enter the reason for this permission change.');
         if (array_key_exists('artaImmediateSupervisor',$data) || array_key_exists('artaAgencyHead',$data)) {
             abort_unless($id !== null && $id !== $actor->id, 422, 'Authority must be assigned to a different staff account.');
             if(!empty($data['artaImmediateSupervisor'])||!empty($data['artaAgencyHead']))abort_if(mb_strlen(trim($data['artaAuthorityDesignation']??''))<3||mb_strlen(trim($data['artaAuthorityReference']??''))<8,422,'Enter the official authority designation and reference.');
@@ -147,6 +148,19 @@ class AdminManagementController extends Controller
                 }
                 if(($values['confidential_approver']??null)===false||($data['active']??null)===false)DB::table('confidential_requests')->where('reviewer_id',$id)->where('status','Approved')->update(['status'=>'Revoked','updated_at'=>now()]);
                 DB::table('staff_users')->where('id',$id)->update($values+['updated_at'=>now()]);
+                // Server-side record of every Manage Service Confidentiality grant or revocation, written in the
+                // same transaction as the change. Actor, target, decision and timestamp come from the server.
+                if(array_key_exists('manageServiceConfidentiality',$data)){
+                    $before=(bool)($current->manage_service_confidentiality??false);$after=(bool)$data['manageServiceConfidentiality'];
+                    // Keep the generic "Admin account updated" entry (RecordSystemAudit) for any other fields in this request.
+                    $genericSuppressed=request()->attributes->get('system_audit_recorded');
+                    if($before!==$after)\App\Support\SystemAudit::record($actor,'Accounts',$after?'Granted Manage Service Confidentiality':'Revoked Manage Service Confidentiality',$id,[
+                        ['field'=>'Manage Service Confidentiality','from'=>$before?'granted':'not granted','to'=>$after?'granted':'not granted'],
+                        ['field'=>'Affected Admin','from'=>'','to'=>(string)$current->full_name],
+                        ['field'=>'Reason','from'=>'','to'=>trim((string)$data['manageServiceConfidentialityReason'])],
+                    ]);
+                    request()->attributes->set('system_audit_recorded',$genericSuppressed);
+                }
             });
             if(isset($data['password'])||(array_key_exists('email',$data)&&mb_strtolower(trim((string)$data['email']))!==mb_strtolower(trim((string)$currentEmail)))||($data['active']??true)===false){
                 DB::table('notification_outbox')->where('visit_id',$id)->where('kind','admin-credentials')->whereIn('status',['pending','sending','failed','paused'])->update(['status'=>'superseded','body'=>'','updated_at'=>now()]);

@@ -3,6 +3,7 @@ const admin=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'u
 const adminCss=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.css'),'utf8');
 const sharedCss=fs.readFileSync(path.resolve(__dirname,'../../../shared/staff-tables.css'),'utf8');
 const evaluation=fs.readFileSync(path.resolve(__dirname,'../../../shared/service-evaluations.js'),'utf8');
+const {realUniServeUX}=require('./support/ux.cjs');
 
 function adminContext(){
   const content={innerHTML:''},from={value:''},to={value:''},popover={open:true};let evaluationRange=null;
@@ -15,8 +16,10 @@ function adminContext(){
     isTxnLocked:()=>false,maskName:String,serviceQueueLabel:()=> 'Service',feedbackCommentHtml:(_,value)=>value,
     fmtDateTime:value=>String(value),renderServiceEvaluations:(_,range)=>{evaluationRange=range;},
     document:{getElementById:id=>id==='content'?content:id==='feedbackDraftFrom'?from:id==='feedbackDraftTo'?to:null,querySelector:()=>popover}};
+  c.UniServeUX=realUniServeUX();
+  c.window=c;
   vm.createContext(c);
-  const renderStart=admin.indexOf('function renderFeedback('),renderEnd=admin.indexOf('function renderServicesManage()');
+  const renderStart=admin.indexOf('function renderFeedback('),renderEnd=admin.indexOf('async function renderServicesManage()');
   vm.runInContext(admin.slice(renderStart,renderEnd),c);
   return {c,content,from,to,popover,getEvaluationRange:()=>evaluationRange};
 }
@@ -31,7 +34,7 @@ test('Admin Feedback page shares a Manila-date filter and resets all Visitor Fee
   assert.match(content.innerHTML,/id="feedbackFilterCount">1<\/span>/);
   const visitorSection=content.innerHTML.slice(content.innerHTML.indexOf('class="feedback-section"'),content.innerHTML.indexOf('class="feedback-evaluations-section"'));
   assert.doesNotMatch(visitorSection,/type="date"/);
-  assert.match(content.innerHTML,/id="feedbackEvaluationsHeading">Service Evaluations/);
+  assert.match(content.innerHTML,/class="feedback-evaluations-section" aria-label="Service evaluations"/);
   assert.match(content.innerHTML,/class="stat-card"><div class="lbl">Responses<\/div><div class="val">1<\/div>/);
   assert.match(content.innerHTML,/class="stat-card"><div class="lbl">Average Rating<\/div><div class="val">1\.0<\/div>/);
   assert.deepEqual({...getEvaluationRange()},{from:'2026-12-08',to:'2026-12-08'});
@@ -57,15 +60,16 @@ test('Feedback filter layout uses the shared responsive, theme-token filter cont
 });
 
 test('Evaluation Summary and Submitted Evaluations use only authorized evaluation submissions in the selected date range',async()=>{
-  const target={innerHTML:''},requests=[];
-  const c={window:{},document:{getElementById:id=>id==='evaluations'?target:null},escapeHtml:String,
-    UniServeUX:{request:async path=>{requests.push(path);return {services:[{service:'Old',count:1}],responses:[
+  const target={innerHTML:'',setAttribute(){},removeAttribute(){},focus(){}},requests=[];
+  const c={document:{getElementById:id=>id==='evaluations'?target:null},escapeHtml:String,
+    UniServeUX:realUniServeUX({request:async path=>{requests.push(path);return {services:[{service:'Old',count:1}],responses:[
       {originalReference:'EVAL-A',service:'General',quality:5,timeliness:5,courtesy:5,rating:5,comment:'A',submittedAt:'2026-12-07T08:30:00Z'},
       {originalReference:'EVAL-B',service:'General',quality:1,timeliness:1,courtesy:1,rating:1,comment:'B',submittedAt:'2026-12-08T04:30:00Z'}
-    ]};}},openModal:()=>{},closeModal:()=>{},toast:()=>{}};
+    ]};}})};
+  c.window=c;
   vm.createContext(c);vm.runInContext(evaluation,c);
   await c.window.renderServiceEvaluations('evaluations',{from:'2026-12-08',to:'2026-12-08'});
-  assert.match(target.innerHTML,/Evaluation Summary/);assert.match(target.innerHTML,/Submitted Evaluations/);
+  assert.match(target.innerHTML,/Historical Generic Feedback Summary/);assert.match(target.innerHTML,/Historical Generic Submissions/);
   assert.match(target.innerHTML,/EVAL-B/);assert.doesNotMatch(target.innerHTML,/EVAL-A/);
   assert.match(target.innerHTML,/General<\/td><td>1<\/td><td>1<\/td><td>1<\/td><td>1<\/td><td>1<\/td>/);
   await c.window.renderServiceEvaluations('evaluations',{from:'',to:''});

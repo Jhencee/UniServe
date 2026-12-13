@@ -1,4 +1,6 @@
 const { test } = require('node:test');
+// Contexts get browser defaults they lack (real UniServeUX, window, document queries); test values win.
+const {realUniServeUX,prepareContext}=require('./support/ux.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -33,7 +35,7 @@ function setup() {
       return { ok: true, json: async () => options.method === 'GET' ? { users: database.users } : { user: {} } };
     }
   };
-  vm.createContext(context);
+  vm.createContext(prepareContext(context));
   const sharedUI=fs.readFileSync(path.resolve(__dirname,'../../../shared/ui-components.js'),'utf8');
   vm.runInContext(sharedUI.slice(sharedUI.indexOf('function profilePasswordEye('),sharedUI.indexOf('function toggleProfilePassword(')),context);
   vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../../Super Admin/admin-management.js'), 'utf8'), context);
@@ -67,18 +69,18 @@ test('table exposes every Admin action while protecting Super Admin', async () =
 test('one confidential menu offers assignment and requests for an active Admin',()=>{
   const app=setup();app.context.openConfidentialManagement('u2');
   assert.equal(app.modal().title,'Confidential access');
-  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Review requests','Assign case']);
+  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Save permission','Review requests','Assign case']);
   app.context.loadDB().users[1].confidentialAccess=true;
   app.context.openConfidentialManagement('u2');
-  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Review requests','Remove access','Assign case']);
+  assert.deepEqual(Array.from(app.modal().buttons,b=>b.label),['Close','Save permission','Review requests','Remove access','Assign case']);
 });
 
 test('account review shows only that Admin’s confidential requests',async()=>{
   const app=setup();
-  app.context.fetch=async()=>({ok:true,json:async()=>({requests:[
-    {id:'one',requester_id:'u2',requester_name:'Sam',status:'Pending',code:'CASE-1',scope:'view',reason:'Review'},
-    {id:'two',requester_id:'u3',requester_name:'Jhen',status:'Pending',code:'CASE-2',scope:'view',reason:'Review'}
-  ]})});
+  app.context.UniServeUX.request=async()=>({requests:[
+    {id:'one',requesterId:'u2',requesterName:'Sam',requestStatus:'Pending Approval',accessStatus:'Pending',reference:'CASE-1',fileName:'supporting.pdf',reason:'Review'},
+    {id:'two',requesterId:'u3',requesterName:'Jhen',requestStatus:'Pending Approval',accessStatus:'Pending',reference:'CASE-2',fileName:'evidence.pdf',reason:'Review'}
+  ]});
   app.context.openConfidentialManagement('u2');await app.modal().buttons.find(button=>button.label==='Review requests').action();
   assert.match(app.modal().body,/Sam/);assert.doesNotMatch(app.modal().body,/Jhen/);
   await app.context.openConfidentialRequests();assert.match(app.modal().body,/Sam/);assert.match(app.modal().body,/Jhen/);

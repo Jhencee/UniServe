@@ -32,5 +32,9 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Pin feature flags to their shipped defaults so a developer .env cannot change test outcomes. -->
+        <env name="APPOINTMENT_LIFECYCLE_INTEGRATION" value="false"/>
+        <env name="ARTA_LOCAL_MOCK_DATA" value="false"/>
+        <env name="TURNSTILE_ENABLED" value="false"/>
     </php>
 </phpunit>

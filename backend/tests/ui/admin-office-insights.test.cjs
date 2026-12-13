@@ -39,7 +39,7 @@ test('visitor feedback keeps rating counts and response totals separate from its
 test('arrival matrix groups Philippine weekdays and hours and ignores booking submission time',()=>{
  const data=c.adminOfficeInsights({queues:[{checkedInAt:'2026-11-17T16:30:00Z'},{checkedInAt:'2026-11-18T01:00:00Z'},{createdAt:'2026-11-18T01:00:00Z'}]},['2026-11-18']);
  const wed=data.arrivalMatrix.find(row=>row.label==='Wed');assert.equal(wed.counts[0],1);assert.equal(wed.counts[9],1);assert.equal(data.arrivals,2);
- const html=c.adminArrivalMatrix(data);assert.match(html,/Wed 00:00: 1 arrivals/);assert.equal((html.match(/<circle /g)||[]).length,168);assert.match(html,/Arrivals per dot/);
+ const html=c.adminArrivalMatrix(data);assert.match(html,/Wed 0:00, 1 arrivals/);assert.equal((html.match(/class="arrival-dot level-[0-3]" style=/g)||[]).length,168);assert.match(html,/Arrivals per dot/);
 });
 
 test('analytics default to all recorded dates and retain selectable Philippine calendar periods',()=>{

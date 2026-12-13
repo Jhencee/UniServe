@@ -1,7 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const {realUniServeUX}=require('./support/ux.cjs');
 function setup(request){
- const elements=new Map();for(const id of ['centralAuditQ','centralAuditActor','centralAuditCategory','centralAuditFrom','centralAuditTo','centralAuditBody','centralAuditPager'])elements.set(id,{value:'',innerHTML:'',isConnected:true});
- let exported;const c={URLSearchParams,document:{getElementById:id=>elements.get(id)},UniServeUX:{request},escapeHtml:x=>String(x??''),auditCatPill:x=>x,auditActionLabel:x=>x,auditDetailsHtml:()=>'',SpreadsheetExport:{download:(name,rows)=>{exported=rows}},loadDB:()=>({}),saveDB:()=>{},currentUser:{id:'super'},logActivity:()=>{},toast:()=>{},printInjected:()=>{}};
+ const table={setAttribute(){},removeAttribute(){}};const elements=new Map();for(const id of ['centralAuditQ','centralAuditActor','centralAuditCategory','centralAuditFrom','centralAuditTo','centralAuditBody','centralAuditPager'])elements.set(id,{value:'',innerHTML:'',isConnected:true,closest:()=>table});
+ let exported;const c={URLSearchParams,document:{getElementById:id=>elements.get(id),querySelector:()=>null},UniServeUX:realUniServeUX({request}),icon:()=>'',escapeHtml:x=>String(x??''),auditCatPill:x=>x,auditActionLabel:x=>x,auditDetailsHtml:()=>'',SpreadsheetExport:{download:(name,rows)=>{exported=rows}},loadDB:()=>({}),saveDB:()=>{},currentUser:{id:'super',fullName:'Super Admin'},logActivity:()=>{},toast:()=>{},printInjected:()=>{},reportLetterhead:()=>'',reportSignatureBlock:()=>'',fmtDateTime:()=> '2026-10-13'};
  vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/audit-trail.js'),'utf8'),c);return {c,elements,getExport:()=>exported};
 }
 function row(id){return {id,actor_name:'System',category:'System',action:'Event '+id,created_at:'2026-10-13 08:00:00',changes:[]};}
@@ -13,8 +14,8 @@ test('restored Super Admin view starts only after the server-backed audit render
 });
 test('audit filters and pagination use the server, including pages beyond 500 records',async()=>{
  let called;const {c,elements}=setup(async url=>{called=url;return {data:[row(501)],current_page:17,last_page:17,total:501}});
- elements.get('centralAuditQ').value='System';vm.runInContext('centralAuditPage=17',c);await c.loadCentralAudit();
- assert.ok(called.includes('q=System'));assert.ok(called.includes('page=17'));assert.ok(elements.get('centralAuditPager').innerHTML.includes('501 records'));assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event 501'));
+ elements.get('centralAuditQ').value='System';vm.runInContext("centralAuditSearch='System';centralAuditPage=17",c);await c.loadCentralAudit();
+ assert.ok(called.includes('q=System'));assert.ok(called.includes('page=17'));assert.ok(elements.get('centralAuditPager').innerHTML.includes('501 records'),elements.get('centralAuditPager').innerHTML);assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event 501'),elements.get('centralAuditBody').innerHTML);
 });
 test('filtered Excel export includes every server page rather than truncating at 500',async()=>{
  const {c,getExport}=setup(async url=>{const page=Number(new URLSearchParams(url.split('?')[1]).get('page'));const count=page<17?30:21;return {data:Array.from({length:count},(_,i)=>row((page-1)*30+i)),next_page_url:page<17?'next':null}});
@@ -33,7 +34,7 @@ test('Excel export separates fields and keeps false and zero values',async()=>{
 test('printed audit report includes filters, every page, and complete field changes',async()=>{
  const event={...row(1),changes:[{field:'Maintenance',from:false,to:true},{field:'Capacity',from:0,to:1}]};
  const {c,elements}=setup(async url=>{const page=new URLSearchParams(url.split('?')[1]).get('page');return page==='1'?{data:[event],next_page_url:'next'}:{data:[row(2)],next_page_url:null};});
- elements.get('centralAuditQ').value='System';elements.get('centralAuditFrom').value='2026-10-01';
+ elements.get('centralAuditQ').value='System';vm.runInContext("centralAuditSearch='System';centralAuditAppliedFilters.from='2026-10-01'",c);
  let html='';c.printInjected=value=>html=value;c.reportLetterhead=()=>'<header>Letterhead</header>';c.reportSignatureBlock=()=>'<footer>Signatures</footer>';c.fmtDateTime=()=> '2026-10-13';c.currentUser.fullName='Staff';
  await c.exportCentralAudit('print');
  for(const text of ['Letterhead','Audit Trail Report','Records: 2','System','2026-10-01','Event 1','Event 2','Maintenance','false','true','Capacity','0','1','Signatures'])assert.ok(html.includes(text),text);
@@ -42,7 +43,7 @@ test('printed audit report includes filters, every page, and complete field chan
 test('an older audit response cannot replace the current filter results',async()=>{
  const pending=[];const {c,elements}=setup(()=>new Promise(resolve=>pending.push(resolve)));
  const first=c.loadCentralAudit(),second=c.loadCentralAudit();pending[1]({data:[row('new')],current_page:1,last_page:1,total:1});await second;
- pending[0]({data:[row('old')],current_page:1,last_page:1,total:1});await first;assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event new'));assert.ok(!elements.get('centralAuditBody').innerHTML.includes('Event old'));
+ pending[0]({data:[row('old')],current_page:1,last_page:1,total:1});await first;assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event new'),elements.get('centralAuditBody').innerHTML);assert.ok(!elements.get('centralAuditBody').innerHTML.includes('Event old'));
 });
 test('background refresh keeps existing audit records visible while loading or if it fails',async()=>{
  let reject;const {c,elements}=setup(()=>new Promise((resolve,fail)=>{reject=fail;}));
@@ -54,23 +55,23 @@ test('background refresh keeps existing audit records visible while loading or i
 test('notification review highlights matching rows without filtering the normal table',async()=>{
  let called;
  const {c,elements}=setup(async url=>{called=url;return {reviewScope:{kind:'failed'},data:[row(1)],current_page:1,last_page:1,total:1};});
- c.centralAuditReview={kind:'failed',title:'2 failed events',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'};
+ vm.runInContext("globalThis.centralAuditReview={kind:'failed',title:'2 failed events',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'}",c);
  await c.loadCentralAudit();
  const params=new URLSearchParams(called.split('?')[1]);assert.equal(params.get('review'),'failed');assert.equal(params.get('review_from'),c.centralAuditReview.from);assert.equal(params.get('review_to'),c.centralAuditReview.to);
  assert.ok(elements.get('centralAuditBody').innerHTML.includes('audit-notification-match'));
  c.clearCentralAuditReview();await new Promise(resolve=>setImmediate(resolve));
- assert.equal(c.centralAuditReview,null);assert.ok(!called.includes('review='));assert.ok(!elements.get('centralAuditBody').innerHTML.includes('audit-notification-match'));
+ assert.equal(vm.runInContext('globalThis.centralAuditReview',c),null);assert.ok(!called.includes('review='));assert.ok(!elements.get('centralAuditBody').innerHTML.includes('audit-notification-match'));
 });
 test('older APIs cannot highlight unrelated audit rows as a notification match',async()=>{
  const {c,elements}=setup(async()=>({data:[row(1)],current_page:1,last_page:1,total:1}));
- c.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'};
+ vm.runInContext("globalThis.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'}",c);
  await c.loadCentralAudit();assert.ok(elements.get('centralAuditBody').innerHTML.includes('Event 1'));assert.ok(!elements.get('centralAuditBody').innerHTML.includes('audit-notification-match'));
 });
 
 test('unrelated records stay visible while only server-confirmed matching IDs are highlighted',async()=>{
  const calls=[];
  const {c,elements}=setup(async url=>{calls.push(url);return url.includes('review=')?{reviewScope:{kind:'failed'},data:[row(1)]}:{data:[row(1),row(2)],current_page:1,last_page:1,total:2};});
- c.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'};
+ vm.runInContext("globalThis.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z'}",c);
  await c.loadCentralAudit();
  assert.ok(!calls[0].includes('review='));assert.ok(calls[1].includes('review_ids'));
  const html=elements.get('centralAuditBody').innerHTML;
@@ -87,7 +88,7 @@ test('notification review opens the matching page and scrolls to its first highl
   return {data:[row(61),row(62)],current_page:3,last_page:3,total:62};
  });
  elements.get('centralAuditBody').querySelector=()=>({focus:()=>focused=true,scrollIntoView:options=>scrolls.push(options)});
- c.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z',locate:true,scroll:true};
+ vm.runInContext("globalThis.centralAuditReview={kind:'failed',from:'2026-11-14T08:00:00Z',to:'2026-11-15T08:00:00Z',locate:true,scroll:true}",c);
  await c.loadCentralAudit();assert.ok(calls[0].includes('review_locate=1'));assert.ok(calls[1].includes('page=3'));assert.ok(focused);assert.equal(scrolls.length,1);assert.equal(scrolls[0].block,'center');
  await c.loadCentralAudit();assert.equal(scrolls.length,1);
 });

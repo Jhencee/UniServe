@@ -1454,6 +1454,7 @@ function pickupSummaryHtml(q) {
   return '<div class="visit-document-status"><span class="visit-status-caption">Document status</span><h4>'+escapeHtml(label)+'</h4>'+(deliveryNote?'<p>'+escapeHtml(deliveryNote)+'</p>':'')+(action?'<div class="pickup-summary-actions">'+action+'</div>':'')+'</div>';
 }
 function feedbackSectionHtml(q) {
+  if (q.pickupOfVisitId || q.pickupTransactionId) return '';
   if (q.status !== 'Completed') return '';
   if (q.feedback) {
     return `<p class="feedback-acknowledgement" role="status">${icon('check', 15)}<span>Thank you for sharing your feedback.</span></p>`;

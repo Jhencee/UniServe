@@ -66,8 +66,12 @@ it('rejects incorrect passwords', function () {
 });
 
 it('changes the database password only after checking the current password', function () {
-    $this->postJson('/api/password', ['username' => 'login.test', 'password' => 'wrong', 'new_password' => 'ReplacementPassword123!'])->assertUnauthorized();
-    $this->postJson('/api/password', ['username' => 'login.test', 'password' => 'test-password', 'new_password' => 'ReplacementPassword123!'])->assertOk();
+    // The endpoint requires the signed-in staff session; credentials alone are not accepted.
+    $change = ['current_password' => 'test-password', 'new_password' => 'ReplacementPassword123!', 'new_password_confirmation' => 'ReplacementPassword123!'];
+    $this->postJson('/api/password', $change)->assertUnauthorized();
+    $headers = ['Authorization' => 'Bearer '.$this->postJson('/api/login', ['username' => 'login.test', 'password' => 'test-password'])->assertOk()->json('token')];
+    $this->postJson('/api/password', ['current_password' => 'wrong'] + $change, $headers)->assertUnprocessable();
+    $this->postJson('/api/password', $change, $headers)->assertOk();
     $this->postJson('/api/login', ['username' => 'login.test', 'password' => 'test-password'])->assertUnauthorized();
     $this->postJson('/api/login', ['username' => 'login.test', 'password' => 'ReplacementPassword123!'])->assertOk();
 });

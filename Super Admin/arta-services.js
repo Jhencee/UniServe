@@ -8,6 +8,7 @@ let artaReadinessPopoverEventsBound = false;
 const ARTA_DOCUMENT_OUTPUTS = [['not_confirmed','Not Confirmed'],['none','None'],['physical','Physical Copy'],['digital','Digital Copy'],['both','Physical and Digital Copies']];
 const ARTA_TRANSACTION_TYPES = [['G2C','G2C — Government to Citizen'],['G2B','G2B — Government to Business'],['G2G','G2G — Government to Government']];
 const ARTA_SERVICE_ICON_NAMES = new Set(['cap','idcard','checkin','folder','alert','calendar','users','chart','home','chat','lock','log']);
+const ARTA_WORKING_DAY_MAXIMUMS = Object.freeze({Simple:3,Complex:7,'Highly Technical':20});
 const ARTA_SERVICE_ICON_FALLBACKS = {
  good_moral:'cap',student_id:'idcard',incident_report:'alert',excuse_letter:'checkin',
  scholarship_txn:'cap',concern:'alert',offcampus:'calendar',activity_approval:'checkin',
@@ -60,6 +61,13 @@ function normalizeArtaDuration(components,legacyTime=null,legacyUnit='') {
  result[key]=Number(legacyTime);return result;
 }
 function artaDurationPositive(duration){return Boolean(duration&&duration.workingDays+duration.hours+duration.minutes>0);}
+function artaProcessingTimeValidation(classification,duration){
+ const maximum=ARTA_WORKING_DAY_MAXIMUMS[classification];
+ if(!maximum)return {valid:false,field:'classification',message:'Select a valid classification.'};
+ if(!duration||!['workingDays','hours','minutes'].every(key=>Number.isSafeInteger(duration[key])&&duration[key]>=0)||!artaDurationPositive(duration))return {valid:false,field:'processingTime',message:'Enter a positive processing time using whole, non-negative duration values.'};
+ if(duration.workingDays>maximum)return {valid:false,field:'processingTime',maximum,message:'The maximum processing time for '+classification+' services is '+maximum+' working days.'};
+ return {valid:true,maximum,message:'The maximum for '+classification+' services is '+maximum+' working days; shorter processing times are valid.'};
+}
 function formatArtaDuration(duration){
  if(!duration)return '';
  return [['workingDays','working day'],['hours','hour'],['minutes','minute']].filter(([key])=>duration[key]>0).map(([key,label])=>duration[key]+' '+label+(duration[key]===1?'':'s')).join(', ');
@@ -321,7 +329,7 @@ async function openArtaService(index) {
    '<div class="field"><label for="artaClass">Classification</label><select id="artaClass"><option value="">Select classification</option><option value="Simple"'+(a.classification==='Simple'?' selected':'')+'>Simple</option><option value="Complex"'+(a.classification==='Complex'?' selected':'')+'>Complex</option><option value="Highly Technical"'+(a.classification==='Highly Technical'?' selected':'')+'>Highly Technical</option></select></div>'+
    '<div class="field"><label for="artaTransactionType">Type of transaction</label><select id="artaTransactionType"><option value="">Select type of transaction</option>'+ARTA_TRANSACTION_TYPES.map(([value,label])=>'<option value="'+value+'"'+(a.transactionType===value?' selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></div>'+
    '<div class="field"><label for="artaWhoMayAvail">Who may avail <span class="muted">(optional)</span></label><textarea id="artaWhoMayAvail" rows="2" maxlength="1000" placeholder="As stated in the Citizen&#39;s Charter">'+escapeHtml(a.whoMayAvail||'')+'</textarea></div>'+
-   '<div class="field arta-overall-duration-field"><label>Processing time <span class="arta-required" aria-hidden="true">*</span></label><div class="arta-processing-duration-fields">'+[['workingDays','Working Days'],['hours','Hours'],['minutes','Minutes']].map(([key,label])=>'<div><label for="artaProcessing'+key+'">'+label+'</label><input id="artaProcessing'+key+'" class="arta-processing-duration" type="number" min="0" max="9007199254740991" step="1" value="'+escapeHtml(initialProcessingDuration[key])+'" inputmode="numeric" required></div>').join('')+'</div><p class="field-hint">Enter the Charter duration as written. Zero is allowed for unused units.</p></div>'+
+   '<div class="field arta-overall-duration-field"><label>Processing time <span class="arta-required" aria-hidden="true">*</span></label><div class="arta-processing-duration-fields">'+[['workingDays','Working Days'],['hours','Hours'],['minutes','Minutes']].map(([key,label])=>'<div><label for="artaProcessing'+key+'">'+label+'</label><input id="artaProcessing'+key+'" class="arta-processing-duration" type="number" min="0" max="9007199254740991" step="1" value="'+escapeHtml(initialProcessingDuration[key])+'" inputmode="numeric" required></div>').join('')+'</div><p class="field-hint" id="artaProcessingLimitHint" aria-live="polite">Enter the Charter duration as written. Zero is allowed for unused units.</p></div>'+
    '<div class="field"><label for="artaEffectiveDate">Effective date</label><input type="date" id="artaEffectiveDate" value="'+escapeHtml(a.effectiveDate||'')+'"></div></div></section>',
   '<section class="arta-service-panel" id="artaPanelCharter" role="tabpanel" aria-labelledby="artaTabCharter" data-service-panel="charter" hidden><div class="arta-section-header"><h4>Citizen&#39;s Charter</h4><button type="button" class="btn btn-arta-outline btn-sm arta-configure-charter" id="artaConfigureCharter" onclick="closeModal();navigate(\'settings\')">Configure</button></div><div class="arta-charter-summary"><div><span>Charter title</span><strong>'+escapeHtml(artaCitizenCharter?.documentTitle||'Not configured')+'</strong></div><div><span>Edition</span><strong>'+escapeHtml(artaCitizenCharter?.edition||'Not provided')+'</strong></div><div><span>Effective date</span><strong>'+(charterConfigured?escapeHtml(artaCitizenCharter.effectiveDate):'Not provided')+'</strong></div><span class="arta-charter-provenance">'+escapeHtml(charterProvenance)+'</span>'+(charterConfigured&&artaCitizenCharter.officialUrl?'<a href="'+escapeHtml(artaCitizenCharter.officialUrl)+'" target="_blank" rel="noopener noreferrer">View document</a>':'')+'</div>'+(showSavedServiceReference?'<p class="arta-charter-history">Saved service reference: '+escapeHtml(savedCharterLabel)+'.</p>':'')+'<div class="field"><label for="artaCharterPage">Page or section <span class="muted">(optional)</span></label><input type="text" id="artaCharterPage" maxlength="300" value="'+escapeHtml(a.charterPageReference||'')+'" placeholder="Page, section or item"></div></section>',
   '<section class="arta-service-panel" id="artaPanelProcedures" role="tabpanel" aria-labelledby="artaTabProcedures" data-service-panel="procedures" hidden><div class="arta-section-header"><h4>Procedures</h4></div><div id="artaProcedureRows" class="arta-procedure-list">'+renderProcedureRows()+'</div><div class="arta-procedure-actions"><button type="button" class="btn btn-arta-outline btn-sm calendar-duty-add arta-procedure-add" data-add-procedure>'+icon('plus',13)+'<span>Add step</span></button></div></section>',
@@ -339,11 +347,16 @@ async function openArtaService(index) {
    const standardsVerified=document.getElementById('artaStandardsVerified').checked;
    if(standardsVerified){const eligibility=verificationEligibility();if(!eligibility.eligible)focusServiceField(eligibility.field,eligibility.reason||'Complete all required service standards before confirming.');}
    const classification=value('artaClass'),transactionType=value('artaTransactionType'),whoMayAvail=value('artaWhoMayAvail'),processingDuration={workingDays:Number(value('artaProcessingworkingDays')||0),hours:Number(value('artaProcessinghours')||0),minutes:Number(value('artaProcessingminutes')||0)},legacyProcessing=artaDurationLegacyPair(processingDuration),charterPageReference=value('artaCharterPage'),effectiveDate=value('artaEffectiveDate');
-   if(standardsVerified&&!classification)focusServiceField('#artaClass','Select a classification before confirming.');
+   const processingValidation=artaProcessingTimeValidation(classification,processingDuration);
+   // Enforce the classification and duration when confirming standards or when either value is edited. A service
+   // whose classification or duration has not been recorded yet can still save unrelated changes; no value is assumed.
+   const processingChanged=classification!==(a.classification||'')||JSON.stringify(processingDuration)!==JSON.stringify(initialProcessingDuration);
+   const processingIncomplete=!classification||!artaDurationPositive(processingDuration);
+   const processingCleared=(Boolean(a.classification)&&!classification)||(artaDurationPositive(initialProcessingDuration)&&!artaDurationPositive(processingDuration));
+   if(!processingValidation.valid&&(standardsVerified||processingCleared||(processingChanged&&!processingIncomplete)))focusServiceField(processingValidation.field==='classification'?'#artaClass':'#artaProcessingworkingDays',processingValidation.message);
    // Services verified before Type of transaction was required may save operational settings; the server
    // still requires the type whenever a service-standard field changes.
    if(standardsVerified&&!transactionType&&!artaStandardsVerified(a))focusServiceField('#artaTransactionType','Select the type of transaction from the Citizen\'s Charter before confirming.');
-   if(standardsVerified&&!artaDurationPositive(processingDuration))focusServiceField('#artaProcessingworkingDays','Enter a positive total processing duration before confirming.');
    if(standardsVerified&&!charterConfigured)focusServiceField('#artaConfigureCharter','Configure the Citizen\'s Charter in System Settings before confirming service standards.');
    if(standardsVerified&&!artaValidDate(effectiveDate))focusServiceField('#artaEffectiveDate','Enter the effective date of the approved service standards before confirming.');
    const paymentRequirement=value('artaPaymentRequirement'),feeDetails=value('artaFees');
@@ -467,6 +480,18 @@ async function openArtaService(index) {
  };
  modal.addEventListener('input',clearServiceInvalidState);
  modal.addEventListener('change',clearServiceInvalidState);
+ const processingLimitHint=form.querySelector('#artaProcessingLimitHint');
+ const updateProcessingLimitHint=()=>{
+  const duration=Object.fromEntries(['workingDays','hours','minutes'].map(key=>[key,Number(form.querySelector('#artaProcessing'+key).value||0)]));
+  const classification=form.querySelector('#artaClass').value;
+  const validation=artaProcessingTimeValidation(classification,duration);
+  // Not yet recorded is a neutral state, not an error; over-limit or malformed values are errors.
+  const incomplete=!classification||(!artaDurationPositive(duration)&&['workingDays','hours','minutes'].every(key=>Number.isSafeInteger(duration[key])&&duration[key]>=0));
+  if(processingLimitHint){processingLimitHint.textContent=incomplete?(classification?validation.message:'Select a classification to see its maximum processing time.'):validation.message;processingLimitHint.classList.toggle('is-error',!validation.valid&&!incomplete);}
+ };
+ form.querySelector('#artaClass').addEventListener('change',updateProcessingLimitHint);
+ form.querySelectorAll('.arta-processing-duration').forEach(input=>input.addEventListener('input',updateProcessingLimitHint));
+ updateProcessingLimitHint();
  const paymentRequirementField=form.querySelector('#artaPaymentRequirement'),paymentFields=form.querySelector('#artaPaymentRequiredFields'),paymentNotRequired=form.querySelector('#artaPaymentNotRequired'),paymentUnverified=form.querySelector('#artaPaymentUnverified');
  const refreshPaymentFields=()=>{
   const state=paymentRequirementField.value;

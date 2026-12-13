@@ -642,7 +642,7 @@ function renderServicesPreview() {
   const q = (document.getElementById('svcFilter')?.value || '').trim();
   const terms = serviceSearchText(q).split(' ').filter(Boolean);
   const matches = text => terms.every(term => serviceSearchText(text).includes(term));
-  const list = (db.services || []).filter(s => !terms.length || matches(`${s.label || ''} ${s.desc || ''}`));
+  const list = (db.services || []).filter(s => !terms.length || matches(s.label || ''));
   const toggle = document.getElementById('svcPreviewToggle');
   if (toggle) {
     toggle.hidden = !!q || list.length <= 4;
