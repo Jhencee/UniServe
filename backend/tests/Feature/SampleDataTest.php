@@ -600,7 +600,7 @@ it('never overwrites a sample request that staff already acted on, and keeps rep
 // ---------------------------------------------------------------- ARTA demonstration (arta-demo-v1)
 
 /** Every catalog service verified against a synthetic Charter on a Monday-Friday 08:00-17:00 ARTA calendar. */
-function verifySampleArta(int $workingDays = 3): void
+function verifySampleArta(int $workingDays = 3, string $payment = 'not_required'): void
 {
     $document = ['documentTitle' => 'Synthetic test Charter', 'edition' => 'Test edition', 'effectiveDate' => '2026-01-01', 'officialUrl' => 'https://example.test/charter.pdf', 'verifiedAt' => '2026-01-02T08:00:00+08:00'];
     $settings = json_decode(DB::table('shared_system_settings')->where('id', 1)->value('payload') ?? '{}', true) ?: [];
@@ -609,7 +609,7 @@ function verifySampleArta(int $workingDays = 3): void
     foreach (DB::table('service_catalog')->get() as $row) {
         $p = json_decode($row->payload, true) ?? [];
         $p['arta'] = array_merge($p['arta'] ?? [], ['classification' => 'Simple', 'processingTime' => $workingDays, 'processingUnit' => 'Working Days', 'processingDuration' => ['workingDays' => $workingDays, 'hours' => 0, 'minutes' => 0],
-            'paymentRequirement' => 'not_required', 'standardsVerified' => true, 'charterReference' => 'Synthetic fixture Charter, page 1', 'effectiveDate' => '2026-01-01', 'standardsVerifiedAt' => '2026-01-01T00:00:00+08:00', 'charterDocumentSnapshot' => $document]);
+            'paymentRequirement' => $payment, 'standardsVerified' => true, 'charterReference' => 'Synthetic fixture Charter, page 1', 'effectiveDate' => '2026-01-01', 'standardsVerifiedAt' => '2026-01-01T00:00:00+08:00', 'charterDocumentSnapshot' => $document]);
         DB::table('service_catalog')->where('key', $row->key)->update(['payload' => json_encode($p)]);
     }
     $calendar = json_decode(DB::table('office_calendar')->where('id', 1)->value('payload') ?? '{}', true) ?: \App\Support\OfficeCalendar::defaults();
@@ -699,6 +699,38 @@ it('records a written approval for services without a document and leaves unconf
         ->and($this->getJson('/api/arta-dashboard', superHeaders())->json('counts.review_required'))->toBe(0);
 });
 
+it('records the counter payment receipt when the Charter requires a fee, so every completed visit gets its deadline', function () {
+    artaDemoConfig(); setDocumentOutput('physical'); verifySampleArta(3, 'required');
+    [$code, $out] = sampleRun('insert');
+    expect($code)->toBe(0)->and($out)->toContain("72 visits with a Citizen's Charter snapshot, 72 original deadlines established");
+    foreach (DB::table('queues')->get() as $row) if (SampleData::isId($row->id) && $row->status === 'Completed') {
+        $q = QueueData::read($row->portal_payload);
+        $paid = collect($q['requirementChecks'])->firstWhere('requirement', QueueData::PAYMENT_REQUIREMENT);
+        expect($paid['checked'])->toBeTrue()->and($paid['paymentReceivedAt'])->not->toBeEmpty();
+    }
+    $c = $this->getJson('/api/arta-dashboard', superHeaders())->assertOk()->json('counts');
+    expect($c['review_required'])->toBe(0)->and($c['completed_within_deadline'] + $c['completed_beyond_deadline'])->toBe(72);
+});
+
+it('repairs a batch that received the ARTA extension before the fee was recorded, and only once', function () {
+    artaDemoConfig(); setDocumentOutput('physical'); verifySampleArta(3, 'required');
+    sampleRun('insert');
+    // As in production before this fix: the extension is marked, but no payment check and no deadline exist.
+    foreach (['queues' => 'portal_payload', 'shared_transactions' => 'payload'] as $table => $column) foreach (DB::table($table)->get() as $row) if (SampleData::isId($row->id)) {
+        $p = $table === 'queues' ? QueueData::read($row->$column) : json_decode(Crypt::decryptString($row->$column), true);
+        if (empty($p['requirementChecks'])) continue;
+        $p['requirementChecks'] = array_values(array_filter($p['requirementChecks'], fn ($c) => ($c['requirement'] ?? null) !== QueueData::PAYMENT_REQUIREMENT));
+        DB::table($table)->where('id', $row->id)->update([$column => $table === 'queues' ? QueueData::write($p) : Crypt::encryptString(json_encode($p))]);
+    }
+    DB::table('personnel_assignments')->get()->each(fn ($r) => SampleData::isId($r->id) ? DB::table('personnel_assignments')->where('id', $r->id)->delete() : null);
+    expect(sampleAssignmentRows())->toBe(0);
+
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('72 original deadlines established')->and(sampleAssignmentRows())->toBe(72);
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('0 original deadlines established');
+});
+
 it('gives no ARTA timing without verified Charter data, then applies it once the Charter is verified', function () {
     artaDemoConfig(); setDocumentOutput('physical');
     [, $out] = sampleRun('insert');
@@ -739,4 +771,31 @@ it('reports sample records that staff assigned or acted on without failing, and 
         ->and($after['requestStatusHistory'])->toBe($t['requestStatusHistory'])->and($after)->not->toHaveKey('documentIssuedAt')
         ->and($after['artaSnapshot']['classification'])->toBe('Simple')
         ->and(DB::table('personnel_assignments')->where('id', $t['assignmentKey'])->value('staff_id'))->toBe('admin');
+});
+
+it('waits for an ARTA calendar that covers the visit dates, then fits issuance within short standards', function () {
+    artaDemoConfig(); setDocumentOutput('physical'); verifySampleArta();
+    foreach (DB::table('service_catalog')->get() as $row) {
+        $p = json_decode($row->payload, true);
+        $p['arta'] = array_merge($p['arta'], ['processingTime' => 15, 'processingUnit' => 'Minutes', 'processingDuration' => ['workingDays' => 0, 'hours' => 0, 'minutes' => 15]]);
+        DB::table('service_catalog')->where('key', $row->key)->update(['payload' => json_encode($p)]);
+    }
+    $calendarFrom = function (string $date) { $c = json_decode(DB::table('office_calendar')->where('id', 1)->value('payload'), true); $c['artaCalendars'][0]['effectiveDate'] = $date; DB::table('office_calendar')->where('id', 1)->update(['payload' => json_encode($c)]); };
+    $calendarFrom('2026-12-13');
+    [, $out] = sampleRun('insert');
+    expect($out)->toContain('0 original deadlines established')->and($out)->toContain('no ARTA deadline yet');
+
+    // The calendar is corrected to cover the visit dates: the next deploy's extend establishes every deadline.
+    $calendarFrom('2026-11-01');
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('72 original deadlines established')->and($out)->toContain('issuance times fitted');
+    $c = $this->getJson('/api/arta-dashboard', superHeaders())->assertOk()->json('counts');
+    expect($c['review_required'])->toBe(0)->and($c['completed_within_deadline'] + $c['completed_beyond_deadline'])->toBe(72)
+        ->and($c['completed_within_deadline'])->toBeGreaterThan(55)->and($c['completed_beyond_deadline'])->toBeGreaterThan(0);
+    foreach (DB::table('shared_transactions')->get() as $row) if (SampleData::isId($row->id)) {
+        $t = json_decode(Crypt::decryptString($row->payload), true);
+        if (!empty($t['documentReleasedAt'])) expect(CarbonImmutable::parse($t['documentIssuedAt'])->lte(CarbonImmutable::parse($t['documentReleasedAt'])))->toBeTrue();
+    }
+    [, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($out)->toContain('Nothing was changed');
 });
