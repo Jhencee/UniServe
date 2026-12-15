@@ -215,6 +215,21 @@ final class ArtaCountingPolicy
     }
 
     /** Return the calculation profile only when its activation scope is valid. */
+    /**
+     * The single receipt-day convention used for every working-day period (deadline, statutory cap comparison).
+     * RA 11032 §9(b)(1) and IRR Rule VII §3(a) count working days "from the date the request or complete application
+     * was received" but do not say whether that date is day one. IRR Rule I §4(ooo) defines a working day only as a day
+     * on which personnel are required to work. The convention is therefore taken from the captured, versioned policy:
+     * office-operational and local-testing policies exclude the receipt date; an officially confirmed version may include it.
+     * Elapsed processing time is always measured from the actual receipt instant, because §4(j) defines processing time
+     * as the time the office actually consumed; this convention only places the deadline.
+     */
+    public static function excludesReceiptDate(array $profile, bool $countReceiptDateOverride = false): bool
+    {
+        if (($profile['assessmentScope'] ?? null) === 'operational') return true;
+        return ($profile['receiptDayRule'] ?? null) === 'exclude_receipt_date' && !$countReceiptDateOverride;
+    }
+
     public static function calculationProfile(array $policy, bool $allowLocalMock, int $legacyCalculationVersion = 1): ?array
     {
         if (($policy['version'] ?? null) === self::LOCAL_TEST_VERSION) {

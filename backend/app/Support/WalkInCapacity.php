@@ -3,7 +3,8 @@ namespace App\Support;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Cache,Schema};
 class WalkInCapacity {
- public static function status():array {
+ /** @param string|null $exceptQueueId a same-day visit being re-queued, which already holds a place */
+ public static function status(?string $exceptQueueId=null):array {
   QueueDayClosure::run();
   $now=CarbonImmutable::now('Asia/Manila');$day=$now->toDateString();$calendar=OfficeCalendar::get();$ranges=OfficeCalendar::intervals($day,$calendar);$office=OfficeCalendar::status($now,$calendar);
   $settings=Schema::hasTable('shared_system_settings')?json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload'),true):[];
@@ -15,6 +16,9 @@ class WalkInCapacity {
   $override=(bool)Cache::get('walk-in-override:'.$day,false);
   $cutoff=$ranges?CarbonImmutable::parse($day.' '.end($ranges)[1],'Asia/Manila')->subMinutes($lead):null;
   $manual+=['override'=>$override,'officeOpen'=>$office['open'],'cutoff'=>$cutoff?->format('g:i A'),'officeMessage'=>$office['reason']];
+  // Daily intake limit (independent of the time-based cutoff); an extra-intake override does not raise it.
+  $daily=DailyCapacity::walkIn($day,is_array($settings)?$settings:[],$exceptQueueId);
+  $manual+=['dailyLimit'=>$daily['limit'],'registeredToday'=>$daily['registered'],'remainingToday'=>$daily['remaining'],'dailyLimitReached'=>$daily['full']];
   if(!$ranges||!$office['open']||($settings['maintenanceMode']??false))return $manual+['accepting'=>false,'message'=>($settings['maintenanceMode']??false)?'New visits are unavailable during maintenance.':$office['reason']];
   $closing=CarbonImmutable::parse($day.' '.end($ranges)[1],'Asia/Manila');$cutoff=$closing->subMinutes($lead);
   $samples=[];$active=[];
@@ -26,7 +30,8 @@ class WalkInCapacity {
   $positions=[];$estimates=[];foreach($waiting as $position=>$q){$positions[$q['id']]=$position;$estimates[$q['id']]=(int)ceil(($inProgress+$position*$average)/$staff);}
   $available=0;foreach($ranges as [$start,$end]){$from=max($now->timestamp,CarbonImmutable::parse($day.' '.$start,'Asia/Manila')->timestamp);$to=CarbonImmutable::parse($day.' '.$end,'Asia/Manila')->timestamp;$available+=max(0,($to-$from)/60);}
   $latched='walk-in-cutoff:'.$day;if(($work+$average)/$staff+$buffer>$available)Cache::put($latched,true,$closing->addMinute());
-  $override=Cache::get('walk-in-override:'.$day,false);$accepting=!$manualClosed&&($override||($now->lessThan($cutoff)&&!Cache::get($latched,false)));
-  return $manual+['accepting'=>$accepting,'message'=>$accepting?'Walk-ins are available.':'Walk-in intake is closed for today. Book an appointment or return on the next opening day.','cutoff'=>$cutoff->format('g:i A'),'estimatedMinutes'=>(int)ceil($work/$staff),'peopleAhead'=>$positions,'sampleCount'=>count($samples),'estimateBasis'=>count($samples)>=5?'Recent service durations':'Initial 10-minute service estimate','waitEstimates'=>$estimates,'override'=>(bool)$override];
+  $override=Cache::get('walk-in-override:'.$day,false);$accepting=!$manualClosed&&!$daily['full']&&($override||($now->lessThan($cutoff)&&!Cache::get($latched,false)));
+  $message=$accepting?'Walk-ins are available.':($daily['full']?DailyCapacity::walkInFullMessage($daily):'Walk-in intake is closed for today. Book an appointment or return on the next opening day.');
+  return $manual+['accepting'=>$accepting,'message'=>$message,'cutoff'=>$cutoff->format('g:i A'),'estimatedMinutes'=>(int)ceil($work/$staff),'peopleAhead'=>$positions,'sampleCount'=>count($samples),'estimateBasis'=>count($samples)>=5?'Recent service durations':'Initial 10-minute service estimate','waitEstimates'=>$estimates,'override'=>(bool)$override];
  }
 }

@@ -33,6 +33,18 @@ final class StaffSessions
         }
     }
 
+    /** Invalidate a session for good: the token is revoked and its server-side session record removed. */
+    public static function end(string $token, object $user): void
+    {
+        $key=hash('sha256',$token);
+        Cache::put('revoked-token:'.$key,true,86400);
+        Cache::forget('staff-session:'.$key);
+        Cache::forget('staff-confirmed:'.$key);
+        $sessions=Cache::get('staff-sessions:'.$user->id,[]);
+        unset($sessions[$key]);
+        Cache::put('staff-sessions:'.$user->id,array_filter($sessions,fn($s)=>$s['expires']>now()->timestamp),3700);
+    }
+
     public static function isActive(string $key, string $userId): bool
     {
         if ($key === '' || Cache::get('revoked-token:'.$key)) return false;

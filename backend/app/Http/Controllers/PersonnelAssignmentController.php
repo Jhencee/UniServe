@@ -50,7 +50,8 @@ class PersonnelAssignmentController extends Controller {
  }
  private function present(array $s,?object $assignment): array {
   $snapshot=$s['snapshot'];
-  return ['key'=>$s['key'],'kind'=>$s['kind'],'id'=>$s['id'],'reference'=>$s['reference'],'service'=>$s['service'],'serviceKey'=>$s['serviceKey'],'source'=>$s['source'],'status'=>$s['status'],'transactionStatus'=>$s['transactionStatus'],'artaSnapshot'=>is_array($snapshot)&&($snapshot['serviceKey']??null)===$s['serviceKey']?$snapshot:null,'assignedId'=>$assignment?->staff_id,'assignedName'=>$assignment?->staff_name,'revision'=>$assignment?->revision??0,'history'=>$assignment?json_decode($assignment->history,true):[],'confidential'=>ServicePrivacy::confidential($s['serviceKey']),'active'=>$this->operationallyActive($s)];
+  return ['key'=>$s['key'],'kind'=>$s['kind'],'id'=>$s['id'],'reference'=>$s['reference'],'service'=>$s['service'],'serviceKey'=>$s['serviceKey'],'source'=>$s['source'],'status'=>$s['status'],'transactionStatus'=>$s['transactionStatus'],'artaSnapshot'=>is_array($snapshot)&&($snapshot['serviceKey']??null)===$s['serviceKey']?$snapshot:null,'assignedId'=>$assignment?->staff_id,'assignedName'=>$assignment?->staff_name,'revision'=>$assignment?->revision??0,'history'=>$assignment?json_decode($assignment->history,true):[],'confidential'=>ServicePrivacy::confidential($s['serviceKey']),'active'=>$this->operationallyActive($s),
+   'assignedRole'=>$assignment?->staff_id?($assignment->staff_role??'ADMIN'):null,'assignmentStatus'=>$assignment?->staff_id?($assignment->assignment_status??'Assigned'):'Unassigned'];
  }
  private function evidenceSubject(object $actor,string $kind,string $id,bool $lock=false,bool $trustedEvent=false): array {
   abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload') && \Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision'),503,'Receipt evidence storage is not available.');
@@ -128,9 +129,11 @@ class PersonnelAssignmentController extends Controller {
   return $received?['kind'=>'requirements','eventAt'=>$received,'source'=>'derived','checks'=>$checks,'attachments'=>$files]:[];
  }
  private function timing(array $s,array &$payload,int $revision): array {
-  $data=$s['data'];$service=$s['snapshot'];$stored=$payload['originalDeadline']??null;$terminal=$this->terminalEvent($data);
+  $data=$s['data'];$service=$s['snapshot'];$stored=$payload['originalDeadline']??null;$terminal=$this->subjectTerminalEvent($s);
   if($terminal&&empty($terminal['at']))return ['status'=>'review_required','reason'=>'The terminal transaction timestamp is unavailable; timing cannot be frozen reliably.','originalDeadline'=>$stored['result']['deadline']??null,'correctedDeadline'=>null,'extendedDeadline'=>null,'completedAt'=>null,'terminalAt'=>null,'terminalStatus'=>$terminal['status'],'timingStopped'=>true];
-  $observedAt=$terminal['at']??($data['serviceFulfilledAt']??null);
+  // RA 11032 §4(j): processing time runs until issuance of the document approving or disapproving the request.
+  // A client's later collection (serviceFulfilledAt) is release, recorded separately; it does not extend processing time.
+  $observedAt=$terminal['at']??($this->processingEnd($this->endData($s))['at']??null);
   if($stored){
    $originalInput=$stored['input'];$originalInput['legacyDeadlineEstablished']=($stored['result']['status']??null)==='calculated';$originalInput['asOf']=now()->toIso8601String();$originalInput['completedAt']=$observedAt;
    $originalLive=\App\Support\ArtaDeadlineCalculator::calculate($originalInput);
@@ -141,6 +144,11 @@ class PersonnelAssignmentController extends Controller {
    $review=(int)($baseline['evidenceRevision']??-1)!==$revision||(int)($data['transferRevision']??0)!==(int)($stored['transferRevision']??0)||($live['status']??null)!=='calculated'||($live['deadline']??null)!==($baseline['result']['deadline']??null)||!empty($payload['deadlineRequest']);
    if(($baseline['evidence']['requirements']['source']??null)==='derived'&&$this->derivedRequirements($s)!==$baseline['evidence']['requirements'])$review=true;
    if(($baseline['evidence']['payment']['source']??null)==='derived'&&$this->derivedPayment($s)!==$baseline['evidence']['payment'])$review=true;
+   // After the deadline is saved, an earlier server-recorded receipt than the manual time it used is never applied
+   // silently: the deadline stays as saved and the transaction needs a reviewed correction.
+   $reviewReason=null;
+   foreach(['requirements'=>'requirementsReceivedAt','payment'=>'paymentReceivedAt'] as $kind=>$field)
+    if(($baseline['evidence'][$kind]['source']??null)!=='derived'&&($baseline['evidence'][$kind]['kind']??null)===$kind){$derived=$kind==='payment'?$this->derivedPayment($s):$this->derivedRequirements($s);if($this->recordedEarlier($derived['eventAt']??null,$baseline['input'][$field]??null)){$review=true;$reviewReason='The office records show an earlier receipt than the manual time used for this deadline. Report it for a reviewed correction.';}}
    $suspensionDeadline=null;$suspended=null;$suspensionHistory=$payload['suspensionHistory']??[];$policy=$input['policy']??[];
     if($suspensionHistory&&($policy['suspensionRule']??null)==='qualifying_statutory_intervals_only'){
     $suspendedInput=$input;$suspendedInput['suspensionIntervals']=array_map(fn($entry)=>['startAt'=>$entry['startAt']??null,'endAt'=>$entry['endAt']??null],$suspensionHistory);
@@ -157,7 +165,7 @@ class PersonnelAssignmentController extends Controller {
     if(($extendedLive['status']??null)!=='calculated')$review=true;else $live=array_merge($live,$extendedLive);
    }
    $countingScope=$live['countingPolicyScope']??$stored['result']['countingPolicyScope']??null;
-   return ['status'=>$review?'review_required':'calculated','reason'=>$review?'The transaction evidence or calculation needs review.':null,'originalDeadline'=>$stored['result']['deadline']??null,'prescribedDeadlineStatus'=>'calculated','correctedDeadline'=>$current['result']['deadline']??null,'suspensionAdjustedDeadline'=>$suspensionDeadline,'extendedDeadline'=>$extended,'applicableDeadline'=>$extended??$suspensionDeadline??($current['result']['deadline']??$stored['result']['deadline']??null),'originalOverdue'=>$originalLive['overdue']??null,'originalOverdueWorkingSeconds'=>$originalLive['overdueWorkingSeconds']??null,'statutoryLimitAssessment'=>$live['statutoryLimitAssessment']??$stored['result']['statutoryLimitAssessment']??null,'countingPolicyScope'=>$countingScope,'deadlineBasis'=>$countingScope==='operational'?'office_operational_policy':null,'processingStart'=>$live['processingStart']??$stored['result']['processingStart']??null,'classification'=>$stored['input']['service']['classification']??null,'processingTime'=>$stored['input']['service']['processingTime']??null,'processingUnit'=>$stored['input']['service']['processingUnit']??null,'processingDuration'=>$stored['input']['service']['processingDuration']??null,'completedAt'=>$terminal?null:($data['serviceFulfilledAt']??null),'terminalAt'=>$terminal['at']??null,'terminalStatus'=>$terminal['status']??null,'timingStopped'=>(bool)$terminal,'elapsedWorkingSeconds'=>$live['elapsedWorkingSeconds']??null,'remainingWorkingSeconds'=>$live['remainingWorkingSeconds']??null,'overdueWorkingSeconds'=>$live['overdueWorkingSeconds']??null,'overdue'=>$live['overdue']??null];
+   return ['status'=>$review?'review_required':'calculated','reason'=>$review?($reviewReason??'The transaction evidence or calculation needs review.'):null,'originalDeadline'=>$stored['result']['deadline']??null,'prescribedDeadlineStatus'=>'calculated','correctedDeadline'=>$current['result']['deadline']??null,'suspensionAdjustedDeadline'=>$suspensionDeadline,'extendedDeadline'=>$extended,'applicableDeadline'=>$extended??$suspensionDeadline??($current['result']['deadline']??$stored['result']['deadline']??null),'originalOverdue'=>$originalLive['overdue']??null,'originalOverdueWorkingSeconds'=>$originalLive['overdueWorkingSeconds']??null,'statutoryLimitAssessment'=>$live['statutoryLimitAssessment']??$stored['result']['statutoryLimitAssessment']??null,'countingPolicyScope'=>$countingScope,'deadlineBasis'=>$countingScope==='operational'?'office_operational_policy':null,'processingStart'=>$live['processingStart']??$stored['result']['processingStart']??null,'classification'=>$stored['input']['service']['classification']??null,'processingTime'=>$stored['input']['service']['processingTime']??null,'processingUnit'=>$stored['input']['service']['processingUnit']??null,'processingDuration'=>$stored['input']['service']['processingDuration']??null,'completedAt'=>$terminal?null:$observedAt,'terminalAt'=>$terminal['at']??null,'terminalStatus'=>$terminal['status']??null,'timingStopped'=>(bool)$terminal,'elapsedWorkingSeconds'=>$live['elapsedWorkingSeconds']??null,'remainingWorkingSeconds'=>$live['remainingWorkingSeconds']??null,'overdueWorkingSeconds'=>$live['overdueWorkingSeconds']??null,'overdue'=>$live['overdue']??null];
   }
   if((int)($data['transferRevision']??0)>0)return ['status'=>'review_required','reason'=>'Transfer processing rules require confirmation.'];
   if(!is_array($service)||($service['serviceKey']??null)!==$s['serviceKey'])return ['status'=>'unavailable','reason'=>'Service configuration is unverified.'];
@@ -176,18 +184,92 @@ class PersonnelAssignmentController extends Controller {
   }
   if(empty($events['requirements']['eventAt'])&&!$this->hasNoDocumentaryRequirements($data,$s['serviceKey']))$events['requirements']=$this->derivedRequirements($s);
   if(empty($events['payment']['eventAt'])&&($payment=$this->derivedPayment($s)))$events['payment']=$payment;
+  // Revalidated when the original deadline is first calculated: a manual entry never stands in place of an earlier
+  // receipt the server recorded itself (for example an upload accepted again after a correction request).
+  $superseded=[];foreach(['requirements'=>$this->derivedRequirements($s),'payment'=>$this->derivedPayment($s)] as $kind=>$derived)
+   if(($events[$kind]['source']??null)!=='derived'&&($events[$kind]['kind']??null)===$kind&&$this->recordedEarlier($derived['eventAt']??null,$events[$kind]['eventAt']??null)){$superseded[$kind]=$events[$kind];$events[$kind]=$derived;}
   if(empty($events['requirements']['eventAt']))return ['status'=>'unavailable','reason'=>$this->hasNoDocumentaryRequirements($data,$s['serviceKey'])?'An explicit service acceptance event is required because no documents are listed.':'Complete requirements receipt evidence is unavailable.'];
   $input=['service'=>$service,'policy'=>$service['countingPolicy']??null,'evidenceStatus'=>'verified','requirementsReceivedAt'=>$events['requirements']['eventAt'],'paymentReceivedAt'=>$events['payment']['eventAt']??null,'calendarVersions'=>$service['calendarVersions']??[],'deadlineCalculationVersion'=>(int)($service['deadlineCalculationVersion']??$service['countingPolicy']['deadlineCalculationVersion']??2),'asOf'=>now()->toIso8601String(),'completedAt'=>$observedAt];
   $result=\App\Support\ArtaDeadlineCalculator::calculate($input);
   if(($result['status']??null)!=='calculated')return $result;
-  $payload['originalDeadline']=['input'=>$input,'result'=>$result,'evidence'=>$events,'requirementsSnapshot'=>$requirements,'evidenceRevision'=>$revision,'transferRevision'=>0,'establishedAt'=>now()->toIso8601String()];
+  $payload['originalDeadline']=['input'=>$input,'result'=>$result,'evidence'=>$events,'requirementsSnapshot'=>$requirements,'evidenceRevision'=>$revision,'transferRevision'=>0,'establishedAt'=>now()->toIso8601String()]+($superseded?['supersededManualEvidence'=>$superseded]:[]);
   return ['status'=>'calculated','reason'=>null,'originalDeadline'=>$result['deadline'],'prescribedDeadlineStatus'=>$result['prescribedDeadlineStatus']??'calculated','statutoryLimitAssessment'=>$result['statutoryLimitAssessment']??null,'countingPolicyScope'=>$result['countingPolicyScope']??null,'deadlineBasis'=>($result['countingPolicyScope']??null)==='operational'?'office_operational_policy':null,'processingStart'=>$result['processingStart'],'classification'=>$service['classification'],'processingTime'=>$service['processingTime'],'processingUnit'=>$service['processingUnit'],'processingDuration'=>$service['processingDuration']??null,'completedAt'=>$terminal?null:$result['completedAt'],'terminalAt'=>$terminal['at']??null,'terminalStatus'=>$terminal['status']??null,'timingStopped'=>(bool)$terminal,'elapsedWorkingSeconds'=>$result['elapsedWorkingSeconds'],'remainingWorkingSeconds'=>$result['remainingWorkingSeconds'],'overdueWorkingSeconds'=>$result['overdueWorkingSeconds'],'overdue'=>$result['overdue']];
+ }
+ /** Disapproval or cancellation of a subject. The service record is authoritative when it exists (the staff request-status action writes its history there); the visit copy is the fallback. */
+ private function subjectTerminalEvent(array $s): ?array {
+  $record=$this->endData($s);$fromRecord=$record!==$s['data']?$this->terminalEvent($record):null;
+  return ($fromRecord&&$fromRecord['at'])?$fromRecord:($this->terminalEvent($s['data'])??$fromRecord);
  }
  private function terminalEvent(array $data): ?array {
   $status=$data['requestStatus']??null;if(!in_array($status,['Cancelled','Declined','Disapproved'],true))return null;
-  $at=null;$history=$data['requestStatusHistory']??[];
-  if(is_array($history))foreach(array_reverse($history) as $event)if(is_array($event)&&in_array($event['to']??null,['Cancelled','Declined','Disapproved'],true)){if(($event['to']??null)===$status){$candidate=$event['at']??null;if(is_string($candidate)&&$candidate!=='')try{$parsed=\Carbon\CarbonImmutable::parse($candidate);if(!$parsed->isFuture())$at=$parsed->toIso8601String();}catch(\Throwable){} }break;}
-  return ['status'=>$status,'at'=>$at];
+  $at=null;$entry=null;$history=$data['requestStatusHistory']??[];
+  if(is_array($history))foreach(array_reverse($history) as $event)if(is_array($event)&&in_array($event['to']??null,['Cancelled','Declined','Disapproved'],true)){if(($event['to']??null)===$status){$entry=$event;$candidate=$event['at']??null;if(is_string($candidate)&&$candidate!=='')try{$parsed=\Carbon\CarbonImmutable::parse($candidate);if(!$parsed->isFuture())$at=$parsed->toIso8601String();}catch(\Throwable){} }break;}
+  $kind=$status==='Cancelled'?'cancelled':'disapproved';
+  return ['status'=>$status,'at'=>$at,'kind'=>$kind,'reason'=>$kind==='disapproved'?(string)($entry['reason']??$data['requestStatusReason']??''):null,'by'=>$kind==='disapproved'?($entry['by']??null):null,'supervisorApproval'=>$kind==='disapproved'&&is_array($entry['supervisorApproval']??null)?$entry['supervisorApproval']:null];
+ }
+ /**
+  * The event that ends ARTA processing time (RA 11032 §4(j): issuance of the document approving or disapproving the
+  * request). Disapproval and cancellation are handled by terminalEvent(). Read only from server-recorded events:
+  *  - physical document: documentIssuedAt, recorded once by the issuance action (marking Ready is only preparation);
+  *  - soft copy: digitalDeliverySentAt, set when the email was actually sent (never approval or the Ready mark);
+  *  - service set to produce no document: the final written approval (an approval later reopened does not count);
+  *  - anything else: the recorded service completion, with no backdating.
+  * A missing issuance or sending time is never invented: the end stays empty and the transaction needs review.
+  * Release to the client (documentReleasedAt, or serviceFulfilledAt) is a separate, later event.
+  */
+ private function processingEnd(array $data): array {
+  $history=is_array($data['requestStatusHistory']??null)?$data['requestStatusHistory']:[];
+  $fulfilled=$this->recordedInstant($data['serviceFulfilledAt']??null);
+  $result=['at'=>null,'event'=>null,'route'=>null,'decisionAt'=>$this->finalStatusEvent($history,['Approved']),'documentReadyAt'=>null,'documentIssuedAt'=>null,'releasedAt'=>$this->recordedInstant($data['documentReleasedAt']??null)??$fulfilled,'missing'=>null];
+  $result['endEventConfirmed']=true;$result['endEventNote']=null;$result['issuanceSource']=null;
+  $issued=$this->recordedInstant($data['documentIssuedAt']??null);
+  if(!empty($data['pickupStatus'])||$issued){
+   // A document is produced. Its preparation moves the request to In Progress after approval, which is not a reopening.
+   $result['decisionAt']=$this->finalStatusEvent($history,['Approved'],false);
+   $result['documentReadyAt']=$this->recordedInstant($data['documentReadyAt']??null)??$this->finalStatusEvent($history,['For Release','Ready for Release'],false);
+   // A recorded official issuance of the signed document ends processing even if the visitor later asks for a soft copy.
+   if(!$issued&&($data['deliveryFormat']??null)==='digital'){
+    $sent=$this->recordedInstant($data['digitalDeliverySentAt']??null);
+    return array_merge($result,['at'=>$sent,'event'=>$sent?'document_sent':null,'route'=>'digital','documentIssuedAt'=>$sent,'missing'=>$sent?null:'The soft-copy sending time is not recorded.']);
+   }
+   // Marking a document Ready is preparation, not issuance: only the recorded official issuance stops the clock.
+   return array_merge($result,['at'=>$issued,'event'=>$issued?'document_issued':null,'route'=>'physical','documentIssuedAt'=>$issued,'issuanceSource'=>$issued?(in_array($data['documentIssuanceSource']??null,['recorded_at_issuance','historical_reconciliation'],true)?$data['documentIssuanceSource']:'recorded_at_issuance'):null,'missing'=>$issued?null:'The official issuance of the signed document is not recorded.']);
+  }
+  if(\App\Support\DocumentOutput::of($data)==='none'){
+   if($result['decisionAt'])return array_merge($result,['at'=>$result['decisionAt'],'event'=>'approved','route'=>'no_document']);
+   return array_merge($result,['at'=>$fulfilled,'event'=>$fulfilled?'service_fulfilled':null,'route'=>'no_document','endEventConfirmed'=>false,'endEventNote'=>'No written final decision is recorded. The recorded service completion is shown for reference only.']);
+  }
+  return array_merge($result,['at'=>$fulfilled,'event'=>$fulfilled?'service_fulfilled':null,'route'=>'service_completion','endEventConfirmed'=>false,'endEventNote'=>'The service\'s official output is not confirmed in its settings, so the legal completion event cannot be determined. The recorded service completion is shown for reference only.']);
+ }
+ private function recordedEarlier(?string $candidate,?string $than): bool {
+  if(!$candidate||!$than)return false;
+  try{return \Carbon\CarbonImmutable::parse($candidate)->lessThan(\Carbon\CarbonImmutable::parse($than));}catch(\Throwable){return false;}
+ }
+ private const REOPENED_STATUSES=['Pending','Under Review','Awaiting Compliance','Awaiting Requirements','In Progress'];
+ private function recordedInstant(mixed $value): ?string {
+  if(!is_string($value)||$value==='')return null;
+  try{$parsed=\Carbon\CarbonImmutable::parse($value);}catch(\Throwable){return null;}
+  return $parsed->isFuture()?null:$parsed->toIso8601String();
+ }
+ /** The latest move to one of $statuses; with $reopenable, a later move back to processing cancels it. */
+ private function finalStatusEvent(array $history,array $statuses,bool $reopenable=true): ?string {
+  $at=null;
+  foreach($history as $event){
+   if(!is_array($event))continue;$to=$event['to']??null;
+   if(in_array($to,$statuses,true)){if($time=$this->recordedInstant($event['at']??null))$at=$time;}
+   elseif($reopenable&&in_array($to,self::REOPENED_STATUSES,true))$at=null;
+  }
+  return $at;
+ }
+ private ?array $recordDataByQueue=null;
+ /** Document and delivery events live on the service record once it exists: every view of a transaction reads them there. */
+ private function endData(array $s): array {
+  if($s['kind']==='transaction')return $s['data'];
+  $queueId=$s['kind']==='queue'?$s['id']:($s['row']->queue_id??null);
+  if(!$queueId)return $s['data'];
+  if($this->recordDataByQueue!==null)$record=$this->recordDataByQueue[$queueId]??null;
+  else{$row=DB::table('shared_transactions')->where('queue_id',$queueId)->orderBy('created_at')->first();$record=$row?json_decode(Crypt::decryptString($row->payload),true):null;}
+  return is_array($record)&&($record['assignmentKey']??$s['key'])===$s['key']?$record:$s['data'];
  }
  /** Eligibility shared by the ARTA action endpoints, their read responses and the monitor. */
  private function actionEligibility(array $s,array $payload,array $timing): array {
@@ -230,7 +312,8 @@ class PersonnelAssignmentController extends Controller {
  private function extensionRequestBlock(array $s,array $payload,array $timing): ?string {
   if(!isset($payload['originalDeadline']))return 'An established original deadline is required.';
   if(!empty($timing['timingStopped'])||in_array($timing['terminalStatus']??null,['Cancelled','Declined','Disapproved'],true)||in_array($s['transactionStatus']??null,['Cancelled','Declined','Disapproved'],true)||in_array($s['status']??null,['Cancelled','Declined'],true))return 'Extensions are unavailable after transaction cancellation or disapproval.';
-  if(($timing['status']??null)!=='calculated'||!empty($timing['completedAt']))return 'The transaction requires review.';
+  if(!empty($timing['completedAt']))return 'Processing time has already ended for this transaction, so an extension no longer applies.';
+  if(($timing['status']??null)!=='calculated')return 'The transaction requires review.';
   if(!empty($payload['extensionRequest']))return 'An extension request is already pending.';
   foreach($payload['extensionHistory']??[] as $prior)if(($prior['decision']??null)==='approve')return 'The permitted extension has already been approved.';
   $original=$payload['originalDeadline'];
@@ -271,7 +354,8 @@ class PersonnelAssignmentController extends Controller {
  private function activeExtensionTiming(array $s,object $row,array &$payload): array {
   $timing=$this->subjectTiming($s,$payload,(int)$row->receipt_evidence_revision);
   $this->assertExtensionTimingActive($s,$timing);
-  abort_unless(($timing['status']??null)==='calculated'&&empty($timing['completedAt']),409,'The transaction requires review.');
+  abort_if(!empty($timing['completedAt']),409,'Processing time has already ended for this transaction, so an extension no longer applies.');
+  abort_unless(($timing['status']??null)==='calculated',409,'The transaction requires review.');
   return $timing;
  }
  public function transactionTiming(Request $r,string $kind,string $id,bool $trustedEvent=false){
@@ -314,13 +398,64 @@ class PersonnelAssignmentController extends Controller {
    if(!is_array($timing['statutoryLimitAssessment']??null))$timing['statutoryLimitAssessment']=\App\Support\ArtaReadiness::statutoryAssessmentForService($s['snapshot']['classification']??null,$timing['processingDuration']);
   }
   if(($s['transactionStatus']??null)==='Completed'&&empty($s['data']['serviceFulfilledAt'])){$timing['status']='review_required';$timing['reason']='The transaction is completed but its service fulfillment time is unavailable.';}
+  // Processing completion, document issuance and release to the client are separate recorded events.
+  $end=$this->processingEnd($this->endData($s));$terminal=$this->subjectTerminalEvent($s);
+  $timing['processingEndEvent']=$terminal?($terminal['at']?($terminal['kind']==='cancelled'?'cancelled':'written_disapproval'):null):($end['event']??null);
+  if($terminal&&$terminal['kind']==='disapproved')$timing['disapproval']=['at'=>$terminal['at'],'reason'=>$terminal['reason'],'by'=>$terminal['by'],'supervisorApproval'=>$terminal['supervisorApproval']];
+  $timing['endEventConfirmed']=$terminal?true:$end['endEventConfirmed'];$timing['endEventNote']=$terminal?null:$end['endEventNote'];
+  $timing['processingRoute']=$terminal?null:$end['route'];
+  foreach(['decisionAt','documentReadyAt','documentIssuedAt','releasedAt','issuanceSource'] as $field)$timing[$field]=$end[$field];
+  $closed=in_array($s['transactionStatus']??null,['Completed'],true);
+  if(!$terminal&&$closed&&$end['missing']&&($timing['status']??null)==='calculated'){$timing['status']='review_required';$timing['reason']=$end['missing'];}
+  // Issued but not yet released: ARTA processing has ended while the operational status is still open.
+  $timing['awaitingRelease']=!$terminal&&!empty($timing['completedAt'])&&!$closed;
+  $timing['automaticApproval']=$this->automaticApprovalAssessment($s,$timing,$terminal);
+  // A prepared or released physical document without a recorded issuance stays under review. A Super Admin may
+  // reconcile the actual historical issuance from documentary evidence; nothing is inferred from Ready or release times.
+  if(!$terminal&&($end['route']??null)==='physical'&&empty($end['documentIssuedAt'])){
+   $endData=$this->endData($s);
+   if(in_array($endData['pickupStatus']??null,['Ready','Claimed'],true)&&($endData['deliveryFormat']??null)!=='digital'){
+    $recordId=$s['kind']==='transaction'?$s['id']:DB::table('shared_transactions')->where('queue_id',$s['kind']==='queue'?$s['id']:($s['row']->queue_id??''))->orderBy('created_at')->value('id');
+    if($recordId)$timing['issuanceReconciliation']=['available'=>true,'recordId'=>(string)$recordId,'released'=>($endData['pickupStatus']??null)==='Claimed'];
+   }
+  }
   return $timing;
+ }
+ /**
+  * Eligibility assessment only. Under RA 11032 §10 and IRR Rule VIII §1(a), an original application for a license,
+  * clearance, permit, certification or authorization is deemed approved by operation of law when the office fails to
+  * approve or disapprove it within the prescribed time, all required documents were submitted and all fees paid. Under
+  * Rule VIII §4, upon the applicant's complaint with the acknowledgement and official receipts, ARTA verifies, issues
+  * a declaration of completeness and orders issuance. UniServe neither grants nor declares that approval: it reports
+  * whether a lapsed request appears to meet the conditions, using only coverage validated by the OSS/legal authority.
+  */
+ private function automaticApprovalAssessment(array $s,array $timing,?array $terminal): array {
+  $basis='RA 11032 §10; IRR Rule VIII §§1(a), 4';
+  $note='System eligibility assessment only. Any automatic approval arises under RA 11032 §10 and is declared by ARTA under IRR Rule VIII §4; UniServe does not grant or declare it.';
+  $out=static fn(string $status,string $reason)=>['status'=>$status,'reason'=>$reason,'basis'=>$basis,'note'=>$note];
+  if($terminal)return $out('not_applicable','The office acted on the request (written disapproval) or the request was cancelled.');
+  if(($timing['status']??null)!=='calculated'||!array_key_exists('overdue',$timing))return $out('not_assessed','No verified processing deadline is available.');
+  if(!$timing['overdue'])return $out('not_applicable','The office acted, or can still act, within the prescribed processing time.');
+  $coverage=is_array($s['snapshot']['automaticApprovalCoverage']??null)?$s['snapshot']['automaticApprovalCoverage']:null;
+  if(($coverage['status']??null)==='not_covered')return $out('overdue_not_covered','Overdue. The validated coverage determination states this service is not an original application for a license, clearance, permit, certification or authorization.');
+  if(($coverage['status']??null)!=='covered_original_application')return $out('overdue_undetermined','Overdue. Section 10 coverage of this service has not been validated by the OSS/legal authority, so eligibility cannot be assessed.');
+  // A calculated deadline exists only after verified complete requirements and, when required, verified payment.
+  return $out('potentially_eligible','Overdue, and the conditions in Rule VIII §1(a) appear to be met: validated coverage ('.($coverage['category']??'covered').'), complete requirements and any required fees received, and no decision within the prescribed time. Only ARTA can verify and declare it, upon the applicant\'s complaint.');
  }
  /** Return only a verified deadline for an already authorized applicant record. */
  public function applicantProcessingDeadline(string $kind,string $id): array {
   if(!in_array($kind,['appointment','queue'],true)
    || !\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload')
    || !\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision')) return ['status'=>'unavailable'];
+  // A document-pickup visit has no processing of its own: show the original transaction's timing (same engine).
+  if($kind==='queue'){
+   $pickupRow=DB::table('queues')->where('id',$id)->first(['portal_payload']);
+   $pickupData=$pickupRow&&$pickupRow->portal_payload?QueueData::read($pickupRow->portal_payload):[];
+   if(!empty($pickupData['pickupTransactionId'])){
+    $original=DB::table('shared_transactions')->where('id',$pickupData['pickupTransactionId'])->first(['queue_id']);
+    return $original&&$original->queue_id&&$original->queue_id!==$id?$this->applicantProcessingDeadline('queue',$original->queue_id):['status'=>'unavailable','prescribedDeadlineStatus'=>'unavailable','unavailableReason'=>'not_available'];
+   }
+  }
   return DB::transaction(function()use($kind,$id){
    $s=$this->subject($kind,$id);
    $duration=is_array($s['snapshot']??null)?($s['snapshot']['processingDuration']??\App\Support\ArtaDuration::normalize(null,$s['snapshot']['processingTime']??null,$s['snapshot']['processingUnit']??null)):null;
@@ -427,15 +562,21 @@ class PersonnelAssignmentController extends Controller {
  }
  public function dashboard(Request $r){
   $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);
-  $report=$r->isMethod('post');$filters=$r->validate(['from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from','classification'=>'nullable|in:Simple,Complex,Highly Technical','service'=>'nullable|string|max:150','personnel'=>'nullable|string|max:80','timing'=>'nullable|in:within_deadline,approaching,due_today,overdue,completed_within_deadline,completed_beyond_deadline,review_required,unavailable','scope'=>'nullable|in:summary,performance','format'=>$report?'required|in:preview,pdf,excel':'prohibited']);$summaryOnly=!$report&&($filters['scope']??null)==='summary';
+  $report=$r->isMethod('post');$filters=$r->validate(['from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from','classification'=>'nullable|in:Simple,Complex,Highly Technical','service'=>'nullable|string|max:150','personnel'=>'nullable|string|max:80','transactionType'=>'nullable|in:walk-in,appointment','timing'=>'nullable|in:within_deadline,approaching,due_today,overdue,completed_within_deadline,completed_beyond_deadline,review_required,unavailable','scope'=>'nullable|in:summary,performance','format'=>$report?'required|in:preview,pdf,excel':'prohibited']);$summaryOnly=!$report&&($filters['scope']??null)==='summary';
   if(!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload')||!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision'))abort(503,'ARTA evidence storage is unavailable.');
   // Preload the encrypted source rows once. The former subject() calls re-read each row,
   // then the loop re-read its origin again, multiplying database round trips by record count.
   $serviceLabels=DB::table('service_catalog')->get(['key','payload'])->mapWithKeys(function($row){$data=json_decode($row->payload,true)??[];return [$row->key=>$data['label']??$row->key];})->all();
-  $subjects=[];$originDataByKey=[];foreach(DB::table('shared_appointments')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('appointment',$row->id,false,$row,$serviceLabels);$originDataByKey['appointment:'.$row->id]=$s['data'];if(empty($s['data']['pickupTransactionId'])&&empty($s['data']['pickupOfVisitId']))$subjects[$s['key']]=$s;}
-  foreach(DB::table('queues')->whereNotNull('portal_payload')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('queue',$row->id,false,$row,$serviceLabels);$originDataByKey['queue:'.$row->id]=$s['data'];if(empty($s['queue']['pickupTransactionId'])&&empty($s['queue']['pickupOfVisitId']))$subjects[$s['key']]=$s;}
-  foreach(DB::table('shared_transactions')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('transaction',$row->id,false,$row,$serviceLabels);$subjects[$s['key']]=$s;}
+  $subjects=[];$originDataByKey=[];$queueDataByKey=[];foreach(DB::table('shared_appointments')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('appointment',$row->id,false,$row,$serviceLabels);$originDataByKey['appointment:'.$row->id]=$s['data'];if(empty($s['data']['pickupTransactionId'])&&empty($s['data']['pickupOfVisitId']))$subjects[$s['key']]=$s;}
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('queue',$row->id,false,$row,$serviceLabels);$originDataByKey['queue:'.$row->id]=$s['data'];$queueDataByKey[$s['key']]=$s['data'];if(empty($s['queue']['pickupTransactionId'])&&empty($s['queue']['pickupOfVisitId']))$subjects[$s['key']]=$s;}
+  $recordDataByQueue=[];foreach(DB::table('shared_transactions')->orderBy('created_at')->orderBy('id')->get() as $row){$s=$this->subject('transaction',$row->id,false,$row,$serviceLabels);$subjects[$s['key']]=$s;$recordDataByQueue[(string)$row->queue_id]??=$s['data'];}
+  $this->recordDataByQueue=$recordDataByQueue;
   $assignments=DB::table('personnel_assignments')->get()->keyBy('id');$counts=['total'=>0,'active'=>0,'completed'=>0,'measurableCompleted'=>0,'assigned'=>0,'unassigned'=>0,'myAssigned'=>0,'pendingInProgress'=>0,'approaching'=>0,'due_today'=>0,'overdue'=>0,'cancelled'=>0,'disapproved'=>0,'activeOriginalBeyond'=>0,'completed_within_deadline'=>0,'completed_beyond_deadline'=>0,'review_required'=>0,'unavailable'=>0,'excludedCompleted'=>0,'unknownReceivedDate'=>0,'unknownCohortDate'=>0,'excludedUnknownDate'=>0,'pendingExtensions'=>0,'effectiveExtensions'=>0,'documentedDelays'=>0,'originalWithin'=>0,'originalBeyond'=>0,'statutoryLimitWithin'=>0,'statutoryLimitExceeds'=>0,'statutoryLimitNotAssessed'=>0,'localTestLimitComparisons'=>0];$currentCounts=['due_today'=>0,'overdue'=>0,'review_required'=>0];$services=[];$personnel=[];$availableServices=[];$availablePersonnel=[];$refs=[];$records=[];
+  $counts+=['walkIn'=>0,'appointment'=>0,'awaitingRequirements'=>0,'awaitingRelease'=>0,'officiallyIssued'=>0,'endEventUnconfirmed'=>0,'automaticApprovalReview'=>0,'automaticApprovalPotential'=>0];
+  // Four separate measurements (never mixed). Appointment waiting, queue waiting and on-site time are calendar time
+  // between recorded visit events; ARTA processing time is working time from complete receipt to the end of processing.
+  $measures=['appointmentWaiting'=>[0,0],'queueWaiting'=>[0,0],'artaProcessing'=>[0,0],'onSiteTime'=>[0,0],'documentCollection'=>[0,0]];
+  $instant=static function($value){if(!is_string($value)||$value==='')return null;try{return \Carbon\CarbonImmutable::parse($value);}catch(\Throwable){return null;}};
   $privacy=[];foreach($subjects as $key=>$s){try{
    // Demonstration records never enter ARTA dashboards or official ARTA reports.
    if(\App\Support\SampleData::isId($key)||\App\Support\SampleData::isId($s['id']??null))continue;
@@ -450,6 +591,7 @@ class PersonnelAssignmentController extends Controller {
    $cohortInstant=null;$cohortDateSource=null;foreach([['receivedAt','receipt'],['createdAt','creation']] as [$field,$source]){if(empty($originData[$field]))continue;try{$cohortInstant=\Carbon\CarbonImmutable::parse($originData[$field])->setTimezone('Asia/Manila');$cohortDateSource=$source;break;}catch(\Throwable $e){}}
    $date=$cohortInstant?->toDateString();$unknownCohortDate=$date===null;
    $classification=$s['snapshot']['classification']??null;if(!empty($filters['classification'])&&$classification!==$filters['classification'])continue;if(!empty($filters['service'])&&$s['serviceKey']!==$filters['service'])continue;
+   $intakeType=str_starts_with($key,'appointment:')?'appointment':'walk-in';if(!empty($filters['transactionType'])&&$intakeType!==$filters['transactionType'])continue;
    $payload=$this->evidencePayload($assignment,$key);$had=isset($payload['originalDeadline']);$timing=$this->subjectTiming($s,$payload,(int)($assignment->receipt_evidence_revision??0));if(!$had&&isset($payload['originalDeadline']))$timing=['status'=>'unavailable'];$state=$this->monitoringState($timing);['completed'=>$completed,'terminal'=>$terminal,'active'=>$active,'current'=>$current]=$this->lifecycleFlags($s,$timing);
    // Cancelled, disapproved and completed transactions keep their historical timing outcome in report rows,
    // but they are never currently due or overdue: the dashboard counters and their filtered lists share this rule.
@@ -469,7 +611,14 @@ class PersonnelAssignmentController extends Controller {
     elseif(($statutoryAssessment['status']??null)==='exceeds_cap')$counts['statutoryLimitExceeds']++;
     else $counts['statutoryLimitNotAssessed']++;
    }else $counts['statutoryLimitNotAssessed']++;
-   $counts['total']++;if($completed)$counts['completed']++;if($measurableCompleted)$counts['measurableCompleted']++;if($cancelled)$counts['cancelled']++;if($disapproved)$counts['disapproved']++;if($active)$counts['active']++;if($active&&$originalOutcomeAvailable&&$timing['originalOverdue'])$counts['activeOriginalBeyond']++;if(!$completed&&in_array($s['transactionStatus']??null,['Pending','In Progress'],true))$counts['pendingInProgress']++;if($assignment?->staff_id){$counts['assigned']++;if($assignment->staff_id===$actor->id)$counts['myAssigned']++;}else $counts['unassigned']++;
+   $counts['total']++;$counts[$intakeType==='appointment'?'appointment':'walkIn']++;if(!$completed&&!$terminal&&($s['transactionStatus']??null)==='Awaiting Requirements')$counts['awaitingRequirements']++;if($completed&&!$terminal&&!empty($timing['awaitingRelease']))$counts['awaitingRelease']++;if(!$terminal&&in_array($timing['processingEndEvent']??null,['document_issued','document_sent'],true))$counts['officiallyIssued']++;if(!$terminal&&!empty($timing['completedAt'])&&($timing['endEventConfirmed']??true)===false)$counts['endEventUnconfirmed']++;if(in_array($timing['automaticApproval']['status']??null,['potentially_eligible','overdue_undetermined'],true))$counts['automaticApprovalReview']++;if(($timing['automaticApproval']['status']??null)==='potentially_eligible')$counts['automaticApprovalPotential']++;
+   $addMeasure=static function(string $name,$from,$to)use(&$measures){if($from&&$to&&$to>=$from){$measures[$name][0]+=$to->getTimestamp()-$from->getTimestamp();$measures[$name][1]++;}};
+   $queueData=$queueDataByKey[$key]??null;
+   if($queueData){$arrivedAt=$instant($queueData['checkedInAt']??($intakeType==='walk-in'?($queueData['createdAt']??null):null));$addMeasure('queueWaiting',$arrivedAt,$instant($queueData['calledAt']??null));$addMeasure('onSiteTime',$arrivedAt,$instant($queueData['completedAt']??null));}
+   if($intakeType==='appointment')$addMeasure('appointmentWaiting',$instant($originData['createdAt']??null),$instant($queueData['checkedInAt']??null));
+   if(($timing['processingEndEvent']??null)==='document_issued')$addMeasure('documentCollection',$instant($timing['documentIssuedAt']??null),$instant($timing['releasedAt']??null));
+   if($measurableCompleted&&is_int($timing['elapsedWorkingSeconds']??null)){$measures['artaProcessing'][0]+=$timing['elapsedWorkingSeconds'];$measures['artaProcessing'][1]++;}
+   if($completed)$counts['completed']++;if($measurableCompleted)$counts['measurableCompleted']++;if($cancelled)$counts['cancelled']++;if($disapproved)$counts['disapproved']++;if($active)$counts['active']++;if($active&&$originalOutcomeAvailable&&$timing['originalOverdue'])$counts['activeOriginalBeyond']++;if(!$completed&&in_array($s['transactionStatus']??null,['Pending','In Progress'],true))$counts['pendingInProgress']++;if($assignment?->staff_id){$counts['assigned']++;if($assignment->staff_id===$actor->id)$counts['myAssigned']++;}else $counts['unassigned']++;
    if(in_array($state,['review_required','unavailable'],true))$counts[$state]++;elseif($completed&&in_array($state,['completed_within_deadline','completed_beyond_deadline'],true)){$counts[$state]++;if($originalOutcomeAvailable&&$timing['originalOverdue'])$counts['originalBeyond']++;elseif($originalOutcomeAvailable&&$timing['originalOverdue']===false)$counts['originalWithin']++;}elseif($active&&in_array($state,['approaching','due_today','overdue'],true))$counts[$state]++;
    if($completed&&!$measurableCompleted)$counts['excludedCompleted']++;
    if(!empty($payload['extensionRequest']))$counts['pendingExtensions']++;if(($timing['status']??null)==='calculated'&&!empty($timing['extendedDeadline']))$counts['effectiveExtensions']++;if(!empty($payload['delayHistory']))$counts['documentedDelays']++;
@@ -479,7 +628,7 @@ class PersonnelAssignmentController extends Controller {
    if($report){$corrections=$payload['deadlineCorrections']??[];$latest=$corrections?end($corrections):null;$input=$latest['input']??$payload['originalDeadline']['input']??[];$extensions=[];foreach($payload['extensionHistory']??[] as $extension){$notice=$extension['noticeStatus']??null;if(empty($extension['effective'])&&!empty($extension['noticeDedup'])){$n=DB::table('notification_outbox')->where('dedup_key',$extension['noticeDedup'])->first();$notice=$n?->status==='pending'?'queued':($n?->status??$notice);}$extensions[]=['decision'=>$extension['decision']??null,'reason'=>$extension['request']['reason']??null,'requestedBy'=>$extension['request']['requestedBy']??null,'decidedBy'=>$extension['decidedBy']??null,'decidedAt'=>$extension['decidedAt']??null,'effective'=>(bool)($extension['effective']??false),'noticeStatus'=>$notice,'originalDeadline'=>$extension['request']['originalDeadline']??null,'proposedDeadline'=>$extension['request']['proposedDeadline']??null];}if(!empty($payload['extensionRequest']))$extensions[]=['decision'=>'pending','reason'=>$payload['extensionRequest']['reason']??null,'requestedBy'=>$payload['extensionRequest']['requestedBy']??null,'effective'=>false,'noticeStatus'=>'not_sent','originalDeadline'=>$payload['extensionRequest']['originalDeadline']??null,'proposedDeadline'=>$payload['extensionRequest']['proposedDeadline']??null];$delays=array_map(fn($e)=>['reason'=>$e['reason']??null,'recordedBy'=>$e['recordedBy']??null,'recordedAt'=>$e['recordedAt']??null],$payload['delayHistory']??[]);
     $correctionHistory=[];$priorDeadline=$payload['originalDeadline']['result']['deadline']??null;foreach($payload['deadlineCorrectionHistory']??[] as $correction){$resultingDeadline=$correction['result']['deadline']??$priorDeadline;$correctionHistory[]=['decision'=>$correction['decision']??'unknown','decisionAt'=>$correction['authorizedAt']??null,'previousDeadline'=>$correction['previousDeadline']??$priorDeadline,'resultingDeadline'=>$resultingDeadline];$priorDeadline=$resultingDeadline;}
     $originalOutcome=$originalOutcomeAvailable?($completed?($timing['originalOverdue']?'late_at_completion':'within_at_completion'):($active?($timing['originalOverdue']?'past_original_deadline':'within_original_deadline'):null)):null;
-    $records[]=['reference'=>$ref??$s['reference'],'service'=>$name,'serviceKey'=>$s['serviceKey'],'classification'=>$classification,'transactionType'=>$s['snapshot']['transactionType']??null,'personnel'=>$assignment?->staff_name,'receivedAt'=>$originData['receivedAt']??null,'cohortDate'=>$date,'cohortDateSource'=>$cohortDateSource,'unknownCohortDate'=>$unknownCohortDate,'requirementsReceivedAt'=>$input['requirementsReceivedAt']??null,'processingStart'=>$timing['processingStart']??null,'processingDuration'=>$s['snapshot']['processingDuration']??null,'processingTime'=>$timing['processingTime']??$s['snapshot']['processingTime']??null,'processingUnit'=>$timing['processingUnit']??$s['snapshot']['processingUnit']??null,'originalDeadline'=>$timing['originalDeadline']??null,'applicableDeadline'=>$timing['extendedDeadline']??$timing['correctedDeadline']??$timing['originalDeadline']??null,'correctedDeadline'=>$timing['correctedDeadline']??null,'extendedDeadline'=>$timing['extendedDeadline']??null,'prescribedDeadlineStatus'=>$timing['prescribedDeadlineStatus']??null,'countingPolicyScope'=>$timing['countingPolicyScope']??null,'deadlineBasis'=>$timing['deadlineBasis']??null,'statutoryLimitAssessment'=>$statutoryAssessment,'originalDeadlineOutcome'=>$originalOutcome,'originalDeadlineOverdueWorkingSeconds'=>$originalOutcomeAvailable?($timing['originalOverdueWorkingSeconds']??null):null,'currentlyOverdue'=>$active&&($timing['status']??null)==='calculated'?(bool)($timing['overdue']??false):null,'deadlineCorrectionHistory'=>$correctionHistory,'completedAt'=>$s['data']['serviceFulfilledAt']??$timing['completedAt']??null,'transactionStatus'=>$s['transactionStatus']??null,'timingStatus'=>$state,'timingReason'=>$timing['reason']??null,'elapsedWorkingSeconds'=>($timing['status']??null)==='calculated'?($timing['elapsedWorkingSeconds']??null):null,'overdueWorkingSeconds'=>($timing['status']??null)==='calculated'?($timing['overdueWorkingSeconds']??null):null,'extensions'=>$extensions,'delays'=>$delays];}
+    $records[]=['reference'=>$ref??$s['reference'],'intakeType'=>$intakeType,'service'=>$name,'serviceKey'=>$s['serviceKey'],'classification'=>$classification,'transactionType'=>$s['snapshot']['transactionType']??null,'personnel'=>$assignment?->staff_name,'receivedAt'=>$originData['receivedAt']??null,'cohortDate'=>$date,'cohortDateSource'=>$cohortDateSource,'unknownCohortDate'=>$unknownCohortDate,'requirementsReceivedAt'=>$input['requirementsReceivedAt']??null,'processingStart'=>$timing['processingStart']??null,'processingDuration'=>$s['snapshot']['processingDuration']??null,'processingTime'=>$timing['processingTime']??$s['snapshot']['processingTime']??null,'processingUnit'=>$timing['processingUnit']??$s['snapshot']['processingUnit']??null,'originalDeadline'=>$timing['originalDeadline']??null,'applicableDeadline'=>$timing['extendedDeadline']??$timing['correctedDeadline']??$timing['originalDeadline']??null,'correctedDeadline'=>$timing['correctedDeadline']??null,'extendedDeadline'=>$timing['extendedDeadline']??null,'prescribedDeadlineStatus'=>$timing['prescribedDeadlineStatus']??null,'countingPolicyScope'=>$timing['countingPolicyScope']??null,'deadlineBasis'=>$timing['deadlineBasis']??null,'statutoryLimitAssessment'=>$statutoryAssessment,'originalDeadlineOutcome'=>$originalOutcome,'originalDeadlineOverdueWorkingSeconds'=>$originalOutcomeAvailable?($timing['originalOverdueWorkingSeconds']??null):null,'currentlyOverdue'=>$active&&($timing['status']??null)==='calculated'?(bool)($timing['overdue']??false):null,'deadlineCorrectionHistory'=>$correctionHistory,'completedAt'=>$timing['completedAt']??null,'documentIssuedAt'=>$timing['documentIssuedAt']??null,'releasedAt'=>$timing['releasedAt']??null,'processingEndEvent'=>$timing['processingEndEvent']??null,'transactionStatus'=>$s['transactionStatus']??null,'timingStatus'=>$state,'timingReason'=>$timing['reason']??null,'elapsedWorkingSeconds'=>($timing['status']??null)==='calculated'?($timing['elapsedWorkingSeconds']??null):null,'overdueWorkingSeconds'=>($timing['status']??null)==='calculated'?($timing['overdueWorkingSeconds']??null):null,'extensions'=>$extensions,'delays'=>$delays];}
   }catch(\Symfony\Component\HttpKernel\Exception\HttpException $e){if(!in_array($e->getStatusCode(),[403,404,409],true))throw $e;}}
   // Client satisfaction uses the current ARTA CSM questionnaire (CsmSurvey::summary, the same rule as the
   // Super Admin CSM report): percentage of SQD1-SQD8 answers rated 4 or 5 among answers that are not N/A.
@@ -492,8 +641,10 @@ class PersonnelAssignmentController extends Controller {
   if($legacy['count'])foreach($sums as $field=>$sum)$legacy[$field]=round($sum/$legacy['count'],2);foreach($legacyServices as $item)$legacy['services'][]=['service'=>$item['service'],'count'=>$item['count'],'average'=>round($item['sum']/$item['count'],2)];
   $csm=\App\Support\CsmSurvey::summary($csmInScope);
   $csat=['questionnaireVersion'=>\App\Support\CsmSurvey::VERSION,'scoreBasis'=>'Share of SQD1-SQD8 answers rated Agree or Strongly Agree (4-5), excluding N/A','count'=>$csm['responses'],'overallScore'=>$csm['overallScore'],'overallRating'=>$csm['overallRating'],'overallValidAnswers'=>$csm['overallValidAnswers'],'overallAgreeAnswers'=>$csm['overallAgreeAnswers'],'services'=>array_map(static fn($service)=>['serviceKey'=>$service['serviceKey'],'service'=>$service['service'],'count'=>$service['responses'],'overallScore'=>$service['overallScore']],$csm['services']),'legacy'=>$legacy];
-  $denominator=$counts['completed_within_deadline']+$counts['completed_beyond_deadline'];$result=['period'=>['basis'=>'Original request receipt or creation date, Philippine time','from'=>$filters['from']??null,'to'=>$filters['to']??null],'counts'=>$counts,'currentCounts'=>$currentCounts,'onTimeRate'=>$denominator?round(100*$counts['completed_within_deadline']/$denominator,1):null,'reliableCompleted'=>$denominator,'onTimeDenominator'=>$denominator,'onTimeDenominatorLabel'=>'Measurable completed transactions with calculable prescribed service deadlines and verified fulfillment evidence','services'=>array_values($services),'personnel'=>($actor->role==='SUPER_ADMIN'||$report)?array_values($personnel):[],'availableServices'=>array_values($availableServices),'availablePersonnel'=>array_values($availablePersonnel),'csat'=>$csat];
-  if($report){$result+=['records'=>$records,'feedback'=>$feedback,'filters'=>array_intersect_key($filters,array_flip(['from','to','classification','service','personnel','timing'])),'generatedAt'=>now()->toIso8601String(),'generatedBy'=>$actor->full_name];$changes=[['field'=>'Reporting period','from'=>$filters['from']??'All dates','to'=>$filters['to']??'All dates']];foreach(['classification','service','personnel','timing'] as $field)if(!empty($filters[$field]))$changes[]=['field'=>ucfirst($field),'from'=>'All','to'=>$filters[$field]];SystemAudit::record($actor,'Transactions',match($filters['format']){'preview'=>'Generated ARTA report preview','pdf'=>'Prepared ARTA report for printing','excel'=>'Prepared ARTA report for Excel export'},null,$changes);}
+  $average=static fn(array $m)=>$m[1]?intdiv($m[0],$m[1]):null;
+  $timeMeasures=['documentCollection'=>['averageSeconds'=>$average($measures['documentCollection']),'count'=>$measures['documentCollection'][1],'basis'=>'Calendar time from official issuance of a physical document to its release to the client. Not ARTA processing time.'],'appointmentWaiting'=>['averageSeconds'=>$average($measures['appointmentWaiting']),'count'=>$measures['appointmentWaiting'][1],'basis'=>'Calendar time from booking to the appointment check-in'],'queueWaiting'=>['averageSeconds'=>$average($measures['queueWaiting']),'count'=>$measures['queueWaiting'][1],'basis'=>'Calendar time from check-in (or walk-in registration at the office) to being called'],'artaProcessing'=>['averageWorkingSeconds'=>$average($measures['artaProcessing']),'count'=>$measures['artaProcessing'][1],'basis'=>'Working time from complete-application receipt to the end of processing (decision, document issuance or soft-copy sending), measurable completed transactions only'],'onSiteTime'=>['averageSeconds'=>$average($measures['onSiteTime']),'count'=>$measures['onSiteTime'][1],'basis'=>'Calendar time from check-in (or walk-in registration at the office) to the end of the visit']];
+  $denominator=$counts['completed_within_deadline']+$counts['completed_beyond_deadline'];$result=['period'=>['basis'=>'Original request receipt or creation date, Philippine time','from'=>$filters['from']??null,'to'=>$filters['to']??null],'counts'=>$counts,'timeMeasures'=>$timeMeasures,'currentCounts'=>$currentCounts,'onTimeRate'=>$denominator?round(100*$counts['completed_within_deadline']/$denominator,1):null,'reliableCompleted'=>$denominator,'onTimeDenominator'=>$denominator,'onTimeDenominatorLabel'=>'Measurable completed transactions with calculable prescribed service deadlines and verified fulfillment evidence','services'=>array_values($services),'personnel'=>($actor->role==='SUPER_ADMIN'||$report)?array_values($personnel):[],'availableServices'=>array_values($availableServices),'availablePersonnel'=>array_values($availablePersonnel),'csat'=>$csat];
+  if($report){$result+=['records'=>$records,'feedback'=>$feedback,'filters'=>array_intersect_key($filters,array_flip(['from','to','classification','service','personnel','timing','transactionType'])),'generatedAt'=>now()->toIso8601String(),'generatedBy'=>$actor->full_name];$changes=[['field'=>'Reporting period','from'=>$filters['from']??'All dates','to'=>$filters['to']??'All dates']];foreach(['classification','service','personnel','timing','transactionType'] as $field)if(!empty($filters[$field]))$changes[]=['field'=>ucfirst($field),'from'=>'All','to'=>$filters[$field]];SystemAudit::record($actor,'Transactions',match($filters['format']){'preview'=>'Generated ARTA report preview','pdf'=>'Prepared ARTA report for printing','excel'=>'Prepared ARTA report for Excel export'},null,$changes);}
   return response()->json($result)->header('Cache-Control','no-store, private');
  }
  public function extensionHistory(Request $r,string $kind,string $id){
@@ -691,7 +842,7 @@ class PersonnelAssignmentController extends Controller {
     foreach($payload['history'] as $item)abort_if(!is_array($item)||!empty($item['unverified']),409,'Unverified receipt evidence requires review first.');
     foreach($this->legacyRecords($s) as $entries)foreach($entries as $legacy)abort_unless(is_array($legacy)&&in_array($this->evidenceFingerprint($legacy),$payload['legacyFingerprints']??[],true),409,'Reconcile legacy receipt evidence first.');
     abort_if($entry['kind']==='payment'&&($input['service']['paymentRequirement']??null)!=='required',422,'Payment is not required for this calculation.');
-    $input[$field]=$entry['eventAt'];$input['legacyDeadlineEstablished']=($base['result']['status']??null)==='calculated';$input['asOf']=now()->toIso8601String();$input['completedAt']=$s['data']['serviceFulfilledAt']??null;
+    $input[$field]=$entry['eventAt'];$input['legacyDeadlineEstablished']=($base['result']['status']??null)==='calculated';$input['asOf']=now()->toIso8601String();$input['completedAt']=($t=$this->subjectTerminalEvent($s))?$t['at']:($this->processingEnd($this->endData($s))['at']??null);
     $result=\App\Support\ArtaDeadlineCalculator::calculate($input);abort_unless(($result['status']??null)==='calculated',422,$result['reason']??'The correction cannot be calculated.');
     abort_if($result['deadline']===$base['result']['deadline'],409,'The evidence does not change the deadline.');
     $evidence=$base['evidence'];$evidence[$entry['kind']]=$entry;
@@ -763,6 +914,11 @@ class PersonnelAssignmentController extends Controller {
    if($d['kind']==='payment')abort_unless(($snapshot['paymentRequirement']??'unverified')==='required',409,'Payment evidence requires a verified payment requirement in this transaction snapshot.');
    $eventAt=\Carbon\CarbonImmutable::parse($d['eventAt']);
    ['reference'=>$reference,'receivedAt'=>$receivedAt]=$this->originalRequest($s);
+   // A manual entry may never place the start of processing time after a receipt the server already recorded itself
+   // (checklist ticks, accepted uploads, the counter payment check); otherwise staff could delay the ARTA start and deadline.
+   $serverRecorded=match($d['kind']){'requirements'=>$this->derivedRequirements($s)['eventAt']??null,'payment'=>$this->derivedPayment($s)['eventAt']??null,default=>null};
+   if($serverRecorded){try{$recordedReceipt=\Carbon\CarbonImmutable::parse($serverRecorded);}catch(\Throwable){$recordedReceipt=null;}
+    abort_if($recordedReceipt&&$eventAt->greaterThan($recordedReceipt),422,'The office records already show this '.($d['kind']==='payment'?'payment':'complete set of requirements').' as received on '.$recordedReceipt->setTimezone('Asia/Manila')->format('M j, Y · g:i A').'. A later receipt time cannot be recorded; enter that time or earlier, with the supporting evidence.');}
    if($receivedAt){$submitted=\Carbon\CarbonImmutable::parse($receivedAt);abort_if($eventAt->lessThan($submitted),422,'The receipt time cannot be earlier than when the request was submitted ('.$submitted->setTimezone('Asia/Manila')->format('M j, Y · g:i A').'). Enter that time or later.');}
    DB::table('personnel_assignments')->insertOrIgnore(['id'=>$s['key'],'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
    $row=DB::table('personnel_assignments')->where('id',$s['key'])->lockForUpdate()->first();
@@ -821,7 +977,69 @@ class PersonnelAssignmentController extends Controller {
   $assignments=DB::table('personnel_assignments')->get()->keyBy('id');
   $items=[];foreach($rows as $key=>$s){$entry=$this->present($s,$assignments->get($key));$items[]=$entry;}
   $staff=$u->role==='SUPER_ADMIN'?DB::table('staff_users')->where('role','ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name','confidential_access']):[];
-  return response()->json(['transactions'=>$items,'personnel'=>$staff]);
+  $heads=DB::table('staff_users')->where('role','SUPER_ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name']);
+  return response()->json(['transactions'=>$items,'personnel'=>$staff,'superAdmins'=>$heads]);
+ }
+ private function hasOwnershipColumns(): bool {
+  return \Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','assignment_status');
+ }
+ /** Locks and returns the assignment row for a transaction, creating an unassigned row when needed. */
+ private function lockAssignment(array $s): object {
+  DB::table('personnel_assignments')->insertOrIgnore(['id'=>$s['key'],'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+  return DB::table('personnel_assignments')->where('id',$s['key'])->lockForUpdate()->first();
+ }
+ private function recordOwnership(array $s,object $row,object $actor,object $target,string $action,string $status,string $reason): object {
+  $history=json_decode($row->history,true)??[];
+  $history[]=['at'=>now()->toIso8601String(),'action'=>$action,'status'=>$status,'assignedId'=>$target->id,'assignedName'=>$target->full_name,'assignedRole'=>$target->role,'assignedById'=>$actor->id,'assignedBy'=>$actor->full_name,'assignedByRole'=>$actor->role,'previousId'=>$row->staff_id,'previousName'=>$row->staff_name,'previousRole'=>$row->staff_id?($row->staff_role??'ADMIN'):null,'reason'=>$reason];
+  $update=['staff_id'=>$target->id,'staff_name'=>$target->full_name,'revision'=>$row->revision+1,'history'=>json_encode($history),'updated_at'=>now()];
+  if($this->hasOwnershipColumns())$update+=['assignment_status'=>$status,'staff_role'=>$target->role];
+  DB::table('personnel_assignments')->where('id',$s['key'])->update($update);
+  return DB::table('personnel_assignments')->where('id',$s['key'])->first();
+ }
+ private function ownershipReason(Request $r,string $message): string {
+  $d=$r->validate(['reason'=>'required|string|min:5|max:500','revision'=>'required|integer|min:0'],['reason.required'=>$message,'reason.min'=>$message]);
+  return trim($d['reason']);
+ }
+ /**
+  * An Admin forwards a transaction to the Super Admin (Head Administrator). Only an unassigned
+  * transaction, or one the Admin currently holds, can be forwarded.
+  */
+ public function forward(Request $r,string $kind,string $id){
+  $actor=StaffAuth::user($r,'ADMIN');
+  $reason=$this->ownershipReason($r,'Enter the reason for forwarding (at least 5 characters).');
+  $d=$r->validate(['superAdminId'=>'nullable|string|max:80']);
+  $s=$this->subject($kind,$id);abort_if(!empty($s['queue']['pickupTransactionId']),409,'Forward the original transaction instead.');
+  abort_unless($this->allowed($actor,$s),403,'Access to this transaction is required.');
+  abort_unless($this->operationallyActive($s),409,'This transaction is already closed. Its assignment history remains available.');
+  $heads=DB::table('staff_users')->where('role','SUPER_ADMIN')->where('is_active',true)->when($d['superAdminId']??null,fn($q,$value)=>$q->where('id',$value))->get();
+  abort_unless($heads->count()===1,422,empty($d['superAdminId'])&&$heads->count()>1?'Select the Super Admin to forward this transaction to.':'No active Super Admin is available to receive this transaction.');
+  $target=$heads->first();
+  $result=DB::transaction(function()use($s,$r,$actor,$target,$reason){
+   $row=$this->lockAssignment($s);
+   abort_unless((int)$row->revision===(int)$r->input('revision'),409,'Assignment changed. Refresh and try again.');
+   abort_if($row->staff_id&&$row->staff_id!==$actor->id,403,'Only the assigned Admin can forward this transaction.');
+   $record=$this->recordOwnership($s,$row,$actor,$target,'forwarded','Forwarded to Super Admin',$reason);
+   SystemAudit::record($actor,'Transactions','Transaction forwarded to Super Admin',$s['reference'],[['field'=>'Assigned personnel','from'=>$row->staff_name??'Unassigned','to'=>$target->full_name.' (Super Admin)'],['field'=>'Reason','from'=>'','to'=>$reason]]);
+   return $record;
+  });
+  return response()->json(['transaction'=>$this->present($s,$result)]);
+ }
+ /** The Super Admin, as Head Administrator, takes ownership of a transaction from anyone. */
+ public function takeOver(Request $r,string $kind,string $id){
+  $actor=StaffAuth::user($r,'SUPER_ADMIN');
+  $reason=$this->ownershipReason($r,'Enter the reason for taking over (at least 5 characters).');
+  $s=$this->subject($kind,$id);abort_if(!empty($s['queue']['pickupTransactionId']),409,'Take over the original transaction instead.');
+  abort_unless($this->operationallyActive($s),409,'This transaction is already closed. Its assignment history remains available.');
+  $result=DB::transaction(function()use($s,$r,$actor,$reason){
+   $row=$this->lockAssignment($s);
+   abort_unless((int)$row->revision===(int)$r->input('revision'),409,'Assignment changed. Refresh and try again.');
+   $forwardedToMe=$row->staff_id===$actor->id&&($row->assignment_status??null)==='Forwarded to Super Admin';
+   abort_if($row->staff_id===$actor->id&&!$forwardedToMe,409,'You already handle this transaction.');
+   $record=$this->recordOwnership($s,$row,$actor,$actor,$forwardedToMe?'accepted forwarded':'taken over','Taken over by Super Admin',$reason);
+   SystemAudit::record($actor,'Transactions',$forwardedToMe?'Forwarded transaction accepted by Super Admin':'Transaction taken over by Super Admin',$s['reference'],[['field'=>'Assigned personnel','from'=>$row->staff_name??'Unassigned','to'=>$actor->full_name.' (Super Admin)'],['field'=>'Reason','from'=>'','to'=>$reason]]);
+   return $record;
+  });
+  return response()->json(['transaction'=>$this->present($s,$result)]);
  }
  public function assign(Request $r,string $kind,string $id){
   $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);
@@ -840,10 +1058,10 @@ class PersonnelAssignmentController extends Controller {
    abort_if($actor->role==='ADMIN'&&$row->staff_id,409,'This transaction is already assigned.');
    abort_if($row->staff_id===$target->id,409,'This person is already assigned.');
    $reason=trim($d['reason']??'');abort_if($row->staff_id&&mb_strlen($reason)<5,422,'Enter a reason for reassignment (at least 5 characters).');
-   $history=json_decode($row->history,true)??[];$history[]=['at'=>now()->toIso8601String(),'assignedId'=>$target->id,'assignedName'=>$target->full_name,'assignedById'=>$actor->id,'assignedBy'=>$actor->full_name,'previousId'=>$row->staff_id,'previousName'=>$row->staff_name,'reason'=>$reason];
-   DB::table('personnel_assignments')->where('id',$s['key'])->update(['staff_id'=>$target->id,'staff_name'=>$target->full_name,'revision'=>$row->revision+1,'history'=>json_encode($history),'updated_at'=>now()]);
+   $action=$actor->role==='ADMIN'?'accepted':($row->staff_id?(($row->staff_role??'ADMIN')==='SUPER_ADMIN'?'returned to Admin':'reassigned'):'assigned');
+   $result=$this->recordOwnership($s,$row,$actor,$target,$action,'Assigned',$reason);
    SystemAudit::record($actor,'Transactions',$row->staff_id?'Personnel reassigned':'Personnel assigned',$s['reference'],[['field'=>'Assigned personnel','from'=>$row->staff_name??'','to'=>$target->full_name],['field'=>'Reason','from'=>'','to'=>$reason]]);
-   return DB::table('personnel_assignments')->where('id',$s['key'])->first();
+   return $result;
   });
   return response()->json(['transaction'=>$this->present($s,$result)]);
  }

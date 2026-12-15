@@ -102,16 +102,13 @@ class QueueController extends Controller
                     ->where('service_key', $data['serviceKey'])->whereIn('status', ['Requested','Booked','Checked-in'])->exists();
             }
             $capacity=\App\Support\WalkInCapacity::status();abort_unless($capacity['accepting'],409,$capacity['message']);
-            $settings=\Illuminate\Support\Facades\Schema::hasTable('shared_system_settings')?json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload'),true):[];
-            $prefix = $data['visitorType'] === 'Student' ? ($settings['queuePrefixStudent']??'A') : ($settings['queuePrefixGuest']??'G');
-            $day = now('Asia/Manila')->toDateString();
-            DB::table('queue_counters')->insertOrIgnore(['day_key' => $day, 'prefix' => $prefix, 'last_seq' => 0]);
-            $counter = DB::table('queue_counters')->where('day_key', $day)->where('prefix', $prefix)->lockForUpdate()->first();
-            $seq = $counter->last_seq + 1;
+            $day = \App\Support\QueueNumber::today();
+            // Checked again under the office_calendar lock so simultaneous registrations cannot exceed the limit.
+            \App\Support\DailyCapacity::requireWalkInSpace($day);
+            ['prefix'=>$prefix,'seq'=>$seq,'number'=>$number] = \App\Support\QueueNumber::issue('Walk-in', $day);
             $visitId = \App\Support\VisitId::next();
-            DB::table('queue_counters')->where('day_key', $day)->where('prefix', $prefix)->update(['last_seq' => $seq]);
             $queue = $data + ['id' => 'Q'.bin2hex(random_bytes(8)), 'visitId' => $visitId,
-                'number' => $prefix.'-'.str_pad($seq, 3, '0', STR_PAD_LEFT), 'prefix' => $prefix, 'seq' => $seq,
+                'number' => $number, 'prefix' => $prefix, 'seq' => $seq, 'queueDay' => $day,
                 'source' => 'Walk-in', 'status' => 'Waiting', 'requestStatus'=>'Pending', 'createdAt' => now()->toIso8601String(),
                 'checkedInAt' => now()->toIso8601String(), 'assignedAdminId' => null, 'assignedAdminName' => null,
                 'calledAt' => null, 'servingAt' => null, 'completedAt' => null, 'recallCount' => 0, 'shared' => true];
@@ -120,7 +117,7 @@ class QueueController extends Controller
             $queue['documentOutputSnapshot']=\App\Support\DocumentOutput::forService($data['serviceKey']);
             $queue['requirementsSnapshot']=\App\Support\ServiceRequirements::snapshot($data['serviceKey'],'walkin');
             $queue['receivedAt']=$queue['createdAt'];
-            DB::table('queues')->insert(\App\Support\QueueData::index($queue) + [
+            DB::table('queues')->insert(\App\Support\QueueData::index($queue) + \App\Support\QueueNumber::queueDayColumns($day) + [
                 'id' => $queue['id'], 'queue_number' => $queue['number'], 'prefix' => $prefix, 'seq' => $seq,
                 'visitor_type' => $data['visitorType'], 'service_label_text' => $data['serviceLabel'],
                 'visitor_name' => null, 'id_number' => null, 'contact' => null,
@@ -288,7 +285,7 @@ class QueueController extends Controller
                         if($record){$t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($record->payload),true);abort_unless(($t['assignmentKey']??$key)===$key&&($t['requestStatus']??null)===$old,409,'The service record changed.');}
                         $reference=str_starts_with($key,'appointment:')?($a['requestReference']??$a['code']??$queue['visitId']):$queue['visitId'];$reason=$checked?'Physical requirements received for review.':'Missing requirement: '.$data['requirement'];
                         \App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$reason);
-                        if($old!==$next){$history=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];$queue['requestStatus']=$next;$queue['requestStatusReason']=$reason;
+                        if($old!==$next){$history=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];$queue['requestStatus']=$next;$queue['requestStatusReason']=$reason;$queue['requestStatusHistory'][]=$history;
                             if($appointment){$a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=$history;DB::table('shared_appointments')->where('id',$appointment->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);}
                             if($record){$t['requestStatus']=$next;$t['requestStatusReason']=$reason;$t['requestStatusRevision']=(int)($t['requestStatusRevision']??0)+1;$t['requestStatusHistory'][]=$history;DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t)),'updated_at'=>now()]);}
                         }
@@ -325,6 +322,9 @@ class QueueController extends Controller
             'scope' => ['sometimes', 'in:queue,transaction'],
             'serviceOutcome' => ['sometimes', 'in:Awaiting Requirements,Awaiting Compliance,Under Review,In Progress,Approved,Ready for Release,For Release,Completed,Disapproved,Declined'],
             'outcomeReason' => ['nullable', 'string', 'max:1000'],
+            // A disapproval needs the immediate supervisor's written approval (IRR Rule VII §4), as on the service-record route.
+            'supervisorId' => ['required_if:serviceOutcome,Disapproved,Declined', 'string', 'max:80'],
+            'supervisorApprovalReference' => ['required_if:serviceOutcome,Disapproved,Declined', 'string', 'min:8', 'max:500'],
             'fulfillmentConfirmed' => ['sometimes', 'boolean'],
         ]);
         if(in_array($data['status'],['Called','Serving']))\App\Support\Availability::requireOpen();
@@ -348,7 +348,7 @@ class QueueController extends Controller
                 abort_unless(in_array($data['status'],['Serving','Completed'],true),422,'A service outcome requires an active service session.');
                 abort_if(!empty($stored['pickupTransactionId']),409,'Update the original service request instead.');
             }
-            unset($queue['serviceOutcome'],$queue['outcomeReason'],$queue['fulfillmentConfirmed']);
+            unset($queue['serviceOutcome'],$queue['outcomeReason'],$queue['fulfillmentConfirmed'],$queue['supervisorId'],$queue['supervisorApprovalReference']);
             abort_if($row->status==='Unfinished'&&$data['status']==='Waiting'&&($stored['returnPlan']??null)==='walkin',409,'Use Return visitor to add this visit to the walk-in queue.');
             abort_if(!empty($data['documentPreparation'])&&($data['status']!=='Completed'||!empty($stored['pickupTransactionId'])),422,'Document preparation can only be set when completing the original visit.');
             if($row->status==='Unfinished'&&!empty($stored['appointmentId'])){
@@ -455,7 +455,7 @@ class QueueController extends Controller
             }
             if ($data['status']==='Serving' && $row->status!=='Serving') $queue['servingAt']=now()->toIso8601String();
             if ($data['status']==='Completed' && $row->status!=='Completed') $queue['completedAt']=now()->toIso8601String();
-            \App\Support\ServiceOutcome::save($queue,$actor,isset($data['serviceOutcome'])?['status'=>$data['serviceOutcome'],'reason'=>$data['outcomeReason']??null,'fulfillmentConfirmed'=>$data['fulfillmentConfirmed']??false]:null,(string)$row->status);
+            \App\Support\ServiceOutcome::save($queue,$actor,isset($data['serviceOutcome'])?['status'=>$data['serviceOutcome'],'reason'=>$data['outcomeReason']??null,'fulfillmentConfirmed'=>$data['fulfillmentConfirmed']??false,'supervisorId'=>$data['supervisorId']??null,'supervisorApprovalReference'=>$data['supervisorApprovalReference']??null]:null,(string)$row->status);
             $queue['assignedAdminId'] = $actor->id;
             $queue['assignedAdminName'] = $actor->full_name;
             DB::table('queues')->where('id', $id)->update([
@@ -601,19 +601,19 @@ class QueueController extends Controller
             }
             $email=strtolower(trim($q['email']??''));$active=$this->activeWalkIn($email);
             abort_if($active&&$active['id']!==$id,409,'This visitor already has an active walk-in visit.');
-            \App\Support\Availability::requireOpen();$capacity=\App\Support\WalkInCapacity::status();abort_unless($capacity['accepting'],409,$capacity['message']);
-            $settings=\App\Support\VisitFlow::settings();$day=now('Asia/Manila')->toDateString();
-            $prefix=($q['visitorType']??'')==='Student'?($settings['queuePrefixStudent']??'A'):($settings['queuePrefixGuest']??'G');
-            DB::table('queue_counters')->insertOrIgnore(['day_key'=>$day,'prefix'=>$prefix,'last_seq'=>0]);
-            $counter=DB::table('queue_counters')->where('day_key',$day)->where('prefix',$prefix)->lockForUpdate()->first();$seq=$counter->last_seq+1;
-            DB::table('queue_counters')->where('day_key',$day)->where('prefix',$prefix)->update(['last_seq'=>$seq]);
-            $q['number']=$prefix.'-'.str_pad($seq,3,'0',STR_PAD_LEFT);$q['prefix']=$prefix;$q['seq']=$seq;
+            \App\Support\Availability::requireOpen();$capacity=\App\Support\WalkInCapacity::status($id);abort_unless($capacity['accepting'],409,$capacity['message']);
+            $day=\App\Support\QueueNumber::today();
+            // A same-day returning walk-in already holds a place; only count it once.
+            \App\Support\DailyCapacity::requireWalkInSpace($day,$id);
+            ['prefix'=>$prefix,'seq'=>$seq,'number'=>$number]=\App\Support\QueueNumber::issue('Walk-in',$day);
+            if(!empty($q['number']))$q['previousNumbers'][]=['number'=>$q['number'],'day'=>$q['queueDay']??null,'replacedAt'=>now()->toIso8601String()];
+            $q['number']=$number;$q['prefix']=$prefix;$q['seq']=$seq;$q['queueDay']=$day;
             $q['source']='Walk-in';$q['status']='Waiting';$q['checkedInAt']=now()->toIso8601String();$q['queueEnteredAt']=$q['checkedInAt'];
             $q['recoveryHistory'][]=['previousStatus'=>'Unfinished','recoveredAt'=>$q['checkedInAt'],'adminName'=>$actor->full_name];
             foreach(['calledAt','servingAt','completedAt','scheduledAt','assignedAdminId','assignedAdminName'] as $field)$q[$field]=null;
             $q['returnPlan']=null;
             if(!empty($q['appointmentId'])&&isset($appointment)&&$appointment)DB::table('shared_appointments')->where('id',$appointment->id)->update(['status'=>'Checked-in','revision'=>$appointment->revision+1,'updated_at'=>now()]);
-            DB::table('queues')->where('id',$id)->update(['status'=>'Waiting','queue_number'=>$q['number'],'prefix'=>$prefix,'seq'=>$seq,'source'=>'Walk-in','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
+            DB::table('queues')->where('id',$id)->update(\App\Support\QueueNumber::queueDayColumns($day)+['status'=>'Waiting','queue_number'=>$q['number'],'prefix'=>$prefix,'seq'=>$seq,'source'=>'Walk-in','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
             \App\Support\SystemAudit::record($actor,'Queue','Returning walk-in joined the queue',$q['visitId']);
             return \App\Support\QueueData::forStaff($q,$actor,true);
         });

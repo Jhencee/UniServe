@@ -46,6 +46,14 @@ final class ArtaSnapshot {
   // Copied forward with the snapshot, so later catalog edits never rewrite history.
   $snapshot['procedureSnapshotVersion']=1;
   $snapshot['transactionType']=in_array($a['transactionType']??null,['G2C','G2B','G2G'],true)?$a['transactionType']:null;
+  // RA 11032 §10 coverage is a service-level determination by OSS; when not recorded it stays unknown (never assumed).
+  // Only a determination documented by the OSS/legal authority (who, designation, reference, date, basis) is captured.
+  $coverage=is_array($a['automaticApprovalCoverage']??null)?$a['automaticApprovalCoverage']:null;
+  $documented=$coverage&&in_array($coverage['status']??null,['covered_original_application','not_covered'],true)
+   &&mb_strlen(trim((string)($coverage['authorityName']??'')))>=3&&mb_strlen(trim((string)($coverage['authorityDesignation']??'')))>=3
+   &&mb_strlen(trim((string)($coverage['validationReference']??'')))>=8&&is_string($coverage['determinationDate']??null)&&mb_strlen(trim((string)($coverage['basis']??'')))>=10
+   &&(($coverage['status']==='not_covered')||in_array($coverage['category']??null,['license','clearance','permit','certification','authorization'],true));
+  $snapshot['automaticApprovalCoverage']=$documented?array_intersect_key($coverage,array_flip(['status','category','authorityName','authorityDesignation','validationReference','determinationDate','basis','recordedBy','recordedAt'])):null;
   $snapshot['whoMayAvail']=is_string($a['whoMayAvail']??null)&&trim($a['whoMayAvail'])!==''?trim($a['whoMayAvail']):null;
   foreach(['procedures'=>5000,'fees'=>2000,'personnel'=>2000,'charterPageReference'=>300] as $field=>$max){
    $value=$a[$field]??'';

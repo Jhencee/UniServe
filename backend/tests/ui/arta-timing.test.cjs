@@ -43,3 +43,23 @@ test('extension request submits evidence and describes the calculated deadline a
  const c={SharedAppointments:{request:async(path,method,body)=>{if(method){posted=body;return {request:{proposedDeadline:'2026-10-14T17:00:00+08:00'}};}return {revision:2,history:[],request:null};}},openModal:(title,content,buttons)=>{html=content;actions=buttons;},document:{getElementById:id=>fields[id]},toast(){},closeModal(){},escapeHtml:String,fmtDateTime:String};
  vm.createContext(c);vm.runInContext(admin.slice(admin.indexOf('async function requestArtaExtension('),admin.indexOf('function recordArtaReceipt(')),c);await c.requestArtaExtension('transaction','T1');await actions[1].action();assert.equal(posted.revision,2);assert.match(html,/existing deadline still applies/);assert.match(html,/2026-10-14/);
 });
+
+test('timing shows the processing end at document issuance separately from release to the client',()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');const c={window:{}};vm.createContext(c);
+ vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/arta-timing.js'),'utf8'),c);
+ const html=c.window.ArtaTiming.render({status:'calculated',countingPolicyScope:'operational',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',completedAt:'2026-10-13T11:00:00+08:00',releasedAt:'2026-10-15T10:00:00+08:00',processingEndEvent:'document_issued',overdue:false});
+ assert.match(html,/Processing completed \(document issued\)/);assert.match(html,/Released to client/);assert.match(html,/Completed Within Operational Deadline/);
+ const same=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',completedAt:'2026-10-13T11:00:00+08:00',releasedAt:'2026-10-13T11:00:00+08:00',processingEndEvent:'service_fulfilled'});
+ assert.match(same,/Processing completed/);assert.doesNotMatch(same,/Released to client/);
+ const sent=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',completedAt:'2026-10-13T15:00:00+08:00',documentReadyAt:'2026-10-13T11:00:00+08:00',processingEndEvent:'document_sent',processingRoute:'digital',awaitingRelease:true});
+ assert.match(sent,/Processing completed \(soft copy sent\)/);assert.match(sent,/Document ready/);assert.match(sent,/Awaiting collection \(not counted as processing time\)/);
+ const unsent=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',documentReadyAt:'2026-10-13T11:00:00+08:00',processingRoute:'digital'});
+ assert.match(unsent,/When the soft copy is sent/);assert.doesNotMatch(unsent,/Processing completed \(/);
+});
+test('timing shows a physical document as still processing until its official issuance, and the Section 10 note without approving',()=>{
+ const t=timing();const c={window:{ArtaTiming:t}};
+ const ready=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',processingRoute:'physical',documentReadyAt:'2026-10-13T09:00:00+08:00',overdue:true,automaticApproval:{status:'overdue_undetermined',reason:'Section 10 coverage of this service has not been validated.',note:'System eligibility assessment only.'}});
+ assert.match(ready,/When the signed document is officially issued/);assert.match(ready,/Document ready \(prepared, not yet issued\)/);assert.match(ready,/Section 10 eligibility assessment/);assert.match(ready,/Overdue · coverage undetermined/);assert.match(ready,/System eligibility assessment only/);assert.doesNotMatch(ready,/Processing completed \(/);
+ const declined=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',timingStopped:true,terminalStatus:'Declined',processingEndEvent:'written_disapproval',disapproval:{reason:'Not enrolled',by:'Staff A',supervisorApproval:{immediateSupervisor:'Head B'}}});
+ assert.match(declined,/Written disapproval/);assert.match(declined,/Not enrolled · by Staff A · approved by Head B/);
+});

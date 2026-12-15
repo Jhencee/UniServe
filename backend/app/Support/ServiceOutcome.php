@@ -32,6 +32,7 @@ class ServiceOutcome {
    $next=match($outcome['status']){'Awaiting Requirements'=>'Awaiting Compliance','Ready for Release'=>'For Release','Disapproved'=>'Declined',default=>$outcome['status']};$reason=trim($outcome['reason']??'');
    if(in_array($next,['Approved','Declined'],true))self::decisionAssignment($key,$q,$actor,$sessionStatus);
    if(in_array($next,['Declined','Awaiting Compliance'],true))abort_if(mb_strlen($reason)<5,422,'A reason of at least 5 characters is required.');
+   $supervisorApproval=$next==='Declined'?ArtaAuthority::supervisorApproval($actor,$outcome):null;
    if($next==='Completed'){
     abort_unless($outcome['fulfillmentConfirmed']??false,422,'Confirm that the service has been fulfilled.');
     abort_if((($t['deliveryFormat']??$q['deliveryFormat']??null)==='digital')&&empty($t['serviceFulfilledAt']),409,'Record verified soft-copy fulfillment through the digital delivery action before completing this request.');
@@ -58,9 +59,11 @@ class ServiceOutcome {
     $appointment=DB::table('shared_appointments')->where('id',substr($key,12))->lockForUpdate()->first();
     if($appointment){$a=json_decode(Crypt::decryptString($appointment->payload),true);abort_unless(($a['assignmentKey']??$key)===$key&&($a['requestStatus']??null)===$old,409,'The appointment request status changed. Refresh and try again.');$reference=$a['requestReference']??$a['code']??$appointment->visit_id;}
    }
-   $lifecycle=TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$reason);$reference=$lifecycle->reference;
+   $lifecycle=TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$reason,null,$supervisorApproval);$reference=$lifecycle->reference;
    if($old!==$next){
-    $entry=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];
+    $entry=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason]+($supervisorApproval?['supervisorApproval'=>$supervisorApproval]:[]);
+    // The visit keeps its own status history, so a decision made before the service record exists is not lost.
+    $q['requestStatusHistory'][]=$entry;
     if($next==='Completed'){$evidence=['source'=>'admin_confirmed_service_fulfillment','queueId'=>$q['id'],'visitCompletedAt'=>$visitCompletedAt->toIso8601String(),'confirmedAt'=>$entry['at'],'confirmedBy'=>$actor->id,'requirementsReady'=>true];$q['serviceFulfilledAt']??=$entry['at'];$q['serviceFulfilledBy']??=$actor->id;$q['serviceFulfillmentEvidenceHistory'][]=$evidence;if($record){$t['serviceFulfilledAt']??=$q['serviceFulfilledAt'];$t['serviceFulfilledBy']??=$q['serviceFulfilledBy'];$t['serviceFulfillmentEvidenceHistory'][]=$evidence;}}
     if($record){$t['requestStatus']=$next;$t['requestStatusReason']=$reason;$t['requestStatusRevision']=(int)($t['requestStatusRevision']??0)+1;$t['requestStatusHistory'][]=$entry;DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>Crypt::encryptString(json_encode($t)),'updated_at'=>now()]);}
     if($appointment){$a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=$entry;DB::table('shared_appointments')->where('id',$appointment->id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);}
@@ -83,6 +86,7 @@ class ServiceOutcome {
    $existing=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();
    $txn=$existing?json_decode(Crypt::decryptString($existing->payload),true):['id'=>'T'.bin2hex(random_bytes(8)),'code'=>TransactionCode::fromDatabase()->next(),'name'=>$q['name'],'type'=>$q['visitorType'],'guestClass'=>$q['guestClass']??'','service'=>$q['serviceKey'],'email'=>$q['email']??'','idNumber'=>$q['idNumber']??'','idType'=>$q['idType']??'','status'=>'Completed','queueId'=>$q['id'],'visitId'=>$q['visitId'],'appointmentId'=>$q['appointmentId']??null,'queueNumber'=>$q['number']??null,'entryMethod'=>$q['source'],'servedBy'=>$actor->full_name,'createdAt'=>$q['createdAt'],'completedAt'=>$q['completedAt']??now()->toIso8601String(),'shared'=>true];
    if(!isset($txn['guestClass']))$txn['guestClass']=$q['guestClass']??'';
+   if(!$existing&&!isset($txn['requestStatusHistory']))$txn['requestStatusHistory']=$q['requestStatusHistory']??[];
    if(!$existing){$txn['assignmentKey']=$q['assignmentKey']??(!empty($q['appointmentId'])?'appointment:'.$q['appointmentId']:'queue:'.$q['id']);$txn['artaSnapshot']=$q['artaSnapshot']??null;$txn['documentOutputSnapshot']=$q['documentOutputSnapshot']??null;$txn['receivedAt']=$q['receivedAt']??$q['createdAt'];$txn['requirementsVerification']=array_merge(QueueData::requirements($q),$q['requirementsVerification']??[]);foreach(['requirementChecks','requirementsHistory','requirementsVerificationHistory','serviceFulfilledAt','serviceFulfilledBy'] as $field)if(array_key_exists($field,$q))$txn[$field]=$q[$field];}
    if(!$existing)$txn['requirementsSnapshot']=$q['requirementsSnapshot']??null;
    $txn['serviceHistory']=$q['serviceHistory']??[];$txn['artaTransferHistory']=$existing?($txn['artaTransferHistory']??$q['artaTransferHistory']??[]):($q['artaTransferHistory']??[]);$txn['transferRevision']=$q['transferRevision']??0;

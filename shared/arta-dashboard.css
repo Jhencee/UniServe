@@ -101,3 +101,11 @@ body #content .staff-attention #artaCurrentDeadlines, .staff-attention-set { dis
 .staff-attention-item.tone-danger .val { color:var(--danger,#c62828); }
 .staff-attention-item.tone-warn .val { color:var(--warn,#b7791f); }
 @media(max-width:600px) { .staff-attention-item { flex:1 1 45%; border-left:0; } }
+
+/* Separate time measurements: queue waiting, ARTA processing and total client time. */
+.arta-time-measures{display:grid;gap:12px;margin:0}
+.arta-time-measure{display:grid;gap:2px}
+.arta-time-measure dt{font-size:.8rem;color:var(--muted,#64748b)}
+.arta-time-measure dd{margin:0;display:grid;gap:2px}
+.arta-time-measure strong{font-size:1.05rem}
+.arta-time-measure small{color:var(--muted,#64748b)}

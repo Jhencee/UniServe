@@ -159,6 +159,8 @@ class SharedFlowController extends Controller {
    // audited endpoint. Generic settings saves must never set or clear it.
    if(array_key_exists('citizensCharter',$previous))$d['settings']['citizensCharter']=$previous['citizensCharter'];
    else unset($d['settings']['citizensCharter']);
+   // Daily intake limits are changed only through the audited capacity endpoint.
+   foreach(['walkInDailyLimit','appointmentDailyLimit'] as $key){if(array_key_exists($key,$previous))$d['settings'][$key]=$previous[$key];else unset($d['settings'][$key]);}
    $d['settings']['appointmentOffices']=['Office of Student Services'];
    DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode($d['settings'],JSON_THROW_ON_ERROR),'revision'=>$row->revision+1]);
    $format=static fn($value)=>is_bool($value)?($value?'Yes':'No'):(is_array($value)?json_encode($value,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):(string)($value??''));

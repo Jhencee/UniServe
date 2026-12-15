@@ -35,6 +35,16 @@ class ArtaServiceController extends Controller {
    'paymentRequirement'=>'sometimes|in:unverified,required,not_required',
    // Operational setting confirmed by the office; not a Citizen's Charter standard, so it does not affect verification.
    'documentOutput'=>'sometimes|in:not_confirmed,none,physical,digital,both',
+   // RA 11032 §10 / IRR Rule VIII coverage. The Super Admin only records a determination already made and documented
+   // by the OSS/legal authority; it is informational and never approves anything.
+   'automaticApprovalCoverage'=>'sometimes|array:status,category,authorityName,authorityDesignation,validationReference,determinationDate,basis',
+   'automaticApprovalCoverage.status'=>'required_with:automaticApprovalCoverage|in:not_determined,covered_original_application,not_covered',
+   'automaticApprovalCoverage.category'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application|in:license,clearance,permit,certification,authorization',
+   'automaticApprovalCoverage.authorityName'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application,not_covered|string|min:3|max:200',
+   'automaticApprovalCoverage.authorityDesignation'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application,not_covered|string|min:3|max:200',
+   'automaticApprovalCoverage.validationReference'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application,not_covered|string|min:8|max:300',
+   'automaticApprovalCoverage.determinationDate'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application,not_covered|date_format:Y-m-d|before_or_equal:today',
+   'automaticApprovalCoverage.basis'=>'nullable|required_if:automaticApprovalCoverage.status,covered_original_application,not_covered|string|min:10|max:1000',
    'extensionEligibility'=>'sometimes|array:eligible,ineligibleConfirmed,charterReference,approvalReference,effectiveDate,noticeMethod',
    'extensionEligibility.eligible'=>'required_with:extensionEligibility|boolean',
    'extensionEligibility.ineligibleConfirmed'=>'sometimes|boolean',
@@ -57,6 +67,11 @@ class ArtaServiceController extends Controller {
    if($eligibility['eligible']??false){abort_unless(in_array($eligibility['noticeMethod']??null,['signed','alternative'],true),422,'Choose the required notice route.');$data['extensionEligibility']=['eligible'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'noticeMethod'=>$eligibility['noticeMethod'],'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];}
    else $data['extensionEligibility']=['eligible'=>false,'ineligibleConfirmed'=>true,'charterReference'=>trim($eligibility['charterReference']),'approvalReference'=>trim($eligibility['approvalReference']),'effectiveDate'=>$date,'verified'=>true,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
   }elseif(isset($data['extensionEligibility']))$data['extensionEligibility']=['eligible'=>false,'verified'=>false,'recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+  if(isset($data['automaticApprovalCoverage'])){
+   $c=$data['automaticApprovalCoverage'];$status=$c['status'];
+   $data['automaticApprovalCoverage']=$status==='not_determined'?['status'=>'not_determined']:['status'=>$status,'category'=>$status==='covered_original_application'?$c['category']:null]+array_map(static fn($v)=>is_string($v)?trim($v):$v,array_intersect_key($c,array_flip(['authorityName','authorityDesignation','validationReference','determinationDate','basis'])));
+   $data['automaticApprovalCoverage']+=['recordedById'=>$user->id,'recordedBy'=>$user->full_name,'recordedAt'=>now()->toIso8601String()];
+  }
   if(array_key_exists('whoMayAvail',$data)){$who=trim((string)($data['whoMayAvail']??''));$data['whoMayAvail']=$who===''?null:$who;}
   if(array_key_exists('processingDuration',$data)){
    $components=\App\Support\ArtaDuration::normalize($data['processingDuration']);
@@ -150,8 +165,10 @@ class ArtaServiceController extends Controller {
     $data['standardsVerified']=false;$data['standardsVerifiedAt']=null;
     $data['standardsVerificationSource']=\App\Support\ArtaReadiness::isLocalMockMode()?'local_mock':'unverified';
    }
+   // Every coverage determination is appended to its own history; earlier determinations are never overwritten.
+   if(isset($data['automaticApprovalCoverage'])){$prior=is_array($old['automaticApprovalCoverage']??null)?$old['automaticApprovalCoverage']:null;$same=$prior&&array_diff_key($prior,array_flip(['recordedById','recordedBy','recordedAt']))==array_diff_key($data['automaticApprovalCoverage'],array_flip(['recordedById','recordedBy','recordedAt']));if($same)unset($data['automaticApprovalCoverage']);else $data['automaticApprovalCoverageHistory']=array_merge(is_array($old['automaticApprovalCoverageHistory']??null)?$old['automaticApprovalCoverageHistory']:[],[$data['automaticApprovalCoverage']]);}
    $changes=[];
-   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','whoMayAvail'=>'Who may avail','processingTime'=>'Processing time','processingUnit'=>'Time unit','processingDuration'=>'Processing time','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output'];
+   $labels=['classification'=>'Classification','transactionType'=>'Type of transaction','whoMayAvail'=>'Who may avail','processingTime'=>'Processing time','processingUnit'=>'Time unit','processingDuration'=>'Processing time','charterReference'=>'Approved Citizen’s Charter reference','charterPageReference'=>'Citizen’s Charter page or section','charterDocumentSnapshot'=>'Citizen’s Charter document snapshot','standardsVerified'=>'Charter verification','standardsVerifiedAt'=>'Verification recorded at','documentOutput'=>'Document output','automaticApprovalCoverage'=>'Section 10 automatic approval coverage','automaticApprovalCoverageHistory'=>'Section 10 coverage history'];
    $labels['effectiveDate']='Standards effective date';
    foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
    if(!$changes)return;

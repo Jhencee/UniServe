@@ -13,7 +13,7 @@ final class ApplicantResponse
         'transactionStatus','requestStatusReason','declineReason','missingRequirements','needsRescheduling',
         'arrivalStatus','arrivalPolicy','reviewDueAt','rescheduleRequested','rescheduleReason',
         'earlierSlotOptIn','followUpTask','followUpTasks','returnPlan','attachments','requirementsSnapshot',
-        'scheduleHistory','ticketHtml','processingDeadline'
+        'scheduleHistory','ticketHtml','processingDeadline','queueNumber'
     ];
 
     private const QUEUE_FIELDS = [

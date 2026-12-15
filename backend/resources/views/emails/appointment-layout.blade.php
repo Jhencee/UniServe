@@ -16,7 +16,7 @@
 <tr>@foreach($pair as $label=>$value)<td width="50%" style="width:50%;vertical-align:top;padding:0 12px 18px 0"><div style="font-size:10px;font-weight:bold;letter-spacing:.6px;text-transform:uppercase;color:#800000">{{ $label }}</div><div style="margin-top:6px;font-size:13px;font-weight:bold;line-height:1.6;word-break:break-word">{{ $value }}</div></td>@endforeach</tr>
 @endforeach
 </table>
-<p style="margin:0;padding-top:14px;border-top:1px dashed #e5e7eb;font-size:11px;line-height:1.6;font-style:italic;color:#6b7280">{{ $scheduled?'Show your Visit ID and required documents at the OSS counter. An Admin will check you in when you arrive. No queue number is issued for scheduled appointments.':'Your requested slot is pending staff approval. Wait for a confirmation email and Visit ID before travelling. Use your request reference to check for updates.' }}</p>
+<p style="margin:0;padding-top:14px;border-top:1px dashed #e5e7eb;font-size:11px;line-height:1.6;font-style:italic;color:#6b7280">{{ ($scheduled?'Show your Visit ID and required documents at the OSS counter. An Admin will check you in when you arrive.':'Your requested slot is pending staff approval. Wait for a confirmation email and Visit ID before travelling. Use your request reference to check for updates.').($queueNumber?' Your appointment queue number is '.$queueNumber.'.':'') }}</p>
 </td></tr>
 <tr><td style="padding:12px 18px;background:#800000;color:#ffffff;border-top:2px dashed #c08080;text-align:center;font-size:11px;line-height:1.6;word-break:break-word"><strong>{{ $visitId?'Visit ID':'Request reference' }}: {{ $visitId??$reference }}</strong>@if($visitId)<br><span style="font-size:10px">Reference: {{ $reference }}</span>@endif</td></tr>
 </table>

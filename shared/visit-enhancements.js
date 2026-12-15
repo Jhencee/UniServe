@@ -168,6 +168,48 @@
     const input=document.getElementById('assistedIdentityOther');input.required=other;
     if(other)input.focus();
   };
+  // Field rules for the assisted walk-in form, matching the Visitor Portal and the server.
+  const ASSISTED_NAME=/^[\p{L}\p{M}][\p{L}\p{M}'\u2019\u2018 .-]*$/u;
+  function assistedGmailOk(email){const m=/^([a-z0-9.]{1,30})(\+[a-z0-9._-]{1,40})?@gmail\.com$/.exec(email);return !!m&&!m[1].startsWith('.')&&!m[1].endsWith('.')&&!m[1].includes('..');}
+  function assistedIssue(id){
+    const el=document.getElementById(id);if(!el)return '';const v=el.value.trim(),student=document.getElementById('assistedType')?.value==='Student';
+    if(id==='assistedFirst'||id==='assistedLast'){const which=id==='assistedFirst'?'first':'last';return !v?'Enter the '+which+' name.':(v.length<2||!ASSISTED_NAME.test(v))?'Enter a valid '+which+' name using letters.':'';}
+    if(id==='assistedStudentNumber')return student&&v&&!/^\d{4}-\d{5}-SM-\d$/.test(v.toUpperCase())?'Use the format 0000-00000-SM-0, or leave it blank.':'';
+    if(id==='assistedContact'){const digits=v.replace(/\D/g,'').replace(/^(?:63|0)/,'');return !digits?'Enter a mobile number.':/^9\d{9}$/.test(digits)?'':'Enter a valid PH mobile number (e.g. +639171234567).';}
+    if(id==='assistedEmail'){const email=v.toLowerCase();if(!email)return '';if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return 'Enter a complete email address, or leave it blank.';const domain=email.split('@').pop();if(domain==='gmail.com'&&!assistedGmailOk(email))return 'Enter a valid Gmail address: letters, numbers and periods only, without a period at the start or end, and no two periods in a row.';return (student?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(domain):domain==='gmail.com')?'':(student?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.');}
+    if(id==='assistedService')return v?'':'Choose a service. If none are listed, add or enable one in Services first.';
+    if(id==='assistedIdentity')return v?'':'Select how identity was verified.';
+    if(id==='assistedIdentityOther')return document.getElementById('assistedIdentity')?.value==='Other'&&v.length<5?'Explain how identity was confirmed (at least 5 characters).':'';
+    return '';
+  }
+  const ASSISTED_FIELDS={assistedService:'service',assistedFirst:'first name',assistedLast:'last name',assistedStudentNumber:'student number format',assistedContact:'mobile number',assistedEmail:'email address',assistedIdentity:'identity verification',assistedIdentityOther:'verification details'};
+  function markAssisted(id,show){
+    const input=document.getElementById(id),field=input?.closest('.field');if(!field)return;
+    const issue=assistedIssue(id),visible=!!issue&&show;
+    field.classList.toggle('has-error',visible);input.setAttribute('aria-invalid',String(visible));
+    const error=field.querySelector('.field-error');if(error)error.textContent=visible?issue:'';
+  }
+  function refreshAssistedState(){
+    const button=document.getElementById('modalBtn1'),hint=document.getElementById('assistedSubmitHint');if(!button||!hint)return true;
+    const missing=Object.keys(ASSISTED_FIELDS).filter(id=>assistedIssue(id)).map(id=>ASSISTED_FIELDS[id]);
+    if(button.dataset.busy!=='1')button.disabled=missing.length>0;
+    hint.textContent=missing.length?'To issue a ticket, complete: '+missing.join(', ')+'.':'';
+    return !missing.length;
+  }
+  window.validateAssistedIntake=function(show){Object.keys(ASSISTED_FIELDS).forEach(id=>markAssisted(id,show));return refreshAssistedState();};
+  function wireAssistedValidation(){
+    const form=document.querySelector('.assisted-intake-form');if(!form)return;
+    const touched=new Set();
+    Object.keys(ASSISTED_FIELDS).forEach(id=>{
+      const input=document.getElementById(id),field=input?.closest('.field');if(!field)return;
+      const error=document.createElement('div');error.className='field-error';error.id=id+'Error';error.setAttribute('role','alert');field.appendChild(error);input.setAttribute('aria-describedby',[input.getAttribute('aria-describedby'),error.id].filter(Boolean).join(' '));
+      input.addEventListener('blur',()=>{if(input.value.trim()||id==='assistedIdentity'){touched.add(id);markAssisted(id,true);}refreshAssistedState();});
+      ['input','change'].forEach(type=>input.addEventListener(type,()=>{if(touched.has(id)||field.classList.contains('has-error'))markAssisted(id,true);refreshAssistedState();}));
+    });
+    ['assistedType','assistedIdentity'].forEach(id=>document.getElementById(id)?.addEventListener('change',()=>{['assistedStudentNumber','assistedEmail','assistedIdentityOther'].forEach(other=>{if(touched.has(other))markAssisted(other,true);});refreshAssistedState();}));
+    form.insertAdjacentHTML('beforeend','<p class="field-hint assisted-submit-hint" id="assistedSubmitHint" aria-live="polite"></p>');
+    refreshAssistedState();
+  }
   window.openAssistedIntake=function(){
     const services=(loadDB().services||[]).filter(s=>!s.disabled);
     const required='<span class="req" aria-hidden="true">*</span>';
@@ -175,7 +217,7 @@
     const form='<div class="assisted-intake-form">'+
       '<p class="assisted-intake-intro">Enter the visitor details, then verify their identity at the counter. Fields marked * are required.</p>'+
       '<div class="field"><label for="assistedType">Visitor type '+required+'</label><select id="assistedType" onchange="updateAssistedVisitorType()"><option>Student</option><option>Guest</option></select></div>'+
-      '<div class="field"><label for="assistedService">Service</label><select id="assistedService">'+services.map(s=>'<option value="'+esc(s.key)+'">'+esc(s.label)+'</option>').join('')+'</select></div>'+
+      '<div class="field"><label for="assistedService">Service '+required+'</label><select id="assistedService">'+services.map(s=>'<option value="'+esc(s.key)+'">'+esc(s.label)+'</option>').join('')+'</select></div>'+
       '<fieldset class="assisted-form-section"><legend>Personal details</legend><div class="form-row"><div class="field"><label for="assistedFirst">First name '+required+'</label><input id="assistedFirst" maxlength="75" autocomplete="given-name" placeholder="Juan" required></div><div class="field"><label for="assistedLast">Last name '+required+'</label><input id="assistedLast" maxlength="74" autocomplete="family-name" placeholder="Dela Cruz" required></div></div>'+
       '<div class="field" id="assistedStudentField"><label for="assistedStudentNumber">Student number <span class="opt">(if available)</span></label><input id="assistedStudentNumber" maxlength="15" autocomplete="off" autocapitalize="characters" placeholder="0000-00000-SM-0" oninput="maskAssistedStudentNumber(this)" onblur="formatAssistedStudentNumber(this)"></div>'+
       '<div class="field" id="assistedGuestField" hidden><label for="assistedIdType">Valid ID type <span class="opt">(if available)</span></label><select id="assistedIdType"><option value="">Select ID type</option>'+idTypes.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('')+'</select></div></fieldset>'+
@@ -186,17 +228,18 @@
     openModal('Assisted walk-in',form,[
       {label:'Cancel',cls:'btn-ghost',action:closeModal},
       {label:'Issue ticket',cls:'btn-primary',action:async()=>{
-        const button=document.getElementById('modalBtn1');if(button)button.disabled=true;
+        const button=document.getElementById('modalBtn1');if(button?.dataset.busy==='1')return;
+        if(!validateAssistedIntake(true)){document.querySelector('.assisted-intake-form .field.has-error input, .assisted-intake-form .field.has-error select, .assisted-intake-form .field.has-error textarea')?.focus();return;}
+        if(button){button.dataset.busy='1';button.disabled=true;}
         const value=id=>document.getElementById(id).value.trim();
         try{
           const service=services.find(s=>s.key===value('assistedService'));
           if(!service)throw Error('Choose a service.');
-          for(const id of ['assistedFirst','assistedLast','assistedContact','assistedEmail','assistedIdentity']){const input=document.getElementById(id);if(!input.reportValidity()){if(button)button.disabled=false;return;}}
           const first=value('assistedFirst'),last=value('assistedLast'),student=value('assistedType')==='Student',idNumber=student?value('assistedStudentNumber'):'';
           const email=value('assistedEmail').trim().toLowerCase(),emailDomain=email.split('@').pop();
+          if(email&&(emailDomain==='gmail.com'?!assistedGmailOk(email):false))throw Error('Enter a valid Gmail address.');
           if(email&&!(student?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(emailDomain):emailDomain==='gmail.com'))throw Error(student?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.');
           const identityOther=document.getElementById('assistedIdentityOther');
-          if(value('assistedIdentity')==='Other'&&!identityOther.reportValidity()){if(button)button.disabled=false;return;}
           const identityCheck=value('assistedIdentity')==='Other'?identityOther.value.trim():value('assistedIdentity');
           if(identityCheck.length<5)throw Error('Explain how identity was confirmed.');
           const validName=name=>name.length>=2&&/^[\p{L}\p{M}][\p{L}\p{M}'\u2019\u2018 .-]*$/u.test(name);
@@ -208,7 +251,8 @@
           const ticket='<section class="issued-walkin-ticket"><div class="issued-ticket-heading"><p class="issued-ticket-label">OSS walk-in ticket</p><span class="issued-ticket-status">Issued</span></div><div class="issued-ticket-number">'+esc(q.number)+'</div><p class="issued-ticket-caption">Your queue number</p><dl class="issued-ticket-details"><div><dt>Visit ID</dt><dd class="issued-ticket-id">'+esc(q.visitId)+'</dd></div><div><dt>Service</dt><dd>'+esc(q.serviceLabel)+'</dd></div></dl><p class="issued-ticket-note">Wait for your number to be called. Contact the OSS counter for updates or recovery; staff will check your identity.</p></section>';
           openModal('Walk-in ticket issued',ticket,[{label:'Done',cls:'btn-ghost',action:()=>{closeModal();renderQueueDashboard();}},{label:'Print ticket',cls:'btn-primary',action:()=>printInjected(ticket)}]);
           toast('Assisted walk-in added to the queue.','ok');
-        }catch(e){toast(esc(e.message),'err');if(button)button.disabled=false;}
+        }catch(e){toast(esc(e.message),'err');if(button){delete button.dataset.busy;refreshAssistedState();}}
       }}]);
+    wireAssistedValidation();
   };
 })();

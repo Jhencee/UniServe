@@ -6,11 +6,16 @@ function setup(request){
  vm.createContext(c);vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/audit-trail.js'),'utf8'),c);return {c,elements,getExport:()=>exported};
 }
 function row(id){return {id,actor_name:'System',category:'System',action:'Event '+id,created_at:'2026-10-13 08:00:00',changes:[]};}
-test('restored Super Admin view starts only after the server-backed audit renderer is installed',()=>{
+test('restored Super Admin view starts only after the server-backed audit renderer is installed',async()=>{
  const source=fs.readFileSync(path.resolve(__dirname,'../../../Super Admin/super-admin.js'),'utf8');
- let ready;const calls=[];const c={document:{addEventListener:(name,fn)=>{assert.equal(name,'DOMContentLoaded');ready=fn;}},renderSidebar(){},navigate:view=>calls.push(['legacy',view]),sessionStorage:{getItem:()=> 'activitylog'},currentUser:{id:'super'}};
- vm.createContext(c);vm.runInContext(source.slice(source.lastIndexOf('renderSidebar();')),c);
- assert.deepEqual(calls,[]);c.navigate=view=>calls.push(['server',view]);ready();assert.deepEqual(calls,[['server','activitylog']]);
+ // Startup waits for the server to confirm the staff session (window.staffSessionReady) before restoring a view.
+ const boot=sessionOk=>{let ready;const calls=[],store=new Map([['uniserve_super_view:super','activitylog']]);
+  const c={window:{staffSessionReady:Promise.resolve(sessionOk)},TITLES:{dashboard:['Dashboard',''],activitylog:['Activity Log','']},document:{addEventListener:(name,fn)=>{assert.equal(name,'DOMContentLoaded');ready=fn;}},renderSidebar(){},initializeStaffModuleHistory(){},navigate:view=>calls.push(['legacy',view]),sessionStorage:{getItem:key=>store.has(key)?store.get(key):null,removeItem:key=>store.delete(key)},currentUser:{id:'super'}};
+  vm.createContext(c);vm.runInContext(source.slice(source.lastIndexOf('renderSidebar();')),c);return {c,calls,ready:()=>ready()};};
+ const ok=boot(true);
+ assert.deepEqual(ok.calls,[]);ok.c.navigate=view=>ok.calls.push(['server',view]);await ok.ready();assert.deepEqual(ok.calls,[['server','activitylog']]);
+ const rejected=boot(false);rejected.c.navigate=view=>rejected.calls.push(['server',view]);await rejected.ready();
+ assert.deepEqual(rejected.calls,[],'no view is restored when the server rejects the staff session');
 });
 test('audit filters and pagination use the server, including pages beyond 500 records',async()=>{
  let called;const {c,elements}=setup(async url=>{called=url;return {data:[row(501)],current_page:17,last_page:17,total:501}});

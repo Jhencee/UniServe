@@ -25,7 +25,7 @@ class PickupController extends Controller {
     if(!empty($p['appointmentId'])&&(!$appointment||$p['appointmentId']!==$appointment->id)){$pickupAppointment=DB::table('shared_appointments')->where('id',$p['appointmentId'])->lockForUpdate()->first();if($pickupAppointment){$pa=json_decode(Crypt::decryptString($pickupAppointment->payload),true);abort_unless(($pa['assignmentKey']??$key)===$key&&($pa['requestStatus']??null)===$old,409,'The pickup appointment status changed.');}}
    }
   }
-  $reason=match($next){'In Progress'=>'Document preparation started.','For Release'=>'Document prepared for physical release.','Completed'=>'Document physically released.',default=>''};
+  $reason=match($next){'In Progress'=>'Document preparation started.','For Release'=>'Document prepared for release.','Completed'=>'Document physically released.',default=>''};
   \App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$reason);
   if($old===$next)return;
   $history=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$reason];
@@ -208,6 +208,71 @@ class PickupController extends Controller {
   });
   if($notification['emailQueued']&&config('mail.default')==='smtp'&&config('mail.mailers.smtp.username')&&config('mail.mailers.smtp.password'))\App\Jobs\DeliverAppointmentNotifications::dispatch();
   return response()->json(['saved'=>true]+$notification);
+ }
+ /**
+  * Records the official issuance of a signed physical document (RA 11032 §4(j), IRR Rule I §4(yy)).
+  * Marking a document Ready does not stop ARTA processing time; this server-timestamped event does.
+  * It is recorded once, cannot be backdated or edited, and is kept apart from release to the client.
+  */
+ public function issue(Request $r,string $id) {
+  $actor=StaffAuth::user($r,'ADMIN');
+  $data=$r->validate(['confirmSigned'=>'required|accepted','issuanceReference'=>'nullable|string|max:120']);
+  DB::transaction(function()use($actor,$data,$id){
+   $row=DB::table('shared_transactions')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
+   $record=json_decode(Crypt::decryptString($row->payload),true);
+   abort_unless(($record['status']??'')==='Completed'&&!empty($record['service']),422,'Only completed service records have a document to issue.');
+   if(ServicePrivacy::confidential($record['service']))abort_unless(CaseAccess::canEdit($actor,$id),403,'Assigned Admin and active confidential access are required.');
+   abort_if(($record['requestStatus']??null)==='Declined',409,'A disapproved request has no document to issue. Its written disapproval ends processing time.');
+   abort_unless(DocumentOutput::allowsPhysical(DocumentOutput::of($record)),409,'This service does not provide a physical copy.');
+   abort_if(($record['deliveryFormat']??null)==='digital',409,'The visitor chose a soft copy. Its successful sending is the issuance.');
+   abort_unless(($record['pickupStatus']??null)==='Ready',409,'Mark the document ready before recording its official issuance.');
+   abort_if(!empty($record['documentIssuedAt']),409,'The official issuance of this document is already recorded.');
+   $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();abort_unless($queue,409,'The original visit is unavailable.');
+   $original=QueueData::read($queue->portal_payload);
+   abort_if(!empty($original['documentIssuedAt']),409,'The official issuance of this document is already recorded.');
+   $at=now()->toIso8601String();$reference=trim((string)($data['issuanceReference']??''));
+   foreach(['record','original'] as $target){${$target}['documentIssuedAt']=$at;${$target}['documentIssuedBy']=$actor->id;${$target}['documentIssuedByName']=$actor->full_name;${$target}['documentIssuanceSource']='recorded_at_issuance';if($reference!=='')${$target}['documentIssuanceReference']=$reference;}
+   DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);
+   DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($original)]);
+   SystemAudit::record($actor,'Transactions','Recorded official document issuance',$record['code']??$id,[['field'=>'Official issuance','from'=>'Not recorded','to'=>$at]]);
+  });
+  return response()->json(['saved'=>true]);
+ }
+ /**
+  * Controlled reconciliation of a past official issuance for a physical document that was prepared or released
+  * before UniServe recorded issuance separately. Super Admin only, with documentary evidence, the actual historical
+  * date and time and the staff member who issued it. Recorded once and audited. It adds a dated issuance entry and
+  * never edits the Ready mark, the release record, the status history or the stored original deadline. Without
+  * verifiable evidence nothing is recorded and the transaction stays under review.
+  */
+ public function reconcileIssuance(Request $r,string $id) {
+  $actor=StaffAuth::user($r,'SUPER_ADMIN');
+  $data=$r->validate(['issuedAt'=>'required|date|before_or_equal:now','responsibleStaffName'=>'required|string|min:3|max:200','responsibleStaffId'=>'nullable|string|max:80','evidenceReference'=>'required|string|min:5|max:300','evidence'=>'required|string|min:10|max:1000','confirmVerified'=>'required|accepted']);
+  $issuedAt=\Carbon\CarbonImmutable::parse($data['issuedAt'])->setTimezone('Asia/Manila');
+  if(!empty($data['responsibleStaffId']))abort_unless(DB::table('staff_users')->where('id',$data['responsibleStaffId'])->exists(),422,'The responsible staff member was not found.');
+  DB::transaction(function()use($actor,$data,$id,$issuedAt){
+   $row=DB::table('shared_transactions')->where('id',$id)->lockForUpdate()->first();abort_unless($row,404);
+   $record=json_decode(Crypt::decryptString($row->payload),true);
+   abort_unless(($record['status']??'')==='Completed'&&!empty($record['service']),422,'Only completed service records have a document to reconcile.');
+   if(ServicePrivacy::confidential($record['service']))abort_unless(CaseAccess::canView($actor,$id),403,'Active confidential access is required.');
+   abort_if(($record['requestStatus']??null)==='Declined',409,'A disapproved request has no document to issue. Its written disapproval ends processing time.');
+   abort_unless(DocumentOutput::allowsPhysical(DocumentOutput::of($record)),409,'This service does not provide a physical copy.');
+   abort_if(($record['deliveryFormat']??null)==='digital',409,'The visitor chose a soft copy. Its recorded sending time is the issuance.');
+   abort_unless(in_array($record['pickupStatus']??null,['Ready','Claimed'],true),409,'Only a prepared or released physical document can have a historical issuance reconciled.');
+   abort_if(!empty($record['documentIssuedAt']),409,'The official issuance of this document is already recorded and cannot be replaced.');
+   $queue=DB::table('queues')->where('id',$row->queue_id)->lockForUpdate()->first();abort_unless($queue,409,'The original visit is unavailable.');
+   $original=QueueData::read($queue->portal_payload);abort_if(!empty($original['documentIssuedAt']),409,'The official issuance of this document is already recorded and cannot be replaced.');
+   $registered=$original['createdAt']??null;
+   if(is_string($registered)&&$registered!=='')abort_if($issuedAt->lt(\Carbon\CarbonImmutable::parse($registered)),422,'The issuance cannot be earlier than the visit registration.');
+   $released=$record['documentReleasedAt']??$original['documentReleasedAt']??null;
+   if(is_string($released)&&$released!=='')abort_if($issuedAt->gt(\Carbon\CarbonImmutable::parse($released)),422,'The issuance cannot be later than the recorded release to the client.');
+   $entry=['issuedAt'=>$issuedAt->toIso8601String(),'responsibleStaff'=>trim($data['responsibleStaffName']),'responsibleStaffId'=>$data['responsibleStaffId']??null,'evidenceReference'=>trim($data['evidenceReference']),'evidence'=>trim($data['evidence']),'recordedById'=>$actor->id,'recordedBy'=>$actor->full_name,'recordedAt'=>now()->toIso8601String()];
+   foreach(['record','original'] as $target){${$target}['documentIssuedAt']=$entry['issuedAt'];${$target}['documentIssuedBy']=$entry['responsibleStaffId'];${$target}['documentIssuedByName']=$entry['responsibleStaff'];${$target}['documentIssuanceSource']='historical_reconciliation';${$target}['documentIssuanceReconciliation']=$entry;}
+   DB::table('shared_transactions')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($record)),'updated_at'=>now()]);
+   DB::table('queues')->where('id',$queue->id)->update(['portal_payload'=>QueueData::write($original)]);
+   SystemAudit::record($actor,'Transactions','Reconciled historical document issuance',$record['code']??$id,[['field'=>'Official issuance','from'=>'Not recorded','to'=>$entry['issuedAt']],['field'=>'Issued by','from'=>'','to'=>$entry['responsibleStaff']],['field'=>'Evidence','from'=>'','to'=>$entry['evidenceReference'].' — '.$entry['evidence']]]);
+  });
+  return response()->json(['saved'=>true]);
  }
  public function join(Request $r,string $visitId) {
   return DB::transaction(function()use($r,$visitId){

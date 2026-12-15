@@ -38,6 +38,7 @@ class AppointmentController extends Controller {
   $a['requestStatus']??=null;
   $record=array_merge($a,['id'=>$row->id,'requestReference'=>$a['requestReference']??$a['code']??$row->visit_id,'visitId'=>str_starts_with($row->visit_id,'VIS-')?$row->visit_id:null,'status'=>$row->status,'date'=>$row->date,'time'=>$row->time,'queueId'=>$row->queue_id,'revision'=>$row->revision,'shared'=>true]);
   $record['transactionStatus']=\App\Support\TransactionStatus::label($record['requestStatus']??null);
+  $record['queueNumber']=($row->queue_number??null)?:($a['queueNumber']??null);
   unset($record['arrivalStatus'],$record['lateMinutes']);
   if($row->date&&$row->time&&in_array($row->status,['Booked','Checked-in','Completed'],true)){
    $scheduled=CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila');
@@ -197,7 +198,9 @@ class AppointmentController extends Controller {
   if(!empty($d['exclude'])){$row=DB::table('shared_appointments')->where('id',$d['exclude'])->first();abort_unless($row,404);$this->access($r,$row);$except=$row->id;}
   $serviceKey=$except ? $row->service_key : ($d['serviceKey'] ?? null);
   $availability=\App\Support\AppointmentSlots::availability($d['date'],$d['office'],$except,$serviceKey);
-  $result=['offices'=>\App\Support\AppointmentSlots::offices(),'slots'=>array_values(array_map(fn($slot)=>$slot['time'],array_filter($availability,fn($slot)=>$slot['available']))),'slotMinutes'=>30];
+  $daily=\App\Support\DailyCapacity::appointment($d['date'],$except);
+  $result=['offices'=>\App\Support\AppointmentSlots::offices(),'slots'=>array_values(array_map(fn($slot)=>$slot['time'],array_filter($availability,fn($slot)=>$slot['available']))),'slotMinutes'=>30,
+   'dailyCapacity'=>['limit'=>$daily['limit'],'remaining'=>$daily['remaining'],'full'=>$daily['full']]+($r->bearerToken()?['booked'=>$daily['booked']]:[])];
   if($r->bearerToken()){
    StaffAuth::user($r,'ADMIN');$result['availability']=$availability;
    if($except&&in_array($row->status,['Requested','Booked','Checked-in'])&&$row->date===$d['date']){
@@ -240,10 +243,12 @@ class AppointmentController extends Controller {
    if($missing)throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload a file for each requirement: '.implode(', ',$missing).'.']);
    do{$visitId='APT-'.strtoupper(Str::random(6));}while(DB::table('shared_appointments')->where('visit_id',$visitId)->orWhere('id',$visitId)->exists());
    $receivedAt=now()->toIso8601String();foreach($files as &$file)$file['uploadedAt']=$receivedAt;unset($file);
-   $a=array_merge($d,['id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','requestStatus'=>'Pending','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>$receivedAt,'shared'=>true,'revision'=>0]);
+   // Appointment queue numbers (A-###) follow the appointment's own operating day.
+   $issued=\App\Support\QueueNumber::issue('Appointment',$d['date']);
+   $a=array_merge($d,['queueNumber'=>$issued['number'],'queueDay'=>$issued['day'],'id'=>$visitId,'code'=>$visitId,'requestReference'=>$visitId,'visitId'=>null,'email'=>strtolower($d['email']),'service'=>$svc->label,'status'=>'Requested','requestStatus'=>'Pending','date'=>$d['date'],'time'=>$d['time'],'preferredDate'=>$d['date'],'preferredTime'=>$d['time'],'queueId'=>null,'attachments'=>$files,'createdAt'=>$receivedAt,'shared'=>true,'revision'=>0]);
    $a['assignmentKey']='appointment:'.$a['id'];$a['artaSnapshot']=\App\Support\ArtaSnapshot::forService($d['serviceKey']);$a['documentOutputSnapshot']=\App\Support\DocumentOutput::forService($d['serviceKey']);$a['requirementsSnapshot']=\App\Support\ServiceRequirements::snapshot($d['serviceKey'],'appointment');$a['receivedAt']=$a['createdAt'];
    $a['possibleDuplicate']=DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($a['email']))->where('service_key',$d['serviceKey'])->whereIn('status',['Requested','Booked','Checked-in'])->exists();
-   DB::table('shared_appointments')->insert(['id'=>$a['id'],'visit_id'=>$visitId,'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$d['serviceKey'],'submission_key'=>$d['submissionKey']??null,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'payload'=>Crypt::encryptString(json_encode($a)),'created_at'=>now(),'updated_at'=>now()]);
+   DB::table('shared_appointments')->insert(\App\Support\QueueNumber::appointmentColumns($issued)+['id'=>$a['id'],'visit_id'=>$visitId,'email'=>\App\Support\EmailIndex::key($a['email']),'service_key'=>$d['serviceKey'],'submission_key'=>$d['submissionKey']??null,'status'=>'Requested','date'=>$d['date'],'time'=>$d['time'],'payload'=>Crypt::encryptString(json_encode($a)),'created_at'=>now(),'updated_at'=>now()]);
    $body='Hi '.$a['name'].",\n\nWe received your appointment request. OSS will review it and email you when it is confirmed or if you need to take another step. This is not a confirmed appointment; please wait for a confirmation email before travelling.\n\nService: ".$a['service']."\nDate: ".CarbonImmutable::parse($d['date'],'Asia/Manila')->format('l, F j, Y')."\nTime: ".CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila')->format('g:i A')."\nRequest reference: ".$visitId."\n\nOffice of Student Services";
    $requestPass=['name'=>$a['name'],'email'=>$a['email'],'type'=>$a['type']??'Guest','guestClass'=>$a['guestClass']??'','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'service'=>$a['service'],'status'=>'Requested','date'=>$a['date'],'time'=>$a['time'],'requestReference'=>$visitId,'createdAt'=>$a['createdAt']];
    $attachment=['name'=>'UniServe-'.$visitId.'-ticket.pdf','mime'=>'application/pdf','content'=>\App\Support\VisitTicketPdf::appointment($requestPass)];
@@ -315,10 +320,18 @@ class AppointmentController extends Controller {
    unset($payload['ticketHtml']);
    $payload['scheduleHistory'][]=['date'=>$row->date,'time'=>$row->time,'status'=>$row->status,'changedAt'=>now()->toIso8601String(),'changedBy'=>$u->full_name];
    unset($payload['reviewExpiredAt']);
+   // Moving to another operating day takes the next A-number of that day; the old number stays in history, never reused.
+   $queueNumberColumns=[];$current=\App\Support\QueueNumber::forAppointment($row,$original);
+   if($current['day']!==$d['date']||!$current['number']){
+    $issued=\App\Support\QueueNumber::issue('Appointment',$d['date']);
+    if($current['number'])$payload['previousQueueNumbers'][]=['number'=>$current['number'],'day'=>$current['day'],'replacedAt'=>now()->toIso8601String()];
+    $payload['queueNumber']=$issued['number'];$payload['queueDay']=$issued['day'];
+    $queueNumberColumns=\App\Support\QueueNumber::appointmentColumns($issued);
+   }
    $payload['office']='Office of Student Services';$payload['scheduledConfirmedAt']=now()->toIso8601String();$payload['earlierSlotOptIn']=false;$payload['rescheduleRequested']=false;$payload['calendarReview']=false;unset($payload['rescheduleReason']);
    if($row->queue_id){$previous=DB::table('queues')->where('id',$row->queue_id)->first();if($previous)$payload['serviceHistory']=\App\Support\QueueData::read($previous->portal_payload)['serviceHistory']??[];}
    DB::table('shared_appointments')->where('id',$id)->update(['payload'=>Crypt::encryptString(json_encode($payload))]);
-   DB::table('shared_appointments')->where('id',$id)->update(['date'=>$d['date'],'time'=>$d['time'],'status'=>'Booked','revision'=>$row->revision+1,'updated_at'=>now()]);
+   DB::table('shared_appointments')->where('id',$id)->update($queueNumberColumns+['date'=>$d['date'],'time'=>$d['time'],'status'=>'Booked','revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record($u,'Appointments',$row->status==='Requested'?'Appointment scheduled':'Appointment rescheduled',$row->visit_id,[['field'=>'Schedule','from'=>$row->date?CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila')->format('M j, Y, g:i A'):'Not set','to'=>$at->format('M j, Y, g:i A')]]);
    $a=self::present(DB::table('shared_appointments')->where('id',$id)->first());
    $notify=Request::create('/','POST',['visitId'=>$a['visitId'],'email'=>$a['email'],'name'=>$a['name'],'service'=>$a['service'],'date'=>$a['date'],'time'=>$a['time'],'kind'=>$row->status==='Requested'?'confirmation':'rescheduled']);$notify->headers->set('Authorization','Bearer '.$r->bearerToken());
@@ -345,7 +358,7 @@ class AppointmentController extends Controller {
    if(config('services.appointment_lifecycle_integration',false)){
     $key=$a['assignmentKey']??('appointment:'.$row->id);
     $reference=$a['requestReference']??$a['code']??$row->visit_id;
-    $lifecycle=\App\Support\TransactionLifecycleService::change($key,$reference,$a['requestStatus']??null,$next,$u,$reason);$noticeReference=$lifecycle->reference;
+    $lifecycle=\App\Support\TransactionLifecycleService::change($key,$reference,$a['requestStatus']??null,$next,$u,$reason,null,$supervisorApproval??null);$noticeReference=$lifecycle->reference;
    }
    $decidedAt=now()->toIso8601String();$a['requestStatus']=$next;$a['requestStatusReason']=$reason;$a['requestStatusHistory'][]=['from'=>$old,'to'=>$next,'by'=>$u->full_name,'at'=>$decidedAt,'reason'=>$reason];
    if($next==='Declined')$a['disapprovalApprovalHistory'][]=$supervisorApproval+['decisionMakerId'=>$u->id,'decisionMaker'=>$u->full_name,'reason'=>$reason,'decidedAt'=>$decidedAt,'approvedAt'=>$decidedAt];
@@ -503,14 +516,18 @@ class AppointmentController extends Controller {
    }
    $id=$row->queue_id?:'Q'.bin2hex(random_bytes(8));
    if($row->queue_id)abort_unless(DB::table('queues')->where('id',$id)->where('status','Unfinished')->exists(),409,'Review the linked visit before check-in.');
-   $q=['id'=>$id,'number'=>null,'visitId'=>$row->visit_id,'visitorType'=>$a['type'],'name'=>$a['name'],'email'=>$a['email'],'contact'=>$a['contact'],'idNumber'=>$a['idNumber']??'','serviceKey'=>$row->service_key,'serviceLabel'=>$a['service'],'source'=>'Appointment','appointmentId'=>$row->id,'office'=>$a['office']??'Office of Student Services','scheduledAt'=>CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila')->toIso8601String(),'status'=>'Waiting','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'createdAt'=>now()->toIso8601String(),'checkedInAt'=>now()->toIso8601String(),'assignedAdminId'=>null,'assignedAdminName'=>null,'shared'=>true];
+   // Keep the A-number issued for this appointment day; legacy requests without one receive the next number now.
+   $current=\App\Support\QueueNumber::forAppointment($row,$a);
+   if($current['number']&&$current['day']===$row->date){$number=$current+['prefix'=>\App\Support\QueueNumber::APPOINTMENT,'seq'=>(int)substr($current['number'],2)];}
+   else{$number=\App\Support\QueueNumber::issue('Appointment',$row->date);DB::table('shared_appointments')->where('id',$row->id)->update(\App\Support\QueueNumber::appointmentColumns($number)+['updated_at'=>now()]);}
+   $q=['id'=>$id,'number'=>$number['number'],'prefix'=>$number['prefix'],'seq'=>$number['seq'],'queueDay'=>$number['day'],'visitId'=>$row->visit_id,'visitorType'=>$a['type'],'name'=>$a['name'],'email'=>$a['email'],'contact'=>$a['contact'],'idNumber'=>$a['idNumber']??'','serviceKey'=>$row->service_key,'serviceLabel'=>$a['service'],'source'=>'Appointment','appointmentId'=>$row->id,'office'=>$a['office']??'Office of Student Services','scheduledAt'=>CarbonImmutable::parse($row->date.' '.$row->time,'Asia/Manila')->toIso8601String(),'status'=>'Waiting','isSenior'=>$a['isSenior']??false,'isPWD'=>$a['isPWD']??false,'createdAt'=>now()->toIso8601String(),'checkedInAt'=>now()->toIso8601String(),'assignedAdminId'=>null,'assignedAdminName'=>null,'shared'=>true];
    $q['serviceHistory']=$a['serviceHistory']??[];$q['artaTransferHistory']=$a['artaTransferHistory']??[];$q['transferRevision']=$a['transferRevision']??0;$q['requestStatus']=$a['requestStatus']??null;$q['requestStatusReason']=$a['requestStatusReason']??'';
    if(!empty($a['pickupTransactionId'])){$q['pickupTransactionId']=$a['pickupTransactionId'];$q['pickupOfVisitId']=$a['pickupOfVisitId']??null;}
    if($row->queue_id){$previous=DB::table('queues')->where('id',$row->queue_id)->first();if($previous){$oldQueue=\App\Support\QueueData::read($previous->portal_payload);foreach(['requirementChecks','requirementsHistory','requirementsVerification','requirementsVerificationHistory'] as $field)if(array_key_exists($field,$oldQueue))$q[$field]=$oldQueue[$field];}}
    $q['idType']=$a['idType']??'';$q['guestClass']=$a['guestClass']??'';
     \App\Support\ServiceOutcome::save($q,StaffAuth::user($r,'ADMIN'));
    $q['assignmentKey']=$a['assignmentKey']??('appointment:'.$a['id']);$q['artaSnapshot']=$a['artaSnapshot']??null;$q['documentOutputSnapshot']=$a['documentOutputSnapshot']??null;$q['requirementsSnapshot']=$a['requirementsSnapshot']??null;$q['receivedAt']=$a['receivedAt']??$a['createdAt']??$q['createdAt'];
-   DB::table('queues')->updateOrInsert(['id'=>$id],\App\Support\QueueData::index($q)+['queue_number'=>'SCHED-'.substr($id,1,12),'prefix'=>'S','seq'=>0,'visitor_type'=>$a['type'],'visitor_name'=>null,'service_label_text'=>$a['service'],'contact'=>null,'id_number'=>null,'source'=>'Appointment','status'=>'Waiting','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
+   DB::table('queues')->updateOrInsert(['id'=>$id],\App\Support\QueueData::index($q)+\App\Support\QueueNumber::queueDayColumns($number['day'])+['queue_number'=>$number['number'],'prefix'=>$number['prefix'],'seq'=>$number['seq'],'visitor_type'=>$a['type'],'visitor_name'=>null,'service_label_text'=>$a['service'],'contact'=>null,'id_number'=>null,'source'=>'Appointment','status'=>'Waiting','assigned_admin_id'=>null,'assigned_admin_name'=>null,'called_at'=>null,'serving_at'=>null,'completed_at'=>null,'portal_payload'=>\App\Support\QueueData::write($q)]);
    DB::table('shared_appointments')->where('id',$row->id)->update(['queue_id'=>$id,'status'=>'Checked-in','revision'=>$row->revision+1,'updated_at'=>now()]);
    SystemAudit::record($r->bearerToken()?StaffAuth::user($r):null,'Appointments','Appointment checked in',$row->visit_id);
    return ['appointment'=>self::present(DB::table('shared_appointments')->where('id',$row->id)->first()),'queue'=>\App\Support\QueueData::forStaff($q,StaffAuth::user($r,'ADMIN'))];

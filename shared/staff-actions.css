@@ -234,3 +234,23 @@ body .assisted-intake-form .ph-phone-input:focus-within { border-color:var(--con
  #content .staff-messages .bubble { max-width:85%; }
  #content .staff-messages .chat-input-row { gap:6px; padding:10px 12px 12px; }
 }
+
+/* Daily intake capacity dialog */
+.capacity-settings .capacity-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin:12px 0 14px; }
+.capacity-summary-item { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,var(--surface)); }
+.capacity-summary-item span { color:var(--text-soft); font-size:.74rem; font-weight:600; }
+.capacity-summary-item strong { font-size:1rem; }
+.capacity-summary-item small { color:var(--text-soft); font-size:.74rem; }
+.capacity-summary-item.is-full { border-color:var(--danger); }
+.capacity-summary-item .capacity-full { color:var(--danger); font-weight:600; }
+.scheduled-visits-title .appointment-capacity-button { margin-top:6px; }
+/* Transaction ownership (forwarding to the Super Admin) */
+.ownership-pill { display:inline-block; margin-top:3px; padding:1px 8px; border-radius:999px; font-size:.7rem; font-weight:600; background:var(--surface-2,#f3f4f6); color:var(--text-soft); }
+.ownership-pill.is-forwarded { background:rgba(180,83,9,.12); color:#92400e; }
+.ownership-pill.is-taken { background:rgba(128,0,0,.1); color:var(--accent-strong,#800000); }
+/* Assisted walk-in: inline validation */
+.assisted-intake-form .field-error { display:none; margin-top:4px; color:var(--danger,#c62828); font-size:.74rem; }
+.assisted-intake-form .field.has-error .field-error { display:block; }
+.assisted-intake-form .field.has-error input, .assisted-intake-form .field.has-error select, .assisted-intake-form .field.has-error textarea { border-color:var(--danger,#c62828); box-shadow:0 0 0 3px rgba(198,40,40,.12); }
+.assisted-submit-hint:empty { display:none; }
+.assisted-submit-hint { margin:10px 0 0; color:var(--text-soft); }

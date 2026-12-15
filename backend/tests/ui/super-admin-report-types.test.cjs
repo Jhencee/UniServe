@@ -30,3 +30,14 @@ test('recovery distinguishes unavailable history, date filtering and restore pro
  s.run("systemReportRange={from:'2026-10-26',to:'2026-10-26'};systemReportRecovery={backups:[{savedAt:'2026-10-26T02:00:00Z',kind:'manual',tables:19,rows:8,fileAvailable:true,restoreTested:false},{savedAt:'2026-10-24T02:00:00Z',kind:'old',tables:19,rows:4,fileAvailable:true}],restores:[]}");
  const m=s.c.systemReportModel(s.db);assert.equal(m.sections[0].rows.length,1);assert.equal(m.sections[0].rows[0][4],'Not recorded');s.c.downloadReportExcel();assert.ok(s.exported()[0].includes('recovery'));
 });
+test('ARTA report filter adds walk-in or appointment and sends it with the date range',()=>{
+ const s=setup();const fields={systemReportDraftFrom:{value:'2026-10-01'},systemReportDraftTo:{value:'2026-10-31'},systemReportDraftIntake:{value:'walk-in'}};
+ Object.assign(s.c,{icon:()=>'',escapeHtml:String,renderReports(){},document:{getElementById:id=>fields[id]||null,querySelector:()=>null},UniServeUX:{closeStaffPopovers(){}}});
+ s.run("systemReportType='arta'");
+ assert.match(s.c.systemReportFilterPopoverHtml(),/Transaction type<\/span><select id="systemReportDraftIntake"><option value="">Walk-ins and appointments<\/option>/);
+ s.c.applySystemReportFilters();
+ assert.deepEqual(JSON.parse(JSON.stringify(s.c.systemArtaReportFilters())),{from:'2026-10-01',to:'2026-10-31',transactionType:'walk-in'});
+ assert.match(s.c.systemReportFilterPopoverHtml(),/<option value="walk-in" selected>Walk-in<\/option>/);
+ s.c.resetSystemReportFilterDraft();assert.equal(fields.systemReportDraftIntake.value,'');
+ s.run("systemReportType='csm'");assert.doesNotMatch(s.c.systemReportFilterPopoverHtml(),/systemReportDraftIntake/);
+});

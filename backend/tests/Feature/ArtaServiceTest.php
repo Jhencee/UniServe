@@ -230,3 +230,24 @@ it('still rejects an unknown classification on any save',function(){
  $this->putJson('/api/services/test/arta',artaEditorDraft(['classification'=>'Urgent']),artaHeaders('head'))->assertUnprocessable()->assertJsonValidationErrors('classification');
  $this->putJson('/api/services/test/arta',artaEditorDraft(),artaHeaders('staff'))->assertForbidden();
 });
+it('records Section 10 coverage only as a documented OSS/legal determination, keeps its history and audits it',function(){
+ $head=artaHeaders('head');$d=artaInput();$this->putJson('/api/services/test/arta',$d,$head)->assertOk();
+ expect(\App\Support\ArtaSnapshot::forService('test')['automaticApprovalCoverage'])->toBeNull();
+ $covered=['status'=>'covered_original_application','category'=>'certification','authorityName'=>'Synthetic Legal Officer','authorityDesignation'=>'University Legal Counsel','validationReference'=>'Legal Memo 2026-14','determinationDate'=>now('Asia/Manila')->subDay()->toDateString(),'basis'=>'Original application for a certification listed in the Charter'];
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>$covered],artaHeaders('staff'))->assertForbidden();
+ // A bare toggle is not enough: the deciding authority, reference, date, basis and category are required.
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>'covered_original_application'],$head)->assertUnprocessable();
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>['status'=>'covered_original_application']],$head)->assertUnprocessable();
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>array_diff_key($covered,['category'=>1])],$head)->assertUnprocessable();
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>['determinationDate'=>now('Asia/Manila')->addDay()->toDateString()]+$covered],$head)->assertUnprocessable();
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>$covered],$head)->assertOk();
+ $snapshot=\App\Support\ArtaSnapshot::forService('test')['automaticApprovalCoverage'];
+ expect($snapshot['status'])->toBe('covered_original_application')->and($snapshot['category'])->toBe('certification')->and($snapshot['validationReference'])->toBe('Legal Memo 2026-14');
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>$covered],$head)->assertOk();
+ $this->putJson('/api/services/test/arta',$d+['automaticApprovalCoverage'=>['status'=>'not_determined']],$head)->assertOk();
+ $arta=json_decode(DB::table('service_catalog')->where('key','test')->value('payload'),true)['arta'];
+ expect(\App\Support\ArtaSnapshot::forService('test')['automaticApprovalCoverage'])->toBeNull()->and($arta['automaticApprovalCoverageHistory'])->toHaveCount(2)
+  ->and($arta['automaticApprovalCoverageHistory'][0]['validationReference'])->toBe('Legal Memo 2026-14')->and($arta['automaticApprovalCoverageHistory'][0]['recordedById'])->toBe('head')
+  ->and($arta['automaticApprovalCoverageHistory'][1]['status'])->toBe('not_determined')
+  ->and(DB::table('system_audit')->where('category','Settings')->where('changes','like','%Section 10 automatic approval coverage%')->count())->toBe(2);
+});

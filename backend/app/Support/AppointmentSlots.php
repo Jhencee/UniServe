@@ -27,6 +27,8 @@ class AppointmentSlots
             $counts[$row->time][$row->status === 'Requested' ? 'pending' : 'confirmed']++;
         }
         $capacity = 1;
+        // When the configured daily appointment limit is reached, every slot on that date closes.
+        $dayFull = DailyCapacity::appointment($date, $except)['full'];
         $slots = [];
         $calendar = OfficeCalendar::get();
         $serviceSlots = $serviceKey === 'student_id' ? ($calendar['studentIdSlots'] ?? null) : null;
@@ -46,8 +48,8 @@ class AppointmentSlots
                 $occupied = $pending + $confirmed;
                 $past = $at <= CarbonImmutable::now('Asia/Manila');
                 $slots[] = ['time' => $time, 'capacity' => $capacity, 'occupied' => $occupied, 'pending' => $pending, 'confirmed' => $confirmed,
-                    'remaining' => max(0, $capacity - $occupied), 'available' => !$past && $occupied < $capacity,
-                    'status' => $past ? 'past' : ($occupied >= $capacity ? 'full' : 'available')];
+                    'remaining' => $dayFull ? 0 : max(0, $capacity - $occupied), 'available' => !$past && !$dayFull && $occupied < $capacity,
+                    'status' => $past ? 'past' : ($occupied >= $capacity || $dayFull ? 'full' : 'available')];
                 $at = $at->addMinutes(30);
             }
         }
@@ -57,6 +59,7 @@ class AppointmentSlots
     // Call while holding the office_calendar row lock, shared by booking and calendar updates.
     public static function reserve(string $date, string $time, string $office, ?string $except = null, ?string $serviceKey = null): void
     {
+        DailyCapacity::requireAppointmentSpace($date, $except);
         abort_unless(in_array($time, self::slots($date, $office, $except, $serviceKey), true), 409, 'This slot is unavailable. Refresh availability and choose another time.');
     }
 }

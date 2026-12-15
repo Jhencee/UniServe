@@ -71,6 +71,8 @@ Route::post('/arta-extensions/{kind}/{id}/notice', [\App\Http\Controllers\Person
 Route::post('/arta-extensions/{kind}/{id}/notice-evidence', [\App\Http\Controllers\PersonnelAssignmentController::class,'confirmExtensionNotice'])->middleware('throttle:30,1,arta-extension-evidence');
 Route::post('/arta-extensions/{kind}/{id}/resolve-notice', [\App\Http\Controllers\PersonnelAssignmentController::class,'resolveExtensionNotice'])->middleware('throttle:30,1,arta-extension-resolution');
 Route::post('/personnel-assignments/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'assign']);
+Route::post('/personnel-assignments/{kind}/{id}/forward', [\App\Http\Controllers\PersonnelAssignmentController::class,'forward'])->whereIn('kind',['appointment','queue','transaction'])->middleware('throttle:30,1,assignment-forward');
+Route::post('/personnel-assignments/{kind}/{id}/take-over', [\App\Http\Controllers\PersonnelAssignmentController::class,'takeOver'])->whereIn('kind',['appointment','queue','transaction'])->middleware('throttle:30,1,assignment-take-over');
 Route::get('/personnel-assignments/{kind}/{id}/timing', [\App\Http\Controllers\PersonnelAssignmentController::class,'transactionTiming'])->middleware('throttle:60,1,arta-timing');
 Route::get('/deadline-corrections/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'deadlineCorrectionInfo']);
 Route::post('/deadline-corrections/{kind}/{id}', [\App\Http\Controllers\PersonnelAssignmentController::class,'reportDeadlineCorrection'])->middleware('throttle:30,1,arta-correction-report');
@@ -83,6 +85,8 @@ Route::post('/service-records/{id}/arta-evidence', [\App\Http\Controllers\Servic
 Route::patch('/service-records/{id}/request-status', [\App\Http\Controllers\ServiceRecordController::class,'requestStatusUpdate'])->middleware('throttle:30,1,service-request-status');
 Route::patch('/service-records/{id}', [\App\Http\Controllers\ServiceRecordController::class,'update'])->middleware('throttle:30,1,api-route-14');
 Route::patch('/service-records/{id}/pickup', [\App\Http\Controllers\PickupController::class,'status'])->middleware('throttle:30,1,pickup-status');
+Route::post('/service-records/{id}/issuance', [\App\Http\Controllers\PickupController::class,'issue'])->middleware('throttle:30,1,document-issuance');
+Route::post('/service-records/{id}/issuance-reconciliation', [\App\Http\Controllers\PickupController::class,'reconcileIssuance'])->middleware('throttle:20,1,document-issuance-reconciliation');
 Route::post('/service-records/{id}/digital-document', [\App\Http\Controllers\PickupController::class,'sendDigital'])->middleware('throttle:10,1,digital-document');
 Route::post('/service-records/{id}/digital-reconciliation', [\App\Http\Controllers\PickupController::class,'reconcileDigital'])->middleware('throttle:10,1,digital-reconciliation');
 Route::post('/visits/{visitId}/pickup', [\App\Http\Controllers\PickupController::class,'join'])->middleware('throttle:10,1,pickup-join');
@@ -167,6 +171,8 @@ Route::get('/public-feedback',[SharedFlowController::class,'publicFeedback'])->m
 
 Route::get('/walk-in-capacity',[\App\Http\Controllers\WalkInCapacityController::class,'show'])->middleware('throttle:60,1,walkin-capacity');
 Route::post('/walk-in-capacity/override',[\App\Http\Controllers\WalkInCapacityController::class,'override'])->middleware('throttle:10,1,walkin-override');
+Route::get('/capacity-limits',[\App\Http\Controllers\CapacityController::class,'show'])->middleware('throttle:60,1,capacity-limits-read');
+Route::put('/capacity-limits',[\App\Http\Controllers\CapacityController::class,'update'])->middleware('throttle:20,1,capacity-limits-write');
 
 Route::post('/history/session', function(\Illuminate\Http\Request $request) {
  $data=$request->validate(['email'=>'required|email|max:120']);
@@ -187,6 +193,10 @@ Route::get('/visitor/sessions',function(\Illuminate\Http\Request $r){
     $sessions=array_values(array_filter(\Illuminate\Support\Facades\Cache::get($index,[]),fn($s)=>$s['expires']>time()&&\Illuminate\Support\Facades\Cache::has('visitor-session:'.$s['id'])));
     return response()->json(['sessions'=>array_map(fn($s)=>$s+['current'=>$s['id']===$current],$sessions)]);
 })->middleware('throttle:30,1,visitor-sessions');
+Route::post('/visitor/logout',function(\Illuminate\Http\Request $r){
+    \App\Support\VisitorAccess::end($r);
+    return response()->json(['loggedOut'=>true])->header('Cache-Control','no-store, private');
+})->middleware('throttle:30,1,visitor-logout');
 Route::delete('/visitor/sessions/{id}',function(\Illuminate\Http\Request $r,string $id){
     $email=\App\Support\VisitorAccess::email($r);$index='visitor-sessions:'.\App\Support\EmailIndex::key($email);
     \Illuminate\Support\Facades\Cache::lock($index.':lock',10)->block(5,function()use($index,$id){$sessions=\Illuminate\Support\Facades\Cache::get($index,[]);abort_unless(isset($sessions[$id]),404);\Illuminate\Support\Facades\Cache::forget('visitor-session:'.$id);unset($sessions[$id]);\Illuminate\Support\Facades\Cache::put($index,$sessions,3600);});

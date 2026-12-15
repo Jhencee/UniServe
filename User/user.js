@@ -148,7 +148,16 @@ const STUDENT_NO_RE = /^\d{4}-\d{5}-SM-\d$/;
 function isValidContact(v) { return PH_CONTACT_RE.test(String(v || '').trim()) || /^9\d{9}$/.test(String(v || '').trim()); }
 function normEmail(v) { return String(v || '').trim().toLowerCase(); }
 function isValidEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(normEmail(v)); }
-function isValidVisitorEmail(v, type) { const domain=normEmail(v).split('@').pop();return isValidEmail(v)&&(type==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(domain):type==='Guest'&&domain==='gmail.com'); }
+const GMAIL_FORMAT_MESSAGE = 'Enter a valid Gmail address: letters, numbers and periods only, without a period at the start or end, and no two periods in a row.';
+function isValidGmail(v) { const match=/^([a-z0-9.]{1,30})(\+[a-z0-9._-]{1,40})?@gmail\.com$/.exec(normEmail(v));return !!match&&!match[1].startsWith('.')&&!match[1].endsWith('.')&&!match[1].includes('..'); }
+function isValidVisitorEmail(v, type) { const domain=normEmail(v).split('@').pop();if(domain==='gmail.com'&&!isValidGmail(v))return false;return isValidEmail(v)&&(type==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(domain):type==='Guest'&&domain==='gmail.com'); }
+function visitorEmailIssue(v, type) {
+  const email=normEmail(v);
+  if(!email)return 'Enter your email address.';
+  if(!isValidEmail(email))return 'Enter a complete email address, for example name@gmail.com.';
+  if(email.endsWith('@gmail.com')&&!isValidGmail(email))return GMAIL_FORMAT_MESSAGE;
+  return isValidVisitorEmail(email,type)?'':visitorEmailPolicyMessage(type);
+}
 function visitorEmailPolicyMessage(type) { return type==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.'; }
 function isValidPersonName(v) { const name=String(v || '').trim(); return name.length >= 2 && name.length <= 74 && /^[\p{L}\p{M}][\p{L}\p{M}'\u2019\u2018 .-]*$/u.test(name); }
 function isValidStudentNo(v) { return STUDENT_NO_RE.test(String(v || '').trim().toUpperCase()); }
@@ -167,9 +176,24 @@ function markField(wrapId, ok, message) {
   if (!wrap) return ok;
   wrap.classList.toggle('has-error', !ok);
   const err = wrap.querySelector('.field-error');
-  if (err && message) err.textContent = message;
+  if (err) { if (!err.id) err.id = wrapId + 'Error'; err.textContent = ok ? '' : (message || 'Check this field.'); err.setAttribute('role', 'alert'); }
+  wrap.querySelectorAll('input:not([type="checkbox"]), select, textarea').forEach(input => { input.setAttribute('aria-invalid', String(!ok)); if (err) input.setAttribute('aria-describedby', err.id); });
   return ok;
 }
+// One rule per visitor field, shared by live validation and submission.
+function visitorFieldIssue(p, suffix, isStudent) {
+  const value = (document.getElementById(p + suffix)?.value || '').trim();
+  const type = isStudent ? 'Student' : 'Guest';
+  if (suffix === 'First') return !value ? 'Enter your first name.' : isValidPersonName(value) ? '' : 'Enter a valid first name using letters.';
+  if (suffix === 'Last') return !value ? 'Enter your last name.' : isValidPersonName(value) ? '' : 'Enter a valid last name using letters.';
+  if (suffix === 'IdNum') return !value ? 'Enter your student number.' : isValidStudentNo(value.toUpperCase()) ? '' : 'Use the format 0000-00000-SM-0.';
+  if (suffix === 'IdType') return value ? '' : 'Select the type of ID you will present.';
+  if (suffix === 'Contact') { const digits = value.replace(/\D/g,'').replace(/^(?:63|0)/,''); return !digits ? 'Enter your mobile number.' : isValidContact('+63' + digits) ? '' : 'Enter a valid PH mobile number (e.g. +639171234567).'; }
+  if (suffix === 'Email') return visitorEmailIssue(value, type);
+  return '';
+}
+const VISITOR_FIELD_LABELS = { First: 'first name', Last: 'last name', IdNum: 'student number', IdType: 'ID type', Contact: 'mobile number', Email: 'email address' };
+function visitorFieldSuffixes(isStudent) { return ['First','Last',isStudent ? 'IdNum' : 'IdType','Contact','Email']; }
 function focusFirstError() {
   const el = document.querySelector('.field.has-error input, .field.has-error select, .field.has-error textarea');
   if (!el) return;
@@ -177,7 +201,11 @@ function focusFirstError() {
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 function uxEnter(e, fnName) {
-  if (e.key === 'Enter' && !['TEXTAREA', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); window[fnName](); }
+  if (e.key !== 'Enter' || ['TEXTAREA', 'BUTTON'].includes(e.target.tagName)) return;
+  e.preventDefault();
+  const submit = e.currentTarget?.querySelector?.('[data-visitor-submit]');
+  if (submit?.disabled) { globalThis.VisitorFormValidation?.revealAll(submit.dataset.visitorSubmit); return; }
+  window[fnName]();
 }
 
 const VISIT_ID_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -595,7 +623,7 @@ function confirmAction(title, bodyHtml, confirmLabel, onConfirm, onCancel, cance
 }
 
 function visitorTermsHtml(prefix) {
-  return `<div class="visitor-terms"><div class="visitor-terms-row"><input type="checkbox" id="${prefix}TermsAccepted" aria-describedby="${prefix}TermsStatus" onchange="document.getElementById('${prefix}TermsStatus').textContent='';if(this.checked){this.checked=false;openVisitorTerms('${prefix}');}"><span><label for="${prefix}TermsAccepted">I accept the </label><button type="button" class="visitor-terms-link" onclick="openVisitorTerms('${prefix}')">Terms &amp; Conditions</button>.</span></div><p class="field-hint" id="${prefix}TermsStatus" role="status"></p></div>`;
+  return `<div class="visitor-terms"><div class="visitor-terms-row"><input type="checkbox" id="${prefix}TermsAccepted" aria-required="true" aria-describedby="${prefix}TermsStatus" onchange="document.getElementById('${prefix}TermsStatus').textContent='';if(this.checked){this.checked=false;openVisitorTerms('${prefix}');}"><span><label for="${prefix}TermsAccepted">I accept the </label><button type="button" class="visitor-terms-link" onclick="openVisitorTerms('${prefix}')">Terms &amp; Conditions</button>. <span class="req" aria-hidden="true">*</span><span class="sr-only">(required)</span></span></div><p class="field-hint" id="${prefix}TermsStatus" role="status"></p></div>`;
 }
 
 async function openVisitorTerms(prefix) {
@@ -615,6 +643,7 @@ async function openVisitorTerms(prefix) {
         ? ''
         : 'Terms declined. You must accept before submitting a visit.';
       closeModal();
+      globalThis.VisitorFormValidation?.refresh();
     };
     openModal('Terms &amp; Conditions', `<div class="visitor-terms-content"><p>Please read these portal usage guidelines before submitting your visit.</p>${article.innerHTML}</div>`, [
       { label: 'No, I decline', cls: 'btn-ghost', action: () => decide(false) },
@@ -689,6 +718,8 @@ function persistSession() {
   sessionStorage.setItem('oss_myActiveQueueId', myActiveQueueId || '');
   sessionStorage.setItem('oss_chat_id', currentPublicChatId || '');
 }
+// A different visitor verified in this tab: forget the previous visitor's open pass so it cannot block or leak into the new visit.
+window.addEventListener('uniserve:visitor-verified',event=>{const ids=event.detail?.queueIds||[];if(myActiveQueueId&&!ids.includes(myActiveQueueId)){myActiveQueueId=null;if(visitStep==='ticket')visitStep='pick';persistSession();}});
 function resetVisit() {
   clearVisitorDraft(); sessionStorage.removeItem('oss_activeAppointmentId'); scheduleAttachments = [];
   myActiveQueueId = null; visitStep = 'pick'; visitSelectedService = null;
@@ -794,7 +825,8 @@ function clearChatSelection() {
 function showVisitorHub() {
   visitorNavigationVersion++;
   window.historyVisitOpen=false;updateVisitorBackButton();
-  captureVisitorDraft();stopTicketPolling();stopChatPolling();closeModal();hideClosedScreen();
+  // Leaving the visit flow abandons any unsubmitted details.
+  clearVisitorDraft();scheduleAttachments=[];documentsChecklist.clear();stopTicketPolling();stopChatPolling();closeModal();hideClosedScreen();
   if(visitorView==='visit'&&!myActiveQueueId&&visitStep!=='pass'){
     visitEntryMethod='';visitStep=visitSelectedService?'choose':'pick';persistSession();
   }
@@ -838,7 +870,7 @@ function navigateVisitor(key,serviceKey='') {
   }
   visitorNavigationVersion++;
   if(typeof setVisitorHubState==='function')setVisitorHubState(false);
-  captureVisitorDraft();
+  if(key==='visit')captureVisitorDraft();else {clearVisitorDraft();scheduleAttachments=[];}
   stopTicketPolling(); stopChatPolling();
   if (key === 'checkvisit') {
     myActiveQueueId = null;
@@ -876,11 +908,13 @@ function updateDocumentsChecklist(input) {
   const key=input.dataset.serviceKey,checked=documentsChecklist.get(key)||new Set();
   if(input.checked)checked.add(input.value);else checked.delete(input.value);
   documentsChecklist.set(key,checked);
+  globalThis.VisitorFormValidation?.refresh();
 }
 function documentsChecklistHtml(service) {
   if(!service.requirements?.length)return '';
   const checked=documentsChecklist.get(service.key)||new Set();
-  return `<fieldset class="documents-checklist"><legend>Requirements checklist</legend><p class="field-hint">Check the requirements you have prepared. This checklist is for your reference.</p>${service.requirements.map((requirement,index)=>`<label class="documents-checklist-item"><input type="checkbox" data-service-key="${escapeHtml(service.key)}" value="${index}" ${checked.has(String(index))?'checked':''} onchange="updateDocumentsChecklist(this)"><span>${escapeHtml(requirement)}</span></label>`).join('')}</fieldset>`;
+  const optional=service.optionalRequirements||[];
+  return `<fieldset class="documents-checklist" id="qRequirementAcks" aria-describedby="qRequirementAcksError"><legend>Confirm your requirements <span class="req" aria-hidden="true">*</span><span class="sr-only">(required)</span></legend><p class="field-hint">Check each requirement to confirm you will bring it to the counter.</p>${service.requirements.map((requirement,index)=>`<label class="documents-checklist-item"><input type="checkbox" data-requirement-ack aria-required="true" data-service-key="${escapeHtml(service.key)}" value="${index}" ${checked.has(String(index))?'checked':''} onchange="updateDocumentsChecklist(this)"><span>I will bring: ${escapeHtml(requirement)}</span></label>`).join('')}${optional.length?`<div class="documents-checklist-info"><p class="field-hint">Optional supporting documents (bring them if available):</p><ul>${optional.map(item=>`<li>${escapeHtml(item)}</li>`).join('')}</ul></div>`:''}<div class="field-error" id="qRequirementAcksError" role="alert"></div></fieldset>`;
 }
 function renderDocumentsPage() {
   const services=loadDB().services||[],service=services.find(s=>s.key===documentsServiceKey);
@@ -1018,7 +1052,7 @@ async function refreshWalkInEntryAvailability() {
     const capacity=await UniServeUX.request('/walk-in-capacity');
     if(document.getElementById('walkInEntryButton')!==button)return;
     button.disabled=!capacity.accepting;
-    status.textContent=capacity.accepting?'Get a queue number':(capacity.message||'Only appointment requests are available at this time.');
+    status.textContent=capacity.accepting?(capacity.dailyLimit?`Get a queue number · ${capacity.remainingToday} of ${capacity.dailyLimit} walk-in ${capacity.dailyLimit===1?'place':'places'} left today`:'Get a queue number'):(capacity.message||'Only appointment requests are available at this time.');
   } catch (_) {
     if(document.getElementById('walkInEntryButton')===button){button.disabled=true;status.textContent='Walk-in availability could not be verified. Please try again later.';}
   }
@@ -1048,13 +1082,7 @@ function validateVisitorFields(p, isStudent) {
   const idNumber = isStudent ? v('IdNum').toUpperCase() : '';
   const email = normEmail(v('Email'));
   let ok = true;
-  ok = markField(`fw${P}First`, isValidPersonName(first), 'Enter a valid first name using letters.') && ok;
-  ok = markField(`fw${P}Last`, isValidPersonName(last), 'Enter a valid last name using letters.') && ok;
-  if (isStudent) ok = markField(`fw${P}IdNum`, isValidStudentNo(idNumber), 'Use the format 0000-00000-SM-0.') && ok;
-  else ok = markField(`fw${P}IdType`, !!idType, 'Select the type of ID you will present.') && ok;
-  ok = markField(`fw${P}Contact`, isValidContact(contact), 'Enter a valid PH mobile number (e.g. +639171234567).') && ok;
-  const visitorType=isStudent?'Student':'Guest';
-  ok = markField(`fw${P}Email`, isValidVisitorEmail(email,visitorType), visitorEmailPolicyMessage(visitorType)) && ok;
+  visitorFieldSuffixes(isStudent).forEach(suffix => { const issue = visitorFieldIssue(p, suffix, isStudent); ok = markField(`fw${P}${suffix}`, !issue, issue) && ok; });
   if (!ok) { toast('Please fix the highlighted fields.', 'err'); focusFirstError(); return null; }
   return { first, last, idType, idNumber, contact, email, isPWD: !!document.getElementById(p + 'PWD')?.checked };
 }
@@ -1073,11 +1101,13 @@ function renderVisitWalkinForm() {
       <fieldset class="visitor-form-section"><legend>Contact details</legend><div class="form-row">
       <div class="field" id="fwQContact"><label for="qContact">Contact number ${uxReq}</label><div class="ph-phone-input"><span class="ph-phone-prefix" title="Philippines (+63)"><span class="ph-phone-flag" aria-hidden="true"><svg viewBox="0 0 30 20" width="24" height="16"><path fill="#0038a8" d="M0 0h30v10H0z"/><path fill="#ce1126" d="M0 10h30v10H0z"/><path fill="#fff" d="M0 0l17 10L0 20z"/><g fill="#fcd116"><circle cx="5.5" cy="10" r="2.2"/><path d="M5 6h1v8H5zM1.5 9.5h8v1h-8zM2.3 7.3l.7-.7 5.7 5.7-.7.7zM2.3 12.7L8 7l.7.7L3 13.4z"/><circle cx="2.4" cy="3.2" r=".8"/><circle cx="2.4" cy="16.8" r=".8"/><circle cx="13" cy="10" r=".8"/></g></svg></span><span class="sr-only">Philippines country code +63</span></span><input id="qContact" type="tel" inputmode="tel" autocomplete="tel" maxlength="17" placeholder="+63 917 123 4567" aria-label="Philippine mobile number, country code +63" onfocus="if (!this.value) this.value='+63'" oninput="formatContactInput(this)"></div><div class="field-error"></div></div>
       <div class="field" id="fwQEmail"><label for="qEmail">Email address ${uxReq}</label><input id="qEmail" type="email" autocomplete="email" placeholder="name@example.com" required><div class="field-error"></div></div>
-      </div></fieldset>${documentsChecklistHtml({...svc,requirements:serviceRequirements(svc,'walkin')})}<p class="field-hint" style="margin-bottom:14px;">* Required fields. Watch for your number and go to the assigned counter when called.</p>
+      </div></fieldset>${documentsChecklistHtml({...svc,requirements:serviceRequirements(svc,'walkin'),optionalRequirements:serviceOptionalRequirements(svc,'walkin')})}<p class="field-hint" style="margin-bottom:14px;">* Required fields. Watch for your number and go to the assigned counter when called.</p>
       ${visitorTermsHtml('q')}
-      <button class="btn btn-gold btn-block" onclick="confirmWalkInPrompt()">${icon('check', 16)} Review details</button>
+      <p class="field-hint submit-requirements-hint" id="qSubmitHint" aria-live="polite"></p>
+      <button class="btn btn-gold btn-block" id="qSubmitBtn" data-visitor-submit="q" aria-describedby="qSubmitHint" onclick="confirmWalkInPrompt()">${icon('check', 16)} Review details</button>
     </div>`;
   restoreVisitorDraft('q');
+  globalThis.VisitorFormValidation?.refresh();
 }
 async function checkRequiredFeedback(){
   const result=await SharedAppointments.request('/feedback-required');
@@ -1095,6 +1125,7 @@ async function confirmWalkInPrompt() {
   const svc = visitSelectedService, isStudent = visitVisitorType === 'Student';
   const vals = validateVisitorFields('q', isStudent);
   if (!vals) return;
+  if (!requireRequirementAcknowledgments()) return;
   try { if(!await SharedAppointments.ensureEmail(vals.email,confirmWalkInPrompt,visitVisitorType)) return; }
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   try { if (await resumeActiveWalkIn()) return; }
@@ -1111,6 +1142,13 @@ async function confirmWalkInPrompt() {
     notice: 'Your queue number is issued right after you confirm.',
   });
   confirmAction('Review your walk-in', body, 'Get My Queue Number', () => confirmWalkIn(!!dup, vals, name, isSenior), null, 'Edit details');
+}
+function requireRequirementAcknowledgments() {
+  const acks = [...document.querySelectorAll('#qRequirementAcks [data-requirement-ack]')];
+  const ok = acks.every(input => input.checked);
+  markField('qRequirementAcks', ok, 'Confirm each requirement before continuing.');
+  if (!ok) { toast('Confirm each requirement before continuing.', 'err'); document.getElementById('qRequirementAcks')?.scrollIntoView({ block: 'center' }); }
+  return ok;
 }
 let walkInPending = false;
 async function confirmWalkIn(possibleDuplicate, vals, name, isSenior) {
@@ -1176,11 +1214,13 @@ function renderVisitScheduleForm() {
       </div>
       </fieldset><p class="field-hint" style="margin-bottom:14px;">* Required fields. We will email you when OSS approves or reschedules your request.</p>
       ${visitorTermsHtml('bk')}
-      <button class="btn btn-primary btn-block" id="bkSubmitBtn" onclick="confirmSchedulePrompt()">Review details</button>
+      <p class="field-hint submit-requirements-hint" id="bkSubmitHint" aria-live="polite"></p>
+      <button class="btn btn-primary btn-block" id="bkSubmitBtn" data-visitor-submit="bk" aria-describedby="bkSubmitHint" onclick="confirmSchedulePrompt()">Review details</button>
     </div>`;
   restoreVisitorDraft('bk');
   loadBookingOffices();
   updateScheduleAttachUI();
+  globalThis.VisitorFormValidation?.refresh();
 }
 let bookingSlotVersion=0;
 async function loadBookingOffices(){
@@ -1190,9 +1230,9 @@ async function loadBookingOffices(){
 }
 async function refreshBookingSlots(){
   const version=++bookingSlotVersion,office=document.getElementById('bkOffice')?.value,date=document.getElementById('bkDate')?.value,input=document.getElementById('bkTime'),status=document.getElementById('bkSlotStatus');
-  if(!input)return;input.disabled=true;input.innerHTML='<option value="">'+(office&&date?'Loading available slots...':'Choose a date first')+'</option>';
+  if(!input)return;input.disabled=true;input.innerHTML='<option value="">'+(office&&date?'Loading available slots...':'Choose a date first')+'</option>';globalThis.VisitorFormValidation?.refresh();
   if(!office||!date)return;
-  try{const result=await SharedAppointments.request('/appointment-slots?'+new URLSearchParams({office,date,serviceKey:visitSelectedService?.key||''}));if(version!==bookingSlotVersion||!input.isConnected)return;input.innerHTML='<option value="">'+(result.slots.length?'Select a time':'No available slots')+'</option>'+result.slots.map(time=>'<option value="'+time+'">'+escapeHtml(UniServeUX.timeLabel(time))+'</option>').join('');input.disabled=!result.slots.length;status.textContent=result.slots.length?'':'No slots available for this office and date. Choose another date.';}
+  try{const result=await SharedAppointments.request('/appointment-slots?'+new URLSearchParams({office,date,serviceKey:visitSelectedService?.key||''}));if(version!==bookingSlotVersion||!input.isConnected)return;input.innerHTML='<option value="">'+(result.slots.length?'Select a time':'No available slots')+'</option>'+result.slots.map(time=>'<option value="'+time+'">'+escapeHtml(UniServeUX.timeLabel(time))+'</option>').join('');input.disabled=!result.slots.length;const daily=result.dailyCapacity||{};status.textContent=daily.full?'Appointments for this date are fully booked. Choose another date.':!result.slots.length?'No slots available for this office and date. Choose another date.':daily.limit?`${daily.remaining} of ${daily.limit} appointment ${daily.limit===1?'place':'places'} left for this date.`:'';globalThis.VisitorFormValidation?.refresh();}
   catch(error){if(version!==bookingSlotVersion||!input.isConnected)return;status.textContent=error.message;input.innerHTML='<option value="">Availability could not be loaded</option>';}
 }
 function missingAppointmentRequirements(service,files) {
@@ -1224,12 +1264,13 @@ function updateScheduleAttachUI() {
   if (!prev) return;
   const requirementUploads=document.getElementById('bkRequirementUploads');
   if(requirementUploads){
-    requirementUploads.innerHTML=serviceRequirements(visitSelectedService,'appointment').map((requirement,index)=>{const files=scheduleAttachments.map((file,i)=>({file,i})).filter(item=>item.file.requirement===requirement);return `<div class="appointment-requirement-upload"><div class="appointment-requirement-title"><span class="appointment-requirement-label"><input type="checkbox" ${files.length?'checked':''} disabled aria-label="${escapeHtml(requirement)}: ${files.length?'file added':'no file added'}"><span>${escapeHtml(requirement)}</span></span>${files.length?'<span class="appointment-upload-status">File added</span>':''}</div>${files.map(({file,i})=>`<div class="attach-row">${attachChip(file)}<button type="button" class="service-file-remove attach-remove" aria-label="Remove ${escapeHtml(file.name)}" onclick="removeScheduleFile(${i})">${icon('trash',15)}</button></div>`).join('')}${files.length<2?`<button type="button" class="service-file-add appointment-upload-button" data-index="${index}" aria-label="Add file for ${escapeHtml(requirement)}" onclick="document.getElementById('bkRequirementFile'+this.dataset.index).click()">${icon('upload',14)} Add file</button><input id="bkRequirementFile${index}" type="file" multiple hidden accept="application/pdf,image/png,image/jpeg" data-index="${index}" onchange="handleRequirementFilesChange(this)">`:''}</div>`;}).join('')+'<p class="field-hint">PDF, JPG or PNG. Up to 2 files per requirement, 5 MB each and 40 MB total.</p>';
+    requirementUploads.innerHTML=serviceRequirements(visitSelectedService,'appointment').map((requirement,index)=>{const files=scheduleAttachments.map((file,i)=>({file,i})).filter(item=>item.file.requirement===requirement);return `<div class="appointment-requirement-upload"><div class="appointment-requirement-title"><span class="appointment-requirement-label"><span>${escapeHtml(requirement)}</span></span><span class="appointment-upload-status${files.length?'':' is-missing'}">${files.length?'File added':'Required'}</span></div>${files.map(({file,i})=>`<div class="attach-row">${attachChip(file)}<button type="button" class="service-file-remove attach-remove" aria-label="Remove ${escapeHtml(file.name)}" onclick="removeScheduleFile(${i})">${icon('trash',15)}</button></div>`).join('')}${files.length<2?`<button type="button" class="service-file-add appointment-upload-button" data-index="${index}" aria-label="Add file for ${escapeHtml(requirement)}" onclick="document.getElementById('bkRequirementFile'+this.dataset.index).click()">${icon('upload',14)} Add file</button><input id="bkRequirementFile${index}" type="file" multiple hidden accept="application/pdf,image/png,image/jpeg" data-index="${index}" onchange="handleRequirementFilesChange(this)">`:''}</div>`;}).join('')+'<p class="field-hint">PDF, JPG or PNG. Up to 2 files per requirement, 5 MB each and 40 MB total.</p>';
   }
   prev.innerHTML = !requirementUploads&&scheduleAttachments.length
     ? `<div class="attach-list">${scheduleAttachments.map((a, i) => `<div class="attach-row">${attachChip(a)}<button type="button" class="service-file-remove attach-remove" aria-label="Remove ${escapeHtml(a.name)}" onclick="removeScheduleFile(${i})">${icon('trash', 15)}</button></div>`).join('')}</div>` : '';
   const svc = visitSelectedService, r = document.getElementById('bkReadiness');
   if (r) r.innerHTML = '';
+  globalThis.VisitorFormValidation?.refresh();
 }
 async function confirmSchedulePrompt() {
   if (!requireVisitorTerms('bk')) return;
@@ -1268,7 +1309,7 @@ async function confirmSchedule(possibleDuplicate, readinessStatus, vals, name, i
   catch(error) { toast(escapeHtml(error.message),'err'); return; }
   if (maintenanceOn()) { renderMaintenanceNotice(); return; }
   const svc = visitSelectedService, btn = document.getElementById('bkSubmitBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+  if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Submitting...'; }
   const db = loadDB();
   let appt,ticketEmailStatus='unavailable';
   try {
@@ -1282,7 +1323,7 @@ async function confirmSchedule(possibleDuplicate, readinessStatus, vals, name, i
   } catch (error) {
     toast(escapeHtml(error.message), 'err');
     if(error.status===409){sessionStorage.removeItem('oss_appointment_submission');await refreshBookingSlots();}
-    if (btn) { btn.disabled=false; btn.textContent='Review details'; }
+    if (btn) { delete btn.dataset.busy; btn.textContent='Review details'; btn.disabled=false; globalThis.VisitorFormValidation?.refresh(); }
     return;
   }
   scheduleAttachments = [];
@@ -1329,7 +1370,7 @@ function appointmentPassHtml(appt) {
               <div class="ticket-v2-field"><span class="tvf-lbl">${icon('users', 13)} Visitor</span><span class="tvf-val">${escapeHtml(maskedAppointmentName(appt.name))}</span></div>
               <div class="ticket-v2-field"><span class="tvf-lbl">${icon('checkin', 13)} Status</span><span class="tvf-val">${escapeHtml(UniServeUX.appointmentStatus(appt))}</span></div>
             </div>
-            <p class="ticket-v2-fine-print">No queue number is issued for scheduled visits. Show this Visit ID at the front desk &mdash; you are called when your scheduled time arrives, ahead of walk-ins.</p>
+            <p class="ticket-v2-fine-print">${appt.queueNumber ? `Your appointment queue number is <b>${escapeHtml(appt.queueNumber)}</b>. ` : ''}Show this Visit ID at the front desk &mdash; you are called when your scheduled time arrives, ahead of walk-ins.</p>
           </div>
         </div>
         <div class="ticket-v2-stub"><div class="ticket-v2-stub-inner"><span class="ticket-v2-stub-lbl">Visit ID</span><span class="ticket-v2-stub-num">${escapeHtml(appt.visitId)}</span><span class="ticket-v2-stub-id">${escapeHtml(appt.code)}</span></div></div>
@@ -1897,7 +1938,7 @@ function renderHistoryStep() {
   const head=f.step!=='verified' ? `<div class="modal-head"><h3>Verify your email</h3><button type="button" class="close-x" aria-label="Cancel verification" onclick="${f.step==='code'?'changeHistoryEmail()':'visitorSectionBack()'}">&times;</button></div>` : `<div class="chat-contact-head"><h3>Your visit history</h3><p>Visits associated with ${escapeHtml(f.email)}</p></div>`;
   const error='<div class="field-error" id="historyInlineError" role="alert" hidden></div>';
   let body='';
-  if(f.step==='email')body=`<div class="modal-body"><p class="field-hint">Verify your email to view your past visits.</p><div class="field"><label for="hsEmail">Email</label><input id="hsEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(f.email)}" aria-describedby="historyInlineError" onkeydown="if(event.key==='Enter')sendHistoryCode()">${error}</div><p class="field-hint">Use the email address you provided when starting your visit.</p></div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="visitorSectionBack()">Cancel</button><button type="button" id="historySendCodeButton" class="btn btn-primary" onclick="sendHistoryCode()">Send Code</button></div>`;
+  if(f.step==='email')body=`<div class="modal-body"><p class="field-hint">Verify your email to view your past visits.</p><div class="field"><label for="hsEmail">Email</label><input id="hsEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(f.email)}" aria-describedby="historyInlineError" onkeydown="if(event.key==='Enter')sendHistoryCode()">${error}</div><p class="field-hint">Use the email address you provided when starting your visit.</p></div>${window.VisitorTurnstile?VisitorTurnstile.markup('historySecurity'):''}<div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="visitorSectionBack()">Cancel</button><button type="button" id="historySendCodeButton" class="btn btn-primary" onclick="sendHistoryCode()">Send Code</button></div>`;
   else if(f.step==='code')body=`<div class="modal-body"><div class="history-code-note"><p>A verification code has been requested for ${escapeHtml(f.email)}.</p></div><div class="field history-code-field"><label class="verification-code-label" for="hsCode">Verification code</label><input id="hsCode" class="verification-code-input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="historyInlineError" oninput="clearHistoryCodeError(this)" onkeydown="if(event.key==='Enter')verifyHistoryCode()">${error}</div><div class="history-resend-row"><button class="btn btn-ghost btn-sm resend-text" onclick="resendHistoryCode()">Resend code</button></div></div><div class="modal-foot"><button class="btn btn-ghost" onclick="changeHistoryEmail()">Cancel</button><button id="hsVerifyButton" class="btn btn-primary history-verify-button" onclick="verifyHistoryCode()">Verify</button></div>`;
   else {
     const db=loadDB(),rows=visitorHistoryFor(db,f.email,f.queues||[],f.appointments||[]);
@@ -1910,6 +1951,7 @@ function renderHistoryStep() {
   }
   wrap.innerHTML=`<div class="card card-pad visitor-page-wrap history-page${f.step!=='verified'?' history-code-page':''}">${head}${body}</div>`;
   if(f.step==='code')window.CodeCooldown?.bind(document.querySelector('#visitorContent button[onclick="resendHistoryCode()"]'),'visitor:'+f.email);
+  if(f.step==='email')window.VisitorTurnstile?.mount('historySecurity');
   document.getElementById(f.step==='code'?'hsCode':'hsEmail')?.focus();
 }
 async function visitorSessionRequest(path,method='GET') {
@@ -1930,7 +1972,7 @@ async function endVisitorSession(id,current){
 }
 
 let historyRequestBusy = false;
-async function issueHistoryCode() {
+async function issueHistoryCode(securityId='historySecurity') {
   if (historyRequestBusy) return false;
   const remaining=window.CodeCooldown?.remaining('visitor:'+historyFlow.email)||0;
   if(remaining){visitorFormError(`Please wait ${remaining} seconds before requesting a new code.`, 'historyInlineError');return false;}
@@ -1940,7 +1982,10 @@ async function issueHistoryCode() {
   const sendButton=document.getElementById('historySendCodeButton');
   if(sendButton)sendButton.textContent='Preparing code...';
   try {
-    const result=await UniServeUX.request('/history/code','POST',{email:f.email});
+    const turnstileToken=window.VisitorTurnstile?await VisitorTurnstile.getToken(securityId):'';
+    let result;
+    try { result=await UniServeUX.request('/history/code','POST',{email:f.email,turnstileToken}); }
+    finally { window.VisitorTurnstile?.reset(securityId); }
     if (historyFlow !== f) return false;
     f.challengeId = result.challengeId; f.expiresAt = Date.now()+result.expiresIn*1000; f.sentAt = Date.now(); f.attempts=0;
     window.CodeCooldown?.start('visitor:'+f.email);
@@ -1952,6 +1997,7 @@ async function sendHistoryCode() {
   if (historyRequestBusy) return;
   const email = normEmail(document.getElementById('hsEmail').value);
   if (!email) { visitorFormError('Enter your email address.', 'historyInlineError'); return; }
+  if (email.endsWith('@gmail.com') && !isValidGmail(email)) { visitorFormError(GMAIL_FORMAT_MESSAGE, 'historyInlineError'); return; }
   if (!isValidVisitorEmail(email,'Student')) { visitorFormError('Use a @gmail.com address, or a @iskolarngbayan.pup.edu.ph address if you are a student.', 'historyInlineError'); return; }
   historyFlow.email = email;
   if (!await issueHistoryCode()) return;
@@ -1962,14 +2008,15 @@ async function sendHistoryCode() {
 async function resendHistoryCode() {
   const f=historyFlow,wait=f.sentAt+HISTORY_RESEND_COOLDOWN_MS-Date.now();
   if(wait>0){visitorFormError(`Please wait ${Math.ceil(wait/1000)} seconds before requesting a new code.`,'historyInlineError');return;}
-  openModal('Resend verification code', '<p class="field-hint">Send a new code to '+escapeHtml(f.email)+'.</p>',[
+  openModal('Resend verification code', '<p class="field-hint">Send a new code to '+escapeHtml(f.email)+'. Your previous code will stop working.</p>'+(window.VisitorTurnstile?VisitorTurnstile.markup('historyResendSecurity'):'')+'<p class="field-error" id="historyResendError" role="alert"></p>',[
     {label:'Cancel',cls:'btn-ghost',action:closeModal},
     {label:'Send code',cls:'btn-primary',action:async()=>{
       if(historyFlow!==f)return;
-      if(!await issueHistoryCode())return;
+      if(!await issueHistoryCode('historyResendSecurity')){const inline=document.getElementById('historyInlineError'),target=document.getElementById('historyResendError');if(target&&inline)target.textContent=inline.textContent;return;}
       closeModal();toast('A new verification code has been requested for '+escapeHtml(f.email)+'.','ok');renderHistoryStep();
     }}
   ]);
+  window.VisitorTurnstile?.mount('historyResendSecurity');
 }
 function clearVisitorIdentity() {
   window.replacementFiles?.clear();window.replacementPickerVisit=null;

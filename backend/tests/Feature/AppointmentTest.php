@@ -64,7 +64,9 @@ it('accepts two files per requirement beyond the old five-file limit and rejects
  array_pop($d['attachments']);$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->assertJsonCount(6,'appointment.attachments');
 });
 it('supports verified institutional email without allowing mailbox impersonation',function(){
- $d=appointmentInput();$d['email']='student@iskolarngbayan.pup.edu.ph';
+ // Policy (VisitorEmailPolicy): the PUP institutional domain is for Students only; Guests use Gmail.
+ $d=appointmentInput();$d['type']='Student';$d['email']='student@iskolarngbayan.pup.edu.ph';
+ $this->verifiedPostJson('/api/appointments',array_merge($d,['type'=>'Guest']))->assertUnprocessable()->assertJsonValidationErrors('email');
  $this->verifiedPostJson('/api/appointments',$d)->assertCreated();
  $this->postJson('/api/appointments',$d,['X-Visitor-Token'=>VisitorAccess::token('other@university.edu.ph')])->assertForbidden();
 });
@@ -1126,7 +1128,7 @@ it('checks in once and completes log and transaction together',function(){
  $this->postJson('/api/appointments/'.$a['id'].'/check-in',[],$visitor)->assertForbidden();
  $q=$this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk()->json('queue');
  $this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk()->assertJsonPath('queue.id',$q['id']);
- expect(DB::table('queues')->count())->toBe(1);expect($q['number'])->toBeNull();expect($q['isPWD'])->toBeTrue();
+ expect(DB::table('queues')->count())->toBe(1);expect($q['number'])->toMatch('/^A-\d{3}$/');expect($q['isPWD'])->toBeTrue();
  $path='/api/queue/'.$q['id'];
  $this->patchJson($path,['status'=>'Called'],appointmentHeaders())->assertConflict();
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 11:00','Asia/Manila'));
@@ -1681,10 +1683,13 @@ it('applies student ID appointment times and protects existing bookings', functi
  $cfg['revision']=1;$cfg['studentIdSlots']=['11:30'];
  $this->putJson('/api/calendar',['calendar'=>$cfg,'effects'=>['affected'=>0,'decision'=>'keep']],appointmentHeaders())->assertConflict();
 });
-it('verifies and queues appointment notifications for Gmail, Outlook and student email',function(){
+it('verifies and queues appointment notifications for Gmail and student email, and refuses other providers',function(){
  config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'fixture','mail.mailers.smtp.password'=>'fixture']);
  \Illuminate\Support\Facades\Queue::fake();
- foreach(['person@gmail.com','person@outlook.com','person@iskolarngbayan.pup.edu.ph'] as $email){
+ // Policy (VisitorEmailPolicy): visitors verify a Gmail address, or a PUP student address; no code is sent elsewhere.
+ $this->postJson('/api/history/code',['email'=>'person@outlook.com'])->assertUnprocessable()->assertJsonValidationErrors('email');
+ \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendVerificationCode::class);
+ foreach(['person@gmail.com','person@iskolarngbayan.pup.edu.ph'] as $email){
   $challenge=$this->postJson('/api/history/code',['email'=>$email])->assertOk()->json('challengeId');
   $jobs=\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendVerificationCode::class,fn($job)=>$job->challengeId===$challenge);
   expect($jobs)->toHaveCount(1);

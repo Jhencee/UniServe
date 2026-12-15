@@ -53,7 +53,7 @@
   }
   function verify(onSuccess, context={}) {
     const description=context.purpose==='submission'?'Verify the email in your details before submitting. We will email you a six-digit code.':context.purpose==='cancellation'?'To cancel your appointment, verify its email address. We will email you a six-digit verification code.':context.purpose==='chat'?'Verify your email to send a question or concern to OSS, or reopen your conversation.':'Verify your email to securely access your visits and requests.';
-    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>`,[
+    openModal('Verify your email', `<p class="field-hint">${description}</p><div class="field"><label for="appointmentEmail">Email</label><input id="appointmentEmail" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(context.email||'')}" ${context.purpose==='submission'?'readonly':''} required><p id="appointmentEmailStatus" class="field-hint" role="status" aria-live="polite"></p></div>${window.VisitorTurnstile?VisitorTurnstile.markup('appointmentSecurity'):''}`,[
       {label:'Cancel',cls:'btn-ghost',action:closeModal},
       {label:'Send Code',cls:'btn-primary',action:async()=>{
         const input=document.getElementById('appointmentEmail');
@@ -62,7 +62,7 @@
         const email=input.value.trim();
         const visitorType=context.visitorType||'Student';
         if(!allowedVisitorEmail(email,visitorType)){
-          status.textContent=visitorEmailError(visitorType);
+          status.textContent=visitorEmailError(visitorType,email);
           input.setAttribute('aria-invalid','true');input.focus();return;
         }
         input.removeAttribute('aria-invalid');
@@ -74,17 +74,22 @@
         button.disabled=true;button.textContent='Sending…';
         status.textContent='Requesting your verification code…';
         try {
-          const challenge=await request('/history/code','POST',{email});
+          const turnstileToken=window.VisitorTurnstile?await VisitorTurnstile.getToken('appointmentSecurity'):'';
+          let challenge;
+          try { challenge=await request('/history/code','POST',{email,turnstileToken}); }
+          finally { window.VisitorTurnstile?.reset('appointmentSecurity'); }
           window.CodeCooldown?.start(cooldownKey);
           openModal('Verify your email', `<p class="field-hint">A verification code has been requested for ${escapeHtml(email)}.</p><div class="field"><label class="verification-code-label" for="appointmentCode">Verification code</label><input id="appointmentCode" class="verification-code-input" placeholder="000000" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div><div id="appointmentResend" style="display:flex;justify-content:center;margin-top:12px"></div>`,[
             {label:'Cancel',cls:'btn-ghost',action:closeModal},
             {label:'Verify',cls:'btn-primary',action:async()=>{
-              try {const result=await request('/history/verify','POST',{challengeId:challenge.challengeId,code:document.getElementById('appointmentCode').value.trim()});sessionStorage.setItem('ossuniserve_visitor_token',result.visitorToken);cache(result);closeModal();await onSuccess();}catch(e){toast(escapeHtml(e.message),'err');}
+              try {const result=await request('/history/verify','POST',{challengeId:challenge.challengeId,code:document.getElementById('appointmentCode').value.trim()});sessionStorage.setItem('ossuniserve_visitor_token',result.visitorToken);cache(result);window.dispatchEvent(new CustomEvent('uniserve:visitor-verified',{detail:{queueIds:(result.queues||[]).map(q=>q.id)}}));closeModal();await onSuccess();}catch(e){toast(escapeHtml(e.message),'err');}
             }},
             {label:'Resend code',cls:'btn-ghost resend-text',action:()=>{
               if(window.CodeCooldown?.remaining(cooldownKey))return;
+              // A fresh security check is required for every code, so reopen the
+              // request step instead of sending automatically.
               verify(onSuccess,{...context,email});
-              document.getElementById('modalBtn1').click();
+              const reopened=document.getElementById('appointmentEmailStatus');if(reopened)reopened.textContent='Complete the security check, then select Send Code for a new code. Your previous code will stop working.';
             }}
           ]);
           const resendButton = document.getElementById('modalBtn2');
@@ -98,25 +103,37 @@
     const sendButton=document.getElementById('modalBtn1'),status=document.getElementById('appointmentEmailStatus');
     const updateSendState=()=>{
       const email=emailInput.value.trim(),valid=allowedVisitorEmail(email,context.visitorType||'Student'),key='visitor:'+email;
-      if(!valid){window.CodeCooldown?.unbind(sendButton);sendButton.disabled=true;sendButton.textContent='Send Code';emailInput.setAttribute('aria-invalid',email?'true':'false');status.textContent=email?visitorEmailError(context.visitorType||'Student'):'';return;}
+      if(!valid){window.CodeCooldown?.unbind(sendButton);sendButton.disabled=true;sendButton.textContent='Send Code';emailInput.setAttribute('aria-invalid',email?'true':'false');status.textContent=email?visitorEmailError(context.visitorType||'Student',email):'';return;}
       emailInput.removeAttribute('aria-invalid');status.textContent='';
       if(window.CodeCooldown?.remaining(key))window.CodeCooldown.bind(sendButton,key,'Send Code');
       else{window.CodeCooldown?.unbind(sendButton);sendButton.disabled=false;sendButton.textContent='Send Code';}
     };
     emailInput.addEventListener('input',updateSendState);updateSendState();
+    window.VisitorTurnstile?.mount('appointmentSecurity');
   }
   function allowedVisitorEmail(email,type){
     if(typeof isValidVisitorEmail==='function')return isValidVisitorEmail(email,type);
     const value=String(email||'').trim().toLowerCase();
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)&&(type==='Student'?['gmail.com','iskolarngbayan.pup.edu.ph'].includes(value.split('@').pop()):value.endsWith('@gmail.com'));
   }
-  function visitorEmailError(type){
+  function visitorEmailError(type,email){
+    if(typeof visitorEmailIssue==='function'&&email!==undefined)return visitorEmailIssue(email,type)||'';
+    // Same wording as the Visitor Portal when its helpers are not loaded on this page.
+    const value=String(email??'').trim().toLowerCase();
+    if(email!==undefined&&!value)return 'Enter your email address.';
+    if(email!==undefined&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return 'Enter a complete email address, for example name@gmail.com.';
     return typeof visitorEmailPolicyMessage==='function'?visitorEmailPolicyMessage(type):type==='Student'?'Students may use a @gmail.com or @iskolarngbayan.pup.edu.ph email address.':'Guests may use a @gmail.com email address.';
   }
   async function visitorRequest(path,method='GET',body) {
     try{return cache(await request(path,method,body));}
     catch(e){if(e.status===401){verify(async()=>{
-      const result=cache(await request(path,method,body));
+      let result;
+      try{result=cache(await request(path,method,body));}
+      catch(error){
+        // The pass kept in this tab belongs to another email (e.g. a shared OSS device): forget it instead of showing an error page.
+        if(error.status===403&&typeof myActiveQueueId!=='undefined'&&/^\/visits\//.test(path)){myActiveQueueId=null;if(typeof visitStep!=='undefined'&&visitStep==='ticket')visitStep='pick';persistSession();toast('The previous visit pass on this device belongs to another email and was closed.','warn');if(typeof navigateVisitor==='function')navigateVisitor(typeof visitorView!=='undefined'?visitorView:'visit');return;}
+        throw error;
+      }
       if(result.queue){myActiveQueueId=result.queue.id;persistSession();renderQueueTicket();}
       else if(result.appointment)showPassModalReadonly(result.appointment,true);
       else if(result.cancelled){const id=decodeURIComponent(path.split('/')[2]),a=loadDB().appointments.find(a=>a.id===id);if(a){const updated=cache(await request('/appointments/visit/'+encodeURIComponent(a.visitId||a.id)));showPassModalReadonly(updated.appointment,true);}}
@@ -372,8 +389,10 @@
         await loadSharedQueue();
         const db=loadDB(),q=db.queues.find(q=>q.id===id);
         if(q&&typeof queueRequirementState==='function'&&!queueRequirementState(db,q).ready){toast('Check all requirements before completing this visit.','warn');return;}
-        const complete=async(documentPreparation=false)=>{const outcome=document.getElementById('queueServiceOutcome')?.value||'',reason=document.getElementById('queueOutcomeReason')?.value.trim()||'',confirmation=document.getElementById('queueFulfillmentConfirm');if(outcome==='Completed'&&!confirmation?.checked){toast('Confirm that the service has been fulfilled.','err');return;}try{cache(await request('/queue/'+encodeURIComponent(id),'PATCH',{status:'Completed',documentPreparation,...(outcome?{serviceOutcome:outcome,outcomeReason:reason,...(outcome==='Completed'?{fulfillmentConfirmed:confirmation.checked}:{})}:{})}));sessionStorage.removeItem('uniserve_document_preparation:'+id);closeModal();await records();await renderQueueDashboard();renderSidebar();toast(documentPreparation?'Visit completed. Document is being prepared for delivery.':'Visit completed and logged.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
-        if(q&&!q.pickupTransactionId){const preparation=q.requestStatus!=='Declined'&&q.documentOutputSnapshot!=='none'&&typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);const outcome=window.UniServeLifecycleIntegration&&!q.restricted?'<div class="field"><label for="queueServiceOutcome">Service request outcome</label><select id="queueServiceOutcome"><option value="">No status change</option>'+queueOutcomeOptions(q.requestStatus,preparation)+'</select></div><div class="field" id="queueFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="queueFulfillmentConfirm"><input type="checkbox" id="queueFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div><div class="field"><label for="queueOutcomeReason">Reason or note</label><textarea id="queueOutcomeReason" maxlength="1000" placeholder="Add an optional note."></textarea></div>':'';openModal('Complete visit','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record. The service request may continue.')+'</p>'+outcome,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete visit',cls:'btn-primary',action:()=>complete(preparation)}]);const statusControl=document.getElementById('queueServiceOutcome'),fulfillmentField=document.getElementById('queueFulfillmentField'),fulfillmentControl=document.getElementById('queueFulfillmentConfirm'),note=document.getElementById('queueOutcomeReason');if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Requirements'?'Explain what requirements remain outstanding.':statusControl.value==='Disapproved'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}return;}
+        const complete=async(documentPreparation=false)=>{const outcome=document.getElementById('queueServiceOutcome')?.value||'',reason=document.getElementById('queueOutcomeReason')?.value.trim()||'',confirmation=document.getElementById('queueFulfillmentConfirm');if(outcome==='Completed'&&!confirmation?.checked){toast('Confirm that the service has been fulfilled.','err');return;}if(outcome==='Disapproved'&&(!document.getElementById('queueSupervisorId')?.value||(document.getElementById('queueSupervisorApprovalReference')?.value||'').trim().length<8)){toast('Select the authorized immediate supervisor and enter the written approval reference.','err');return;}try{cache(await request('/queue/'+encodeURIComponent(id),'PATCH',{status:'Completed',documentPreparation,...(outcome?{serviceOutcome:outcome,outcomeReason:reason,...(outcome==='Completed'?{fulfillmentConfirmed:confirmation.checked}:{}),...(outcome==='Disapproved'?{supervisorId:document.getElementById('queueSupervisorId')?.value||'',supervisorApprovalReference:(document.getElementById('queueSupervisorApprovalReference')?.value||'').trim()}:{})}:{})}));sessionStorage.removeItem('uniserve_document_preparation:'+id);closeModal();await records();await renderQueueDashboard();renderSidebar();toast(documentPreparation?'Visit completed. Document is being prepared for delivery.':'Visit completed and logged.','ok');}catch(e){toast(escapeHtml(e.message),'err');}};
+        if(q&&!q.pickupTransactionId){const preparation=q.requestStatus!=='Declined'&&q.documentOutputSnapshot!=='none'&&typeof documentPreparationSelected==='function'&&documentPreparationSelected(id);let supervisors=[];if(window.UniServeLifecycleIntegration&&!q.restricted){try{supervisors=(await request('/arta-authorities/immediate-supervisors')).supervisors||[];}catch(_){supervisors=[];}}
+const supervisorFields='<div id="queueSupervisorApprovalFields" hidden><div class="field"><label for="queueSupervisorId">Immediate supervisor</label><select id="queueSupervisorId"><option value="">Select designated supervisor</option>'+supervisors.map(u=>'<option value="'+escapeHtml(u.id)+'">'+escapeHtml(u.full_name+' ('+u.arta_authority_designation+')')+'</option>').join('')+'</select></div><div class="field"><label for="queueSupervisorApprovalReference">Written approval evidence reference</label><input id="queueSupervisorApprovalReference" maxlength="500" placeholder="Official record or document reference"></div></div>';
+const outcome=window.UniServeLifecycleIntegration&&!q.restricted?'<div class="field"><label for="queueServiceOutcome">Service request outcome</label><select id="queueServiceOutcome"><option value="">No status change</option>'+queueOutcomeOptions(q.requestStatus,preparation)+'</select></div><div class="field" id="queueFulfillmentField" hidden><label class="queue-requirement-row fulfillment-confirm-row" for="queueFulfillmentConfirm"><input type="checkbox" id="queueFulfillmentConfirm"><span>I confirm that the service has been fulfilled.</span></label></div><div class="field"><label for="queueOutcomeReason">Reason or note</label><textarea id="queueOutcomeReason" maxlength="1000" placeholder="Add an optional note."></textarea></div>'+supervisorFields:'';openModal('Complete visit','<p class="field-hint">'+(preparation?'Complete this visit and mark the document as being prepared for delivery.':'Complete this visit and save the service record. The service request may continue.')+'</p>'+outcome,[{label:'Cancel',cls:'btn-ghost',action:closeModal},{label:'Complete visit',cls:'btn-primary',action:()=>complete(preparation)}]);const statusControl=document.getElementById('queueServiceOutcome'),fulfillmentField=document.getElementById('queueFulfillmentField'),fulfillmentControl=document.getElementById('queueFulfillmentConfirm'),note=document.getElementById('queueOutcomeReason');if(statusControl&&fulfillmentField&&fulfillmentControl){const saveButton=document.getElementById('modalBtn1');const supervisorBlock=document.getElementById('queueSupervisorApprovalFields');const update=()=>{const fulfillmentSelected=statusControl.value==='Completed';fulfillmentField.hidden=!fulfillmentSelected;if(supervisorBlock)supervisorBlock.hidden=statusControl.value!=='Disapproved';if(!fulfillmentSelected)fulfillmentControl.checked=false;if(saveButton)saveButton.disabled=fulfillmentSelected&&!fulfillmentControl.checked;if(note)note.placeholder=fulfillmentSelected?'Optional note about service fulfillment.':statusControl.value==='Awaiting Requirements'?'Explain what requirements remain outstanding.':statusControl.value==='Disapproved'?'Required: provide the reason for disapproval.':'Add an optional note.';};statusControl.addEventListener('change',update);fulfillmentControl.addEventListener('change',update);update();}return;}
         await complete();}catch(e){toast(escapeHtml(e.message),'err');}
     };
     // Only outcomes the request lifecycle allows from its current status (TransactionLifecycleService::EDGES).

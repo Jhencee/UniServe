@@ -102,8 +102,10 @@ it('finds the next opening across holidays and respects special half days', func
 
 it('preserves disability priority for student and guest walkins', function (string $type) {
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
-    $q = $this->verifiedPostJson('/api/visits', ['visitorType'=>$type,'serviceKey'=>'other','serviceLabel'=>'Other','name'=>'Priority Visitor','contact'=>'09123456789','email'=>'test@iskolarngbayan.pup.edu.ph','isPWD'=>true])->assertCreated()->assertJsonPath('queue.isPWD',true)->json('queue');
-    $this->getJson('/api/visits/'.$q['visitId'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token('test@iskolarngbayan.pup.edu.ph')])->assertOk()->assertJsonPath('queue.isPWD',true);
+    // Policy (VisitorEmailPolicy): the PUP institutional domain is for Students only; Guests use Gmail.
+    $email = $type === 'Student' ? 'test@iskolarngbayan.pup.edu.ph' : 'priority.guest@gmail.com';
+    $q = $this->verifiedPostJson('/api/visits', ['visitorType'=>$type,'serviceKey'=>'other','serviceLabel'=>'Other','name'=>'Priority Visitor','contact'=>'09123456789','email'=>$email,'isPWD'=>true])->assertCreated()->assertJsonPath('queue.isPWD',true)->json('queue');
+    $this->getJson('/api/visits/'.$q['visitId'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token($email)])->assertOk()->assertJsonPath('queue.isPWD',true);
     $this->getJson('/api/queue',calendarHeaders())->assertOk()->assertJsonFragment(['isPWD'=>true]);
 })->with(['Student','Guest']);
 

@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.resolve(__dirname, '../../../Admin/admin.js'), 'utf8');
-const context = { icon: () => '', escapeHtml: String, today: () => '2026-11-25' };
+const context = { icon: () => '', escapeHtml: String, today: () => '2026-11-25', OfficeCalendar: { status: () => ({ open: true }) }, UniServeUX: { conflict: r => r.conflict || '' } };
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('function appointmentActionsHtml('), source.indexOf('function showAppointmentAccess(')), context);
 function labels(status, extras = {}) {
@@ -19,7 +19,7 @@ test('cancelled appointments offer only details', () => {
 });
 test('requested and booked actions reflect scheduling and uploaded requirements', () => {
   assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Follow-up tasks','Update service request','Review requirements','Review request','Decline','Email details']);
-  assert.deepEqual(labels('Booked'), ['View details','Follow-up tasks','Update service request','View requirements','Reschedule','Email details','Cancel appointment']);
+  assert.deepEqual(labels('Booked'), ['View details','Follow-up tasks','Update service request','View requirements','Check in','Reschedule','Email details','Cancel appointment']);
 });
 test('reviewed files show View requirements while a pending file still needs review', () => {
   assert.ok(labels('Booked', {attachments:[{review:{status:'Accepted'}}]}).includes('View requirements'));
@@ -43,4 +43,13 @@ test('view-only staff cannot edit a confidential appointment or review its requi
 test('no-show appointments hide follow-up actions until rescheduled', () => {
   assert.ok(!labels('No-show', {followUpTasks:[{id:'task'}]}).includes('Follow-up tasks'));
   assert.ok(labels('Booked', {followUpTasks:[{id:'task'}]}).includes('Follow-up tasks'));
+});
+
+test('Check in is a row action only for a booked visit today during office hours without a conflict', () => {
+  assert.ok(labels('Booked').includes('Check in'));
+  assert.match(context.appointmentActionsHtml({id:'test',shared:true,status:'Booked',date:'2026-11-25'}), /openApptDetail\('test'\)">\s*Check in</);
+  for (const extras of [{date:'2026-11-26'},{conflict:'Office closed'},{shared:false},{permissions:{editAppointment:false}}]) assert.ok(!labels('Booked', extras).includes('Check in'), JSON.stringify(extras));
+  for (const status of ['Requested','Checked-in','Completed','Cancelled']) assert.ok(!labels(status).includes('Check in'), status);
+  context.OfficeCalendar.status = () => ({ open: false });
+  try { assert.ok(!labels('Booked').includes('Check in')); } finally { context.OfficeCalendar.status = () => ({ open: true }); }
 });

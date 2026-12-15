@@ -44,8 +44,13 @@ class VisitorChallenge
             abort(503,'Security verification is unavailable. Please try again.');
         }
         $check=$response->json();
-        abort_unless(($check['success']??false)===true && ($check['action']??'')==='visitor-code',422,'Security check failed or expired. Please complete it again.');
+        // Cloudflare's documented always-pass test keys return no action and the synthetic hostname
+        // example.com. Accept that only with the paired test keys in local/testing, as staff sign-in does.
+        $testingKeys=app()->environment(['local','testing'])
+            && config('services.turnstile.site_key')==='1x00000000000000000000AA'
+            && config('services.turnstile.secret_key')==='1x0000000000000000000000000000000AA';
+        abort_unless(($check['success']??false)===true && ($testingKeys || ($check['action']??'')==='visitor-code'),422,'Security check failed or expired. Please complete it again.');
         $hosts=config('services.turnstile.hostnames',[]);
-        abort_if($hosts && !in_array($check['hostname']??'',$hosts,true),422,'Security check did not match this site.');
+        abort_if(!$testingKeys && $hosts && !in_array($check['hostname']??'',$hosts,true),422,'Security check did not match this site.');
     }
 }

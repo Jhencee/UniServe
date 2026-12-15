@@ -23,6 +23,8 @@ function walkInData(): array
 
 function outcomeQueueHeaders(): array {return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','queue-fixture-admin')->first())];}
 function assignOutcomeQueue(array $q): void {DB::table('personnel_assignments')->insert(['id'=>$q['assignmentKey'],'staff_id'=>'queue-fixture-admin','staff_name'=>'Queue Fixture','history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}
+/** Written approval of the designated immediate supervisor, required for every disapproval (IRR Rule VII §4). */
+function outcomeDisapprovalApproval(): array {DB::table('staff_users')->insertOrIgnore(['id'=>'outcome-supervisor','username'=>'outcome.supervisor','full_name'=>'Outcome Supervisor','role'=>'ADMIN','password_hash'=>\Illuminate\Support\Facades\Hash::make('FixturePassword123'),'is_active'=>true,'arta_immediate_supervisor'=>true,'arta_authority_designation'=>'OSS Immediate Supervisor','arta_authority_reference'=>'Office order ref 2026-01']);return ['supervisorId'=>'outcome-supervisor','supervisorApprovalReference'=>'Signed approval memo 77'];}
 it('registers a walk-in when the runtime iconv cannot transliterate (Wasmer production)',function(){
  simulateWasmerIconv();
  $data=walkInData();$data['name']='José Peña';
@@ -484,22 +486,25 @@ it('rejects completion without fulfillment and refuses unready document release'
 });
 it('rejects invalid and unauthorized service outcomes and requires disapproval reason',function(){
  config(['services.appointment_lifecycle_integration'=>true]);$q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();$path='/api/queue/'.$q['id'];
- $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible'],$h)->assertForbidden();assignOutcomeQueue($q);
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible']+outcomeDisapprovalApproval(),$h)->assertForbidden();assignOutcomeQueue($q);
  $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Ready for Release'],$h)->assertConflict();
  $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved'],$h)->assertUnprocessable();
- $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible'],$h)->assertOk()->assertJsonPath('queue.requestStatus','Declined');
+ // A disapproval without the immediate supervisor's written approval is refused (IRR Rule VII §4).
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible'],$h)->assertUnprocessable()->assertJsonValidationErrors(['supervisorId','supervisorApprovalReference']);
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible','supervisorId'=>'queue-fixture-admin','supervisorApprovalReference'=>'Signed approval memo 77'],$h)->assertUnprocessable();
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible']+outcomeDisapprovalApproval(),$h)->assertOk()->assertJsonPath('queue.requestStatus','Declined');
  $life=DB::table('transaction_lifecycles')->where('assignment_key',$q['assignmentKey'])->first();$history=json_decode($life->history,true);
  expect($life->status)->toBe('Declined')->and($history[0]['actorId'])->toBe('queue-fixture-admin')->and($history[0]['reason'])->toBe('Request is ineligible')->and($history[0]['at'])->not->toBeEmpty();
  $notice=DB::table('notification_outbox')->where('kind','service-disapproved')->first();$message=\App\Support\PrivateNotification::read($notice);
  expect($notice->status)->toBe('pending')->and($notice->actor_id)->toBe('queue-fixture-admin')->and($message['body'])->toContain($q['visitId'])->toContain($q['serviceLabel'])->toContain('Request is ineligible')->toContain('Queue Fixture (Admin)')->toContain('Decision date and time:');
- $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible'],$h)->assertOk();expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(1);
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible']+outcomeDisapprovalApproval(),$h)->assertOk();expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(1);
  $this->patchJson($path,['status'=>'Cancelled','scope'=>'queue'],$h)->assertOk();expect(DB::table('notification_outbox')->where('kind','service-disapproved')->value('status'))->toBe('pending');
 });
 it('rolls back queue disapproval and its notice when the queue write fails',function(){
  config(['services.appointment_lifecycle_integration'=>true]);$q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();$path='/api/queue/'.$q['id'];assignOutcomeQueue($q);
  $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
  DB::statement("CREATE TRIGGER fail_disapproval_queue BEFORE UPDATE ON queues BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
- $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible'],$h)->assertStatus(500);
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Request is ineligible']+outcomeDisapprovalApproval(),$h)->assertStatus(500);
  expect(DB::table('notification_outbox')->where('kind','service-disapproved')->count())->toBe(0)->and(DB::table('transaction_lifecycles')->count())->toBe(0)->and(\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'))['requestStatus'])->toBe('Pending');
 });
 it('allows an authorized Admin to record directly fulfilled service without changing assignment',function(){
@@ -1252,4 +1257,428 @@ it('limits CSM dashboard scores to the Admin\'s assigned transactions and to sta
  $this->getJson('/api/arta-dashboard?scope=summary',outcomeQueueHeaders())->assertOk()->assertJsonPath('csat.count',0);
  // An inactive Admin cannot read the dashboard.
  DB::table('staff_users')->where('id','csm-other-admin')->update(['is_active'=>false]);$this->getJson('/api/arta-dashboard',lifecycleStaff('csm-other-admin','ADMIN'))->assertUnauthorized();
+});
+
+it('keeps the recorded service completion as the end when no document or decision event is recorded, without backdating',function(){
+ // RA 11032 §4(j): processing time ends at issuance of the document approving or disapproving the request.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);
+ DB::table('staff_users')->insert(['id'=>'issuance-head','username'=>'issuance.head','full_name'=>'Issuance Head','role'=>'SUPER_ADMIN','password_hash'=>\Illuminate\Support\Facades\Hash::make('FixturePassword123'),'is_active'=>true]);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$admin=outcomeQueueHeaders();
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$admin)->assertOk();
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>now()->toIso8601String(),'evidence'=>'Synthetic receipt ledger 789','revision'=>0],$admin)->assertOk();
+ // Received Monday 10:00; one working day, receipt day excluded: due Tuesday at close of office.
+ $edit=function(callable $change)use($q){
+  $queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));$change($queue);DB::table('queues')->where('id',$q['id'])->update(['portal_payload'=>\App\Support\QueueData::write($queue)]);
+  $record=DB::table('shared_transactions')->where('queue_id',$q['id'])->first();if($record){$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($record->payload),true);$change($data);DB::table('shared_transactions')->where('id',$record->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);}
+ };
+ $issuedAt=\Carbon\CarbonImmutable::parse('2026-10-13 11:00','Asia/Manila');
+ \Carbon\CarbonImmutable::setTestNow($issuedAt);
+ // The client collects the document on Thursday, after the processing deadline.
+ $collectedAt=\Carbon\CarbonImmutable::parse('2026-10-15 10:00','Asia/Manila');
+ \Carbon\CarbonImmutable::setTestNow($collectedAt);
+ $edit(function(&$d)use($collectedAt){$d['requestStatus']='Completed';$d['serviceFulfilledAt']=$collectedAt->toIso8601String();$d['requestStatusHistory'][]=['from'=>'For Release','to'=>'Completed','by'=>'Synthetic test','at'=>$collectedAt->toIso8601String()];});
+ $head=['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id','issuance-head')->first())];
+ $timing=$this->getJson('/api/personnel-assignments/queue/'.$q['id'].'/timing',$head)->assertOk()->json('artaTiming');
+  // Without a recorded issuance, the recorded fulfillment remains the only end event (unchanged behaviour).
+  expect($timing['processingEndEvent'])->toBe('service_fulfilled')->and($timing['processingRoute'])->toBe('service_completion')->and($timing['overdue'])->toBeTrue()
+   ->and($timing['endEventConfirmed'])->toBeFalse()->and($timing['endEventNote'])->toContain('not confirmed');
+  $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.endEventUnconfirmed',1);
+  $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','completed_beyond_deadline');
+});
+
+it('starts ARTA time at complete receipt, skips weekends and holidays, keeps Charter history and refuses a later manual start',function(){
+ // Fixture: one-working-day Simple service with two documentary requirements, Mon-Fri 09:00-17:00, Monday 2026-10-19 a holiday.
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['walkinRequirements']=['Identity document','Request form'];$catalog['arta']=['classification'=>'Simple','processingTime'=>1,'processingUnit'=>'Working Days','paymentRequirement'=>'not_required','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','effectiveDate'=>'2026-01-01','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $calendar=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$work=['open'=>true,'start'=>'09:00','end'=>'17:00'];$closed=['open'=>false,'start'=>null,'end'=>null];$calendar['artaCalendars']=[['effectiveDate'=>'2026-01-01','verified'=>true,'timezone'=>'Asia/Manila','weekly'=>[$closed,$work,$work,$work,$work,$work,$closed],'breaks'=>[],'days'=>['2026-10-19'=>['type'=>'holiday','name'=>'Synthetic holiday']]]];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+ operationalizeArtaFixture();
+ // Scenario A/B: the queue number is issued Friday 09:00; that alone never starts processing time.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-16 09:00','Asia/Manila'));
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();$path='/api/queue/'.$q['id'];$timing='/api/personnel-assignments/queue/'.$q['id'].'/timing';
+ $this->patchJson($path,['status'=>'Called'],$h)->assertOk();$this->patchJson($path,['status'=>'Serving'],$h)->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-16 09:30','Asia/Manila'));$h=outcomeQueueHeaders();
+ $this->patchJson($path.'/requirements',['serviceKey'=>'good_moral','requirement'=>'Identity document','checked'=>true,'physicalReceipt'=>true],$h)->assertOk();
+ // Incomplete: one listed requirement is still missing, so there is no processing start or deadline yet.
+ $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
+ expect(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload'))->toBeNull();
+ // The missing document arrives Friday 14:00: the application is complete and processing time starts then.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-16 14:00','Asia/Manila'));$h=outcomeQueueHeaders();
+ $this->patchJson($path.'/requirements',['serviceKey'=>'good_moral','requirement'=>'Request form','checked'=>true,'physicalReceipt'=>true],$h)->assertOk();
+ $t=$this->getJson($timing,$h)->assertOk()->json('artaTiming');
+ expect($t['status'])->toBe('calculated')
+  ->and(\Carbon\CarbonImmutable::parse($t['processingStart'])->equalTo(\Carbon\CarbonImmutable::parse('2026-10-16 14:00','Asia/Manila')))->toBeTrue()
+  // Scenario G: receipt day excluded, Saturday/Sunday closed, Monday holiday: the one working day is Tuesday.
+  ->and($t['originalDeadline'])->toBe('2026-10-20T17:00:00+08:00');
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-16 17:00','Asia/Manila'));$h=outcomeQueueHeaders();
+ // Scenario I: an Admin cannot record a later "complete requirements" time than the office's own checklist record.
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>'2026-10-16T16:30:00+08:00','evidence'=>'Logbook entry 4471, counter 2','revision'=>0],$h)
+  ->assertStatus(422)->assertJsonFragment(['message'=>'The office records already show this complete set of requirements as received on Oct 16, 2026 · 2:00 PM. A later receipt time cannot be recorded; enter that time or earlier, with the supporting evidence.']);
+ $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.originalDeadline','2026-10-20T17:00:00+08:00');
+ // Scenario H: the Charter period changes to 3 working days. The existing transaction keeps its captured 1-day standard;
+ // a new transaction captures the updated configuration.
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['arta']['processingTime']=3;if(isset($catalog['arta']['processingDuration']))$catalog['arta']['processingDuration']['workingDays']=3;DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.processingTime',1)->assertJsonPath('artaTiming.originalDeadline','2026-10-20T17:00:00+08:00');
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-20 10:00','Asia/Manila'));
+ $q2r=$this->verifiedPostJson('/api/visits',array_merge(walkInData(),['name'=>'Second Visitor','idNumber'=>'TEST-456','contact'=>'09987654321','email'=>'second.visitor@gmail.com']));$q2=$q2r->assertCreated()->json('queue');
+ expect($q2['artaSnapshot']['processingTime']??\App\Support\QueueData::read(DB::table('queues')->where('id',$q2['id'])->value('portal_payload'))['artaSnapshot']['processingTime'])->toBe(3);
+});
+
+it('starts ARTA time for a complete online application at its receipt, before the appointment date',function(){
+ // Scenario D: documents uploaded with the booking and later accepted by OSS. RA 11032 §9(b)(1) counts from receipt of the
+ // complete application, so processing time starts at the upload, not at the later appointment, check-in or review.
+ config(['services.appointment_lifecycle_integration'=>true]);
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['appointmentRequirements']=['Valid School ID','Duly accomplished request form'];$catalog['arta']=['classification'=>'Simple','processingTime'=>1,'processingUnit'=>'Working Days','paymentRequirement'=>'not_required','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','effectiveDate'=>'2026-01-01','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $calendar=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$work=['open'=>true,'start'=>'09:00','end'=>'17:00'];$closed=['open'=>false,'start'=>null,'end'=>null];$calendar['artaCalendars']=[['effectiveDate'=>'2026-01-01','verified'=>true,'timezone'=>'Asia/Manila','weekly'=>[$closed,$work,$work,$work,$work,$work,$closed],'breaks'=>[],'days'=>[]]];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+ operationalizeArtaFixture();
+ $booked=\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila');\Carbon\CarbonImmutable::setTestNow($booked);
+ $day=\Carbon\CarbonImmutable::parse('2026-10-15','Asia/Manila');$slots=[];for($i=0;$i<30&&!$slots;$i++){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
+ expect($slots)->not->toBeEmpty();
+ $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+ $a=$this->verifiedPostJson('/api/appointments',['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Online Applicant','email'=>'online.applicant@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','attachments'=>[['name'=>'id.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID'],['name'=>'form.pdf','dataUrl'=>$pdf,'requirement'=>'Duly accomplished request form']]])->assertCreated()->json('appointment');
+ $timing='/api/personnel-assignments/appointment/'.$a['id'].'/timing';
+ // Booked but not yet reviewed: the documents are not yet accepted as complete, so there is no deadline yet.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 09:30','Asia/Manila'));$h=outcomeQueueHeaders();
+ $this->getJson($timing,$h)->assertOk()->assertJsonPath('artaTiming.status','unavailable');
+ foreach([0=>'Valid School ID',1=>'Duly accomplished request form'] as $index=>$requirement){
+  $revision=(int)DB::table('shared_appointments')->where('id',$a['id'])->value('revision');
+  $this->patchJson('/api/appointments/'.$a['id'].'/documents/'.$index,['status'=>'Accepted','requirement'=>$requirement,'revision'=>$revision],$h)->assertOk();
+ }
+ $t=$this->getJson($timing,$h)->assertOk()->json('artaTiming');
+ expect($t['status'])->toBe('calculated')
+  ->and(\Carbon\CarbonImmutable::parse($t['processingStart'])->equalTo($booked))->toBeTrue()
+  ->and($t['originalDeadline'])->toBe('2026-10-13T17:00:00+08:00')
+  // The deadline falls before the appointment date: booking a later visit does not postpone processing time.
+  ->and(\Carbon\CarbonImmutable::parse($t['originalDeadline'])->lessThan($day))->toBeTrue();
+});
+
+// ---- ARTA end of processing: issuance, soft-copy sending, final approval and release, through the real endpoints ----
+function artaEndFixture(string $documentOutput,array $arta=[]): array {
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ config(['services.appointment_lifecycle_integration'=>true]);useOperationalArtaPolicyFixture('good_moral',1);
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['arta']['documentOutput']=$documentOutput;$catalog['arta']=array_merge($catalog['arta'],$arta);DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $q=test()->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();lifecycleReceipt(test(),$q,$h);
+ test()->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],$h)->assertOk();test()->patchJson('/api/queue/'.$q['id'],['status'=>'Serving','serviceOutcome'=>'In Progress'],$h)->assertOk();test()->checkQueueRequirements($q['id'],$h);
+ // Received Monday 10:00; one working day with the receipt day excluded: due Tuesday 17:00.
+ return [$q,$h,lifecycleStaff('arta-end-head','SUPER_ADMIN')];
+}
+function artaEndTiming(string $kind,string $id,array $head): array {return test()->getJson('/api/personnel-assignments/'.$kind.'/'.$id.'/timing',$head)->assertOk()->json('artaTiming');}
+function artaEndAt(string $value): \Carbon\CarbonImmutable {return \Carbon\CarbonImmutable::parse($value,'Asia/Manila');}
+
+it('ends ARTA processing at the recorded official issuance of a physical document, not when it is marked ready, and keeps release separate',function(){
+ [$q,$h,$head]=artaEndFixture('physical');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');$pickup='/api/service-records/'.$q['transactionId'].'/pickup';
+ expect(artaEndTiming('transaction',$q['transactionId'],$head)['completedAt'])->toBeNull();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 09:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($pickup,['status'=>'Ready'],$h)->assertOk();
+ // Prepared and marked ready, but not yet signed and issued: processing continues.
+ $ready=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect($ready['completedAt'])->toBeNull()->and($ready['documentReadyAt'])->not->toBeNull()->and($ready['documentIssuedAt'])->toBeNull()->and($ready['processingRoute'])->toBe('physical');
+ $issuance='/api/service-records/'.$q['transactionId'].'/issuance';
+ $this->postJson($issuance,['issuanceReference'=>'DOC-1'],$h)->assertStatus(422);
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 11:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ // Only an Admin may record issuance; Super Admin and visitor tokens are refused.
+ $this->postJson($issuance,['confirmSigned'=>true],$head)->assertForbidden();
+ $this->postJson($issuance,['confirmSigned'=>true],['X-Visitor-Token'=>\App\Support\VisitorAccess::token(walkInData()['email'])])->assertUnauthorized();
+ $this->postJson($issuance,['confirmSigned'=>true,'issuanceReference'=>'DOC-1','issuedAt'=>'2026-10-12 10:00'],$h)->assertOk();
+ // Recorded once with the server time; a client-sent time is ignored and a second recording is refused.
+ $this->postJson($issuance,['confirmSigned'=>true],$h)->assertStatus(409);
+ expect(DB::table('system_audit')->where('action','Recorded official document issuance')->count())->toBe(1);
+ // Issued, not yet collected: processing has ended, the transaction still awaits release.
+ $issued=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect(artaEndAt($issued['completedAt'])->equalTo(artaEndAt('2026-10-13 11:00')))->toBeTrue()->and($issued['processingEndEvent'])->toBe('document_issued')->and($issued['processingRoute'])->toBe('physical')
+  ->and($issued['documentIssuedAt'])->toBe($issued['completedAt'])->and($issued['releasedAt'])->toBeNull()->and($issued['awaitingRelease'])->toBeTrue();
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.awaitingRelease',1)->assertJsonPath('counts.active',0)->assertJsonPath('counts.officiallyIssued',1);
+ // The visitor's deadline view comes from the same engine as staff timing.
+ $visitorDeadline=$this->getJson('/api/visits/'.$q['visitId'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token(walkInData()['email'])])->assertOk()->json('queue.processingDeadline');
+ expect($visitorDeadline['status'])->toBe('calculated')->and(artaEndAt($visitorDeadline['deadline'])->equalTo(artaEndAt($issued['originalDeadline'])))->toBeTrue();
+ $this->postJson('/api/arta-extensions/transaction/'.$q['transactionId'],['reason'=>'Synthetic extension reason','evidence'=>'Synthetic extension evidence','revision'=>0],$h)->assertStatus(409)->assertJsonPath('message','Processing time has already ended for this transaction, so an extension no longer applies.');
+ // The client collects it on Thursday, two days after the deadline: processing time does not grow.
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-15 10:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($pickup,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();
+ $released=artaEndTiming('transaction',$q['transactionId'],$head);$viaQueue=artaEndTiming('queue',$q['id'],$head);
+ expect($released['completedAt'])->toBe($issued['completedAt'])->and(artaEndAt($released['releasedAt'])->equalTo(artaEndAt('2026-10-15 10:00')))->toBeTrue()
+  ->and($released['overdue'])->toBeFalse()->and($released['awaitingRelease'])->toBeFalse()->and($viaQueue['completedAt'])->toBe($released['completedAt']);
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','completed_within_deadline');
+ $report=$this->postJson('/api/arta-report',['format'=>'preview'],$head)->assertOk();
+ $report->assertJsonPath('records.0.completedAt',$released['completedAt'])->assertJsonPath('records.0.documentIssuedAt',$released['completedAt'])->assertJsonPath('records.0.intakeType','walk-in')->assertJsonPath('counts.awaitingRelease',0)
+  ->assertJsonPath('timeMeasures.artaProcessing.averageWorkingSeconds',9*3600);
+ expect(artaEndAt($report->json('records.0.releasedAt'))->equalTo(artaEndAt('2026-10-15 10:00')))->toBeTrue();
+});
+
+it('ends ARTA processing for a soft copy only when it is actually sent, never at approval or the ready mark',function(){
+ \Illuminate\Support\Facades\Queue::fake();
+ [$q,$h,$head]=artaEndFixture('digital');$path='/api/queue/'.$q['id'];
+ // SMTP must be configured for soft-copy sending; keep it local so the test never contacts a real mail server.
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test']);
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');$record='/api/service-records/'.$q['transactionId'];
+ $this->patchJson('/api/visits/'.$q['visitId'].'/delivery',['format'=>'digital'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token('queue.test@iskolarngbayan.pup.edu.ph')])->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 11:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($record.'/pickup',['status'=>'Ready'],$h)->assertOk();
+ // Approved and marked ready, but not sent: still processing, and no completion time is invented.
+ $ready=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect($ready['completedAt'])->toBeNull()->and($ready['processingRoute'])->toBe('digital')->and($ready['documentIssuedAt'])->toBeNull()->and($ready['documentReadyAt'])->not->toBeNull()->and($ready['awaitingRelease'])->toBeFalse();
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.active',1)->assertJsonPath('counts.completed',0);
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 15:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+ $this->postJson($record.'/digital-document',['name'=>'document.pdf','dataUrl'=>$pdf],$h)->assertAccepted();
+ expect(artaEndTiming('transaction',$q['transactionId'],$head)['completedAt'])->toBeNull();
+ \Illuminate\Support\Facades\Mail::shouldReceive('html')->once();\Illuminate\Support\Facades\Queue::pushed(\App\Jobs\SendDigitalDocument::class)->first()->handle();
+ $sent=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect(artaEndAt($sent['completedAt'])->equalTo(artaEndAt('2026-10-13 15:00')))->toBeTrue()->and($sent['processingEndEvent'])->toBe('document_sent')->and($sent['documentIssuedAt'])->toBe($sent['completedAt'])
+  ->and($sent['overdue'])->toBeFalse()->and($sent['releasedAt'])->toBeNull()->and($sent['awaitingRelease'])->toBeTrue();
+});
+
+it('needs review instead of inventing a time when a released soft copy has no recorded sending time',function(){
+ [$q,$h,$head]=artaEndFixture('digital');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');
+ // Legacy record shape: completed as a soft copy, but the sending time was never stored.
+ $row=DB::table('shared_transactions')->where('id',$q['transactionId'])->first();$t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);
+ $t+=['deliveryFormat'=>'digital'];$t['pickupStatus']='Ready';$t['digitalDeliveryStatus']='Sent';$t['requestStatus']='Completed';$t['serviceFulfilledAt']=now()->toIso8601String();
+ DB::table('shared_transactions')->where('id',$row->id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($t))]);
+ $timing=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect($timing['completedAt'])->toBeNull()->and($timing['status'])->toBe('review_required')->and($timing['reason'])->toBe('The soft-copy sending time is not recorded.');
+});
+
+it('ends processing for a service without a document at the final approval, never an approval that was reopened',function(){
+ [$q,$h,$head]=artaEndFixture('none');$path='/api/queue/'.$q['id'];
+ // First approval Monday 11:00, reopened 11:30, approved again 16:00 (the visit stays within its operating day).
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 11:00'));$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],outcomeQueueHeaders())->assertOk();
+ $first=artaEndTiming('queue',$q['id'],lifecycleStaff('arta-end-head','SUPER_ADMIN'));expect($first['processingEndEvent'])->toBe('approved')->and($first['processingRoute'])->toBe('no_document');
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 11:30'));$this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'In Progress'],outcomeQueueHeaders())->assertOk();
+ $reopened=artaEndTiming('queue',$q['id'],lifecycleStaff('arta-end-head','SUPER_ADMIN'));expect($reopened['completedAt'])->toBeNull()->and($reopened['processingEndEvent'])->toBeNull();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 16:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $live=artaEndTiming('queue',$q['id'],$head);expect(artaEndAt($live['completedAt'])->equalTo(artaEndAt('2026-10-12 16:00')))->toBeTrue()->and($live['overdue'])->toBeFalse()->and($live['awaitingRelease'])->toBeTrue();
+ // Live, before the visit is completed: processing is already complete, not active (no later backdating needed).
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.active',0)->assertJsonPath('counts.completed',1);
+ // Completing the visit later does not move the end of processing.
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 16:45'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $q=$this->patchJson($path,['status'=>'Completed','serviceOutcome'=>'Completed','fulfillmentConfirmed'=>true],$h)->assertOk()->json('queue');
+ $final=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect($final['completedAt'])->toBe($live['completedAt'])->and($final['overdue'])->toBeFalse()->and(artaEndAt($final['releasedAt'])->equalTo(artaEndAt('2026-10-12 16:45')))->toBeTrue()
+  ->and(artaEndAt($final['decisionAt'])->equalTo(artaEndAt('2026-10-12 16:00')))->toBeTrue()->and($final['awaitingRelease'])->toBeFalse();
+ // Days later the saved result is unchanged.
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-15 10:00'));$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ expect(artaEndTiming('transaction',$q['transactionId'],$head)['completedAt'])->toBe($live['completedAt']);
+ // The visit history was carried onto the record created at completion, so both views agree.
+ $t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$q['transactionId'])->value('payload')),true);
+ expect(array_column($t['requestStatusHistory'],'to'))->toBe(['In Progress','Approved','In Progress','Approved','Completed']);
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','completed_within_deadline');
+});
+
+it('uses the earlier server-recorded receipt over a later manual time when the deadline is first saved',function(){
+ // A fee applies, so no deadline can be saved until the payment is received. Meanwhile the requirement tick (10:00) is
+ // removed, a later manual receipt time (14:00) is recorded, and the tick is restored before the payment arrives.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['walkinRequirements']=['Identity document'];$catalog['arta']['paymentRequirement']='required';DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$h)->assertOk();
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],$h)->assertOk();$this->patchJson('/api/queue/'.$q['id'],['status'=>'Serving'],$h)->assertOk();
+ $tick=fn(string $item,bool $on)=>$this->patchJson('/api/queue/'.$q['id'].'/requirements',['serviceKey'=>'good_moral','requirement'=>$item,'checked'=>$on,'physicalReceipt'=>true],outcomeQueueHeaders())->assertOk();
+ $tick('Identity document',true);$tick('Identity document',false);
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 14:30'));
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>artaEndAt('2026-10-12 14:00')->toIso8601String(),'evidence'=>'Synthetic manual ledger 555','revision'=>0],outcomeQueueHeaders())->assertOk();
+ expect(isset(json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload')),true)['originalDeadline']))->toBeFalse();
+ $tick('Identity document',true);
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 15:00'));$tick(\App\Support\QueueData::PAYMENT_REQUIREMENT,true);
+ artaEndTiming('queue',$q['id'],lifecycleStaff('arta-end-head','SUPER_ADMIN'));
+ $original=lifecycleOriginal($q['assignmentKey']);
+ expect(artaEndAt($original['input']['requirementsReceivedAt'])->equalTo(artaEndAt('2026-10-12 10:00')))->toBeTrue()->and($original['evidence']['requirements']['source'])->toBe('derived')
+  ->and(artaEndAt($original['supersededManualEvidence']['requirements']['eventAt'])->equalTo(artaEndAt('2026-10-12 14:00')))->toBeTrue()
+  ->and(artaEndAt($original['input']['paymentReceivedAt'])->equalTo(artaEndAt('2026-10-12 15:00')))->toBeTrue();
+ // The manual entry itself stays in the evidence history.
+ $payload=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload')),true);
+ expect(collect($payload['history'])->contains(fn($e)=>($e['evidence']??null)==='Synthetic manual ledger 555'))->toBeTrue();
+});
+
+it('flags a deadline saved from a manual time when an earlier server receipt is restored afterwards',function(){
+ // A fee applies. The requirement tick (10:00) is removed, a later manual time (14:00) is recorded, and the payment (15:00)
+ // lets the deadline be saved from that manual time. Restoring the 10:00 tick afterwards is never applied silently.
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ useOperationalArtaPolicyFixture('good_moral',1);$catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['walkinRequirements']=['Identity document'];$catalog['arta']['paymentRequirement']='required';DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $q=$this->verifiedPostJson('/api/visits',walkInData())->assertCreated()->json('queue');$h=outcomeQueueHeaders();
+ $this->postJson('/api/personnel-assignments/queue/'.$q['id'],['revision'=>0],$h)->assertOk();
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],$h)->assertOk();$this->patchJson('/api/queue/'.$q['id'],['status'=>'Serving'],$h)->assertOk();
+ $tick=fn(string $item,bool $on)=>$this->patchJson('/api/queue/'.$q['id'].'/requirements',['serviceKey'=>'good_moral','requirement'=>$item,'checked'=>$on,'physicalReceipt'=>true],outcomeQueueHeaders())->assertOk();
+ $tick('Identity document',true);$tick('Identity document',false);
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 14:30'));
+ $this->postJson('/api/receipt-evidence/queue/'.$q['id'],['kind'=>'requirements','eventAt'=>artaEndAt('2026-10-12 14:00')->toIso8601String(),'evidence'=>'Synthetic manual ledger 556','revision'=>0],outcomeQueueHeaders())->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 15:00'));$tick(\App\Support\QueueData::PAYMENT_REQUIREMENT,true);
+ $head=lifecycleStaff('arta-end-head','SUPER_ADMIN');artaEndTiming('queue',$q['id'],$head);
+ $saved=lifecycleOriginal($q['assignmentKey']);expect(artaEndAt($saved['input']['requirementsReceivedAt'])->equalTo(artaEndAt('2026-10-12 14:00')))->toBeTrue();
+ $tick('Identity document',true);
+ $timing=artaEndTiming('queue',$q['id'],$head);
+ expect($timing['status'])->toBe('review_required')->and($timing['reason'])->toBe('The office records show an earlier receipt than the manual time used for this deadline. Report it for a reviewed correction.')
+  ->and($timing['originalDeadline'])->toBe($saved['result']['deadline']);
+ // The saved deadline and its inputs are unchanged; only a reviewed correction can change them.
+ expect(lifecycleOriginal($q['assignmentKey']))->toEqual($saved);
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.review_required',1);
+});
+
+it('flags a deadline saved from a manual time when an uploaded requirement marked for correction is accepted again',function(){
+ // An online upload is marked "Needs correction", a later manual receipt time is recorded (saving the deadline), and the
+ // same upload is then accepted again: its earlier upload time is never applied silently.
+ config(['services.appointment_lifecycle_integration'=>true]);
+ $catalog=json_decode(DB::table('service_catalog')->where('key','good_moral')->value('payload'),true);$catalog['appointmentRequirements']=['Valid School ID','Duly accomplished request form'];$catalog['arta']=['classification'=>'Simple','processingTime'=>1,'processingUnit'=>'Working Days','paymentRequirement'=>'not_required','standardsVerified'=>true,'charterReference'=>'Synthetic fixture Charter, page 1','effectiveDate'=>'2026-01-01','standardsVerifiedAt'=>'2026-01-01T00:00:00+08:00'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($catalog)]);
+ $calendar=json_decode(DB::table('office_calendar')->where('id',1)->value('payload'),true);$work=['open'=>true,'start'=>'09:00','end'=>'17:00'];$closed=['open'=>false,'start'=>null,'end'=>null];$calendar['artaCalendars']=[['effectiveDate'=>'2026-01-01','verified'=>true,'timezone'=>'Asia/Manila','weekly'=>[$closed,$work,$work,$work,$work,$work,$closed],'breaks'=>[],'days'=>[]]];DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode($calendar)]);
+ operationalizeArtaFixture();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 10:00'));
+ $day=\Carbon\CarbonImmutable::parse('2026-10-15','Asia/Manila');$slots=[];for($i=0;$i<30&&!$slots;$i++){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
+ $pdf='data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+ $a=$this->verifiedPostJson('/api/appointments',['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Online Applicant','email'=>'online.applicant@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','attachments'=>[['name'=>'id.pdf','dataUrl'=>$pdf,'requirement'=>'Valid School ID'],['name'=>'form.pdf','dataUrl'=>$pdf,'requirement'=>'Duly accomplished request form']]])->assertCreated()->json('appointment');
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 09:30'));$h=outcomeQueueHeaders();
+ $review=function(int $index,string $requirement,string $status)use($a){$revision=(int)DB::table('shared_appointments')->where('id',$a['id'])->value('revision');$this->patchJson('/api/appointments/'.$a['id'].'/documents/'.$index,['status'=>$status,'requirement'=>$requirement,'revision'=>$revision,'reason'=>'Synthetic review note'],outcomeQueueHeaders())->assertOk();};
+ $review(0,'Valid School ID','Accepted');$review(1,'Duly accomplished request form','Needs correction');
+ $this->postJson('/api/personnel-assignments/appointment/'.$a['id'],['revision'=>0],$h)->assertOk();
+ $this->postJson('/api/receipt-evidence/appointment/'.$a['id'],['kind'=>'requirements','eventAt'=>artaEndAt('2026-10-13 09:15')->toIso8601String(),'evidence'=>'Synthetic manual ledger 557','revision'=>0],$h)->assertOk();
+ $saved=lifecycleOriginal('appointment:'.$a['id']);expect(artaEndAt($saved['input']['requirementsReceivedAt'])->equalTo(artaEndAt('2026-10-13 09:15')))->toBeTrue();
+ // The same upload (sent Monday 10:00) is accepted again.
+ $review(1,'Duly accomplished request form','Accepted');
+ $timing=artaEndTiming('appointment',$a['id'],lifecycleStaff('arta-end-head','SUPER_ADMIN'));
+ expect($timing['status'])->toBe('review_required')->and($timing['reason'])->toBe('The office records show an earlier receipt than the manual time used for this deadline. Report it for a reviewed correction.')
+  ->and(lifecycleOriginal('appointment:'.$a['id']))->toEqual($saved);
+});
+
+it('measures appointment waiting, queue waiting and on-site time separately from ARTA processing time',function(){
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 10:00'));
+ $day=\Carbon\CarbonImmutable::parse('2026-10-15','Asia/Manila');$slots=[];for($i=0;$i<30&&!$slots;$i++){$slots=\App\Support\AppointmentSlots::slots($day->toDateString(),'Office of Student Services');if(!$slots)$day=$day->addDay();}
+ $a=$this->verifiedPostJson('/api/appointments',['office'=>'Office of Student Services','date'=>$day->toDateString(),'time'=>$slots[0],'type'=>'Guest','name'=>'Timed Applicant','email'=>'timed.applicant@gmail.com','contact'=>'09123456789','serviceKey'=>'good_moral','attachments'=>[['name'=>'id.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"),'requirement'=>'Valid School ID'],['name'=>'form.pdf','dataUrl'=>'data:application/pdf;base64,'.base64_encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"),'requirement'=>'Duly accomplished request form']]])->assertCreated()->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'10:30','revision'=>0],outcomeQueueHeaders())->assertOk();
+ // Booked Monday 10:00, checked in Tuesday 10:30, called 10:50, visit ended 11:20.
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 10:30'));$h=outcomeQueueHeaders();
+ $q=$this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],$h)->assertOk()->json('queue');
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 10:50'));$this->patchJson('/api/queue/'.$q['id'],['status'=>'Called'],outcomeQueueHeaders())->assertOk();$this->patchJson('/api/queue/'.$q['id'],['status'=>'Serving'],outcomeQueueHeaders())->assertOk();$this->checkQueueRequirements($q['id'],outcomeQueueHeaders());
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 11:20'));$this->patchJson('/api/queue/'.$q['id'],['status'=>'Completed'],outcomeQueueHeaders())->assertOk();
+ $measures=$this->getJson('/api/arta-dashboard',lifecycleStaff('arta-end-head','SUPER_ADMIN'))->assertOk()->assertJsonPath('counts.appointment',1)->json('timeMeasures');
+ expect($measures['appointmentWaiting'])->toMatchArray(['averageSeconds'=>24*3600+1800,'count'=>1])
+  ->and($measures['queueWaiting'])->toMatchArray(['averageSeconds'=>20*60,'count'=>1])
+  ->and($measures['onSiteTime'])->toMatchArray(['averageSeconds'=>50*60,'count'=>1])
+  ->and($measures)->not->toHaveKey('totalClientTime');
+ $this->getJson('/api/arta-dashboard?transactionType=walk-in',lifecycleStaff('arta-end-head','SUPER_ADMIN'))->assertOk()->assertJsonPath('counts.total',0)->assertJsonPath('timeMeasures.appointmentWaiting.count',0);
+});
+
+it('flags a physical document released without a recorded official issuance instead of using the release or ready time',function(){
+ [$q,$h,$head]=artaEndFixture('physical');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');$pickup='/api/service-records/'.$q['transactionId'].'/pickup';
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 11:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($pickup,['status'=>'Ready'],$h)->assertOk();$this->patchJson($pickup,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();
+ $this->postJson('/api/service-records/'.$q['transactionId'].'/issuance',['confirmSigned'=>true],$h)->assertStatus(409);
+ $timing=artaEndTiming('transaction',$q['transactionId'],$head);
+ expect($timing['completedAt'])->toBeNull()->and($timing['status'])->toBe('review_required')->and($timing['reason'])->toBe('The official issuance of the signed document is not recorded.')
+  ->and($timing['releasedAt'])->not->toBeNull()->and($timing['documentReadyAt'])->not->toBeNull();
+});
+it('refuses to record physical issuance for a soft-copy request or without signed confirmation',function(){
+ [$q,$h,$head]=artaEndFixture('both');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');$id=$q['transactionId'];
+ $this->postJson('/api/service-records/'.$id.'/issuance',['confirmSigned'=>true],$h)->assertStatus(409);
+ $this->patchJson('/api/service-records/'.$id.'/pickup',['status'=>'Ready'],$h)->assertOk();
+ $row=DB::table('shared_transactions')->where('id',$id)->first();$data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);$data['deliveryFormat']='digital';DB::table('shared_transactions')->where('id',$id)->update(['payload'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($data))]);
+ $this->postJson('/api/service-records/'.$id.'/issuance',['confirmSigned'=>true],$h)->assertStatus(409)->assertJsonPath('message','The visitor chose a soft copy. Its successful sending is the issuance.');
+ $this->postJson('/api/service-records/'.$id.'/issuance',['confirmSigned'=>true],[])->assertUnauthorized();
+ expect(artaEndTiming('transaction',$id,$head)['completedAt'])->toBeNull();
+});
+it('ends processing at the written disapproval and keeps its reason and responsible staff',function(){
+ [$q,$h,$head]=artaEndFixture('physical');
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 14:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson('/api/queue/'.$q['id'],['status'=>'Serving','serviceOutcome'=>'Disapproved','outcomeReason'=>'Applicant is not enrolled this term']+outcomeDisapprovalApproval(),$h)->assertOk();
+ $timing=artaEndTiming('queue',$q['id'],$head);
+ expect($timing['processingEndEvent'])->toBe('written_disapproval')->and($timing['disapproval']['reason'])->toBe('Applicant is not enrolled this term')
+  ->and($timing['disapproval']['by'])->toBe('Queue Fixture')->and(artaEndAt($timing['disapproval']['at'])->equalTo(artaEndAt('2026-10-12 14:00')))->toBeTrue()
+  ->and($timing['disapproval']['supervisorApproval']['immediateSupervisor'])->toBe('Outcome Supervisor')->and($timing['disapproval']['supervisorApproval']['approvalEvidenceReference'])->toBe('Signed approval memo 77')
+  ->and($timing['automaticApproval']['status'])->toBe('not_applicable');
+ // The system audit names the approving supervisor and the written approval reference.
+ $audit=DB::table('system_audit')->where('action','Transaction status changed')->latest('created_at')->first();$changes=collect(json_decode($audit->changes,true))->pluck('to','field');
+ expect($changes['Status'])->toBe('Declined')->and($changes['Approved by immediate supervisor'])->toBe('Outcome Supervisor (OSS Immediate Supervisor)')->and($changes['Written approval reference'])->toBe('Signed approval memo 77')
+  ->and(collect(json_decode(DB::table('transaction_lifecycles')->value('history'),true))->last()['supervisorApproval']['immediateSupervisorId'])->toBe('outcome-supervisor');
+});
+it('shows a document-pickup visit the original transaction deadline instead of an unstarted clock',function(){
+ [$q,$h,$head]=artaEndFixture('physical');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');
+ $this->patchJson('/api/service-records/'.$q['transactionId'].'/pickup',['status'=>'Ready'],$h)->assertOk();
+ $this->postJson('/api/service-records/'.$q['transactionId'].'/issuance',['confirmSigned'=>true],$h)->assertOk();
+ $original=artaEndTiming('queue',$q['id'],$head);
+ $pickup=$this->postJson('/api/visits/'.$q['visitId'].'/pickup',[],['X-Visitor-Token'=>\App\Support\VisitorAccess::token(walkInData()['email'])])->assertCreated()->json('queue');
+ $shown=$this->getJson('/api/visits/'.$pickup['visitId'],['X-Visitor-Token'=>\App\Support\VisitorAccess::token(walkInData()['email'])])->assertOk()->json('queue.processingDeadline');
+ expect($shown['status'])->toBe('calculated')->and(artaEndAt($shown['deadline'])->equalTo(artaEndAt($original['originalDeadline'])))->toBeTrue();
+ // Staff timing endpoints still refuse the pickup visit itself; the original transaction is the subject.
+ $this->getJson('/api/receipt-evidence/queue/'.$pickup['id'],outcomeQueueHeaders())->assertStatus(409);
+});
+it('reads a disapproval recorded on the service record (the Admin transaction dialog) for the visit, dashboard and report alike',function(){
+ [$q,$h,$head]=artaEndFixture('physical');
+ $q=$this->patchJson('/api/queue/'.$q['id'],['status'=>'Completed'],$h)->assertOk()->json('queue');
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-12 15:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $record=DB::table('shared_transactions')->where('id',$q['transactionId'])->first();$revision=(int)(json_decode(\Illuminate\Support\Facades\Crypt::decryptString($record->payload),true)['requestStatusRevision']??0);
+ $this->patchJson('/api/service-records/'.$q['transactionId'].'/request-status',['status'=>'Declined','reason'=>'Applicant is not enrolled this term','revision'=>$revision],$h)->assertUnprocessable();
+ $this->patchJson('/api/service-records/'.$q['transactionId'].'/request-status',['status'=>'Declined','reason'=>'Applicant is not enrolled this term','revision'=>$revision]+outcomeDisapprovalApproval(),$h)->assertOk();
+ // The visit copy carries only the status; the record holds the dated decision. Both views must agree.
+ foreach([['queue',$q['id']],['transaction',$q['transactionId']]] as [$kind,$id]){$timing=artaEndTiming($kind,$id,$head);
+  expect($timing['status'])->toBe('calculated')->and($timing['processingEndEvent'])->toBe('written_disapproval')->and(artaEndAt($timing['terminalAt'])->equalTo(artaEndAt('2026-10-12 15:00')))->toBeTrue()
+   ->and($timing['disapproval']['reason'])->toBe('Applicant is not enrolled this term')->and($timing['disapproval']['supervisorApproval']['immediateSupervisor'])->toBe('Outcome Supervisor');}
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.disapproved',1)->assertJsonPath('counts.review_required',0);
+ $report=$this->postJson('/api/arta-report',['format'=>'preview'],$head)->assertOk();$report->assertJsonPath('counts.disapproved',1);
+});
+it('never approves an overdue request automatically and only reports whether Section 10 needs a determination',function($coverage,$expected){
+ [$q,$h,$head]=artaEndFixture('none',$coverage?['automaticApprovalCoverage'=>$coverage]:[]);$expectedReview=in_array($expected,['potentially_eligible','overdue_undetermined'],true)?1:0;
+ // Due Tuesday 17:00; no decision by Wednesday 10:00.
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-14 10:00'));$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $timing=artaEndTiming('queue',$q['id'],$head);
+ expect($timing['overdue'])->toBeTrue()->and($timing['completedAt'])->toBeNull()->and($timing['automaticApproval']['status'])->toBe($expected)->and($timing['automaticApproval']['basis'])->toContain('Rule VIII')
+  ->and($timing['automaticApproval']['note'])->toContain('declared by ARTA under IRR Rule VIII §4');
+ $queue=\App\Support\QueueData::read(DB::table('queues')->where('id',$q['id'])->value('portal_payload'));
+ expect($queue['requestStatus']??null)->not->toBe('Approved');
+ $this->getJson('/api/arta-dashboard',$head)->assertOk()->assertJsonPath('counts.automaticApprovalReview',$expectedReview)->assertJsonPath('counts.automaticApprovalPotential',$expected==='potentially_eligible'?1:0)->assertJsonPath('counts.overdue',1);
+})->with([
+ 'coverage not validated'=>[null,'overdue_undetermined'],
+ 'covered but undocumented'=>[['status'=>'covered_original_application','category'=>'certification'],'overdue_undetermined'],
+ 'validated as covered'=>[['status'=>'covered_original_application','category'=>'certification','authorityName'=>'Synthetic Legal Officer','authorityDesignation'=>'University Legal Counsel','validationReference'=>'Legal Memo 2026-14','determinationDate'=>'2026-10-01','basis'=>'Original application for a certification under the Charter'],'potentially_eligible'],
+ 'validated as not covered'=>[['status'=>'not_covered','authorityName'=>'Synthetic Legal Officer','authorityDesignation'=>'University Legal Counsel','validationReference'=>'Legal Memo 2026-15','determinationDate'=>'2026-10-01','basis'=>'Not a license, clearance, permit, certification or authorization'],'overdue_not_covered'],
+]);
+it('reconciles a historical physical issuance only from evidence by a Super Admin, once, without touching ready or release records',function(){
+ [$q,$h,$head]=artaEndFixture('physical');$path='/api/queue/'.$q['id'];
+ $this->patchJson($path,['status'=>'Serving','serviceOutcome'=>'Approved'],$h)->assertOk();
+ $q=$this->patchJson($path,['status'=>'Completed','documentPreparation'=>true],$h)->assertOk()->json('queue');$id=$q['transactionId'];$pickup='/api/service-records/'.$id.'/pickup';
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-13 09:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($pickup,['status'=>'Ready'],$h)->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-15 10:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $this->patchJson($pickup,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();
+ \Carbon\CarbonImmutable::setTestNow(artaEndAt('2026-10-16 09:00'));$h=outcomeQueueHeaders();$head=lifecycleStaff('arta-end-head','SUPER_ADMIN');
+ $before=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$id)->value('payload')),true);
+ $stored=DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload');
+ $timing=artaEndTiming('transaction',$id,$head);
+ expect($timing['status'])->toBe('review_required')->and($timing['issuanceReconciliation']['available'])->toBeTrue()->and($timing['issuanceReconciliation']['recordId'])->toBe($id);
+ $url='/api/service-records/'.$id.'/issuance-reconciliation';
+ $valid=['issuedAt'=>artaEndAt('2026-10-13 11:00')->toIso8601String(),'responsibleStaffName'=>'Records Officer A','evidenceReference'=>'Release logbook p. 14','evidence'=>'Logbook entry signed by the officer at 11:00 on 13 Oct','confirmVerified'=>true];
+ $this->postJson($url,$valid,$h)->assertForbidden();
+ $this->postJson($url,array_diff_key($valid,['evidence'=>1]),$head)->assertUnprocessable();
+ $this->postJson($url,array_diff_key($valid,['confirmVerified'=>1]),$head)->assertUnprocessable();
+ $this->postJson($url,['issuedAt'=>artaEndAt('2026-10-15 12:00')->toIso8601String()]+$valid,$head)->assertStatus(422)->assertJsonPath('message','The issuance cannot be later than the recorded release to the client.');
+ $this->postJson($url,['issuedAt'=>artaEndAt('2026-10-11 12:00')->toIso8601String()]+$valid,$head)->assertStatus(422)->assertJsonPath('message','The issuance cannot be earlier than the visit registration.');
+ expect(artaEndTiming('transaction',$id,$head)['status'])->toBe('review_required');
+ $this->postJson($url,$valid,$head)->assertOk();
+ $this->postJson($url,$valid,$head)->assertStatus(409);
+ $this->postJson('/api/service-records/'.$id.'/issuance',['confirmSigned'=>true],$h)->assertStatus(409);
+ $after=json_decode(\Illuminate\Support\Facades\Crypt::decryptString(DB::table('shared_transactions')->where('id',$id)->value('payload')),true);
+ foreach(['documentReadyAt','documentReleasedAt','requestStatusHistory','pickupStatus','serviceFulfilledAt'] as $field)expect($after[$field]??null)->toBe($before[$field]??null);
+ expect($after['documentIssuanceSource'])->toBe('historical_reconciliation')->and($after['documentIssuanceReconciliation']['evidenceReference'])->toBe('Release logbook p. 14')->and($after['documentIssuanceReconciliation']['recordedById'])->toBe('arta-end-head');
+ $reconciled=artaEndTiming('transaction',$id,$head);
+ expect(artaEndAt($reconciled['completedAt'])->equalTo(artaEndAt('2026-10-13 11:00')))->toBeTrue()->and($reconciled['issuanceSource'])->toBe('historical_reconciliation')->and($reconciled['overdue'])->toBeFalse()
+  ->and($reconciled)->not->toHaveKey('issuanceReconciliation')->and($reconciled['originalDeadline'])->toBe($timing['originalDeadline']);
+ expect(DB::table('personnel_assignments')->where('id',$q['assignmentKey'])->value('receipt_evidence_payload'))->toBe($stored);
+ $audit=DB::table('system_audit')->where('action','Reconciled historical document issuance')->get();
+ expect($audit)->toHaveCount(1)->and($audit[0]->actor_id)->toBe('arta-end-head')->and($audit[0]->changes)->toContain('Release logbook p. 14');
+ $this->getJson('/api/arta-monitor',$head)->assertOk()->assertJsonPath('transactions.0.state','completed_within_deadline');
+ $this->postJson('/api/arta-report',['format'=>'preview'],$head)->assertOk()->assertJsonPath('records.0.completedAt',$reconciled['completedAt']);
+});
+
+it('applies the receipt-day convention from one policy function',function(){
+ expect(\App\Support\ArtaCountingPolicy::excludesReceiptDate(['assessmentScope'=>'operational','receiptDayRule'=>'exclude_receipt_date'],true))->toBeTrue()
+  ->and(\App\Support\ArtaCountingPolicy::excludesReceiptDate(['assessmentScope'=>'officially_confirmed','receiptDayRule'=>'include_receipt_date']))->toBeFalse()
+  ->and(\App\Support\ArtaCountingPolicy::excludesReceiptDate(['assessmentScope'=>'officially_confirmed','receiptDayRule'=>'exclude_receipt_date']))->toBeTrue()
+  ->and(\App\Support\ArtaCountingPolicy::excludesReceiptDate(['assessmentScope'=>'legacy_snapshot','receiptDayRule'=>'legacy_receipt_day_inclusive']))->toBeFalse();
 });

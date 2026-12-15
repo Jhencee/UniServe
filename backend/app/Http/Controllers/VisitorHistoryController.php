@@ -12,14 +12,25 @@ class VisitorHistoryController extends Controller
 {
     public function send(Request $request)
     {
-        $data=$request->validate(['email'=>['required','email','max:120']]);
-        $email=strtolower($data['email']);
+        $data=$request->validate(['email'=>['required','email','max:120']],['email.required'=>'Enter your email address.','email.email'=>'Enter a valid email address.']);
+        $email=strtolower(trim($data['email']));
         \App\Support\VisitorEmailPolicy::assertAllowedForHistory($email);
         abort_unless(config('mail.default')==='smtp' && config('mail.mailers.smtp.username') && config('mail.mailers.smtp.password'),503,'Email verification is unavailable until office email delivery is configured.');
-        $cooldown='history-cooldown:'.hash('sha256',$email);
+        // Cloudflare Turnstile is verified server-side; each token is single-use at Cloudflare.
+        \App\Support\VisitorChallenge::validate($request);
+        $emailKey=hash('sha256',$email);
+        $cooldown='history-cooldown:'.$emailKey;
         abort_unless(Cache::add($cooldown,true,60),429,'Please wait one minute before requesting another code.');
+        // Hourly ceilings stop automated repeated requests for one mailbox or from one network address.
+        foreach(['history-hourly-email:'.$emailKey=>6,'history-hourly-ip:'.hash('sha256',(string)$request->ip())=>20] as $counter=>$limit){
+            Cache::add($counter,0,3600);
+            if(Cache::increment($counter)>$limit){Cache::forget($cooldown);abort(429,'Too many verification codes were requested. Please try again in an hour.');}
+        }
         $id=(string)Str::uuid();$code=(string)random_int(100000,999999);
         Cache::put('history-code:'.$id,['emailCipher'=>Crypt::encryptString($email),'hash'=>hash_hmac('sha256',$code,config('app.key')),'attempts'=>0,'expiresAt'=>time()+300],300);
+        // Only the newest code for a mailbox stays valid; earlier codes cannot be used after a resend.
+        $previous=Cache::get('history-latest:'.$emailKey);if($previous&&$previous!==$id)Cache::forget('history-code:'.$previous);
+        Cache::put('history-latest:'.$emailKey,$id,300);
         try { \App\Jobs\SendVerificationCode::dispatch($id,$email,$code); }
         catch(\Throwable $e){Cache::forget('history-code:'.$id);Cache::forget($cooldown);return response()->json(['message'=>'Could not queue the code. Please try again later.'],503);}
         return response()->json(['challengeId'=>$id,'expiresIn'=>300,'queued'=>true]);
@@ -45,6 +56,7 @@ class VisitorHistoryController extends Controller
         }
         Cache::forget($key);
         $challenge['email']=Crypt::decryptString($challenge['emailCipher']);
+        Cache::forget('history-latest:'.hash('sha256',$challenge['email']));
         \App\Support\QueueDayClosure::run();
         $queues=DB::table('queues')->where(\Illuminate\Support\Facades\Schema::hasColumn('queues','email_hash')?'email_hash':'portal_payload->email',\Illuminate\Support\Facades\Schema::hasColumn('queues','email_hash')?\App\Support\EmailIndex::key($challenge['email']):$challenge['email'])->orderByDesc('created_at')->get()->map(function($row){$queue=\App\Support\QueueData::read($row->portal_payload);return \App\Support\ApplicantResponse::queue(\App\Support\FeedbackEligibility::visitorRecord($row,$queue));});
         $appointments=\Illuminate\Support\Facades\Schema::hasTable('shared_appointments')?DB::table('shared_appointments')->where('email',\App\Support\EmailIndex::key($challenge['email']))->orderByDesc('created_at')->get()->map(fn($row)=>AppointmentController::present($row)):[];

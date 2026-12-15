@@ -41,9 +41,9 @@ class StaffLoginController extends Controller
         return response()->json(['enabled'=>$enabled,'siteKey'=>$enabled?config('services.turnstile.site_key'):null]);
     }
     public function logout(Request $request):JsonResponse {
-        StaffAuth::user($request);
-        \Illuminate\Support\Facades\Cache::put('revoked-token:'.hash('sha256',$request->bearerToken()),true,86400);
-        return response()->json(['loggedOut'=>true]);
+        $user=StaffAuth::user($request,null,true);
+        \App\Support\StaffSessions::end((string)$request->bearerToken(),$user);
+        return response()->json(['loggedOut'=>true])->header('Cache-Control','no-store, private')->header('Clear-Site-Data','"cache"');
     }
     public function profile(Request $request): JsonResponse
     {

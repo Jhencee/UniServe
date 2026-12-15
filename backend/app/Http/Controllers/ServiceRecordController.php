@@ -85,7 +85,7 @@ class ServiceRecordController extends Controller {
      $appointment=DB::table('shared_appointments')->where('id',substr($key,12))->lockForUpdate()->first();
      if($appointment){$a=json_decode(Crypt::decryptString($appointment->payload),true);$reference=$a['requestReference']??$a['code']??$appointment->visit_id;abort_unless(($a['assignmentKey']??$key)===$key&&($a['requestStatus']??null)===$old,409,'The appointment request status changed. Refresh and try again.');}
     }
-    $lifecycle=\App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$d['reason']??null);$reference=$lifecycle->reference;
+    $lifecycle=\App\Support\TransactionLifecycleService::change($key,$reference,$old,$next,$actor,$d['reason']??null,null,$supervisorApproval);$reference=$lifecycle->reference;
     if(isset($appointment)&&$appointment){$a['requestStatus']=$next;$a['requestStatusReason']=trim($d['reason']??'');$a['requestStatusHistory'][]=['from'=>$old,'to'=>$next,'by'=>$actor->full_name,'at'=>now()->toIso8601String(),'reason'=>$a['requestStatusReason']]+($next==='Declined'?['supervisorApproval'=>$supervisorApproval]:[]);DB::table('shared_appointments')->where('id',$appointment->id)->update(['payload'=>Crypt::encryptString(json_encode($a)),'revision'=>$appointment->revision+1,'updated_at'=>now()]);}
    }
    $t['requestStatus']=$next;$t['requestStatusRevision']=(int)($t['requestStatusRevision']??0)+1;$t['requestStatusReason']=trim($d['reason']??'');

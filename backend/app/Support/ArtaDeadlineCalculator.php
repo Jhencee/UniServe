@@ -103,8 +103,7 @@ final class ArtaDeadlineCalculator
             $deadline=null;
             $cursor=$start;
             if(($duration['workingDays']??0)>0){
-                $excludeReceiptDate=($profile['assessmentScope']??null)==='operational'
-                    ||(($profile['receiptDayRule']??null)==='exclude_receipt_date'&&empty($input['countReceiptDateForPeriod']));
+                $excludeReceiptDate=ArtaCountingPolicy::excludesReceiptDate($profile,!empty($input['countReceiptDateForPeriod']));
                 $date=$receipt->startOfDay();if($excludeReceiptDate)$date=$date->addDay();$days=0;
                 for($i=0;$i<3660&&!$deadline;$i++,$date=$date->addDay()){
                     $intervals=self::intervals($date,$versions,$excludeBreaks,$normalized,$allowLocalMock);
@@ -226,7 +225,7 @@ final class ArtaDeadlineCalculator
         if(!in_array($profile['afterHoursRule']??null,['next_working_interval','legacy'],true))throw new InvalidArgumentException('The captured after-hours counting rule is unsupported.');
         $excludeBreaks=($profile['breakTreatment']??null)==='exclude_configured_breaks';
         $date=$receipt->startOfDay();
-        if(($profile['receiptDayRule']??null)==='exclude_receipt_date'&&!$countReceiptDate)$date=$date->addDay();
+        if(ArtaCountingPolicy::excludesReceiptDate($profile,$countReceiptDate))$date=$date->addDay();
         $count=0;
         for($i=0;$i<3660;$i++,$date=$date->addDay()){
             $intervals=self::intervals($date,$versions,$excludeBreaks,$suspensions,$allowLocalMock);

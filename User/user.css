@@ -4040,3 +4040,13 @@ body .service-example-action,body .documents-file-download { border:0; backgroun
 .feedback-modal-form .ux-select-trigger { height:auto; text-align:left; }
 .feedback-modal-form .ux-select-value { flex:1 1 auto; white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
 .feedback-modal-form .csm-context strong { overflow-wrap:anywhere; }
+
+/* Live validation, required acknowledgments and submit-state hints */
+.visitor-terms .req, .documents-checklist legend .req { color:var(--danger); }
+.documents-checklist.has-error { border-color:var(--danger); }
+.documents-checklist.has-error .field-error { display:block; }
+.documents-checklist-info { margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
+.documents-checklist-info ul { margin:4px 0 0; padding-left:18px; color:var(--text); font-size:.8rem; line-height:1.5; }
+.appointment-upload-status.is-missing { color:var(--danger); }
+.submit-requirements-hint:empty { display:none; }
+.submit-requirements-hint { margin:0 0 10px; color:var(--text-soft); }

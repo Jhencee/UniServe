@@ -23,8 +23,13 @@ test('verification validates email and restores Send Code after a request failur
   context.verify(()=>{});
   await modal.buttons[1].action();
   assert.equal(requests,0);
-  assert.match(status.textContent,/valid email/);
+  assert.match(status.textContent,/Enter your email address/);
+  // Policy (VisitorEmailPolicy): only Gmail, or a PUP address for students; other domains never request a code.
   input.value='visitor@university.edu.ph';
+  await modal.buttons[1].action();
+  assert.equal(requests,0);
+  assert.match(status.textContent,/@gmail\.com/);
+  input.value='visitor@gmail.com';
   await modal.buttons[1].action();
   assert.equal(requests,1);
   assert.match(status.textContent,/wait one minute/);
