@@ -541,6 +541,25 @@ class PersonnelAssignmentController extends Controller {
   }
   return ['checked'=>$checked,'events'=>$created,'failed'=>$failed];
  }
+ /**
+  * Demonstration records only (uniserve:sample-data extend). Establishes the original deadline from the sample's own
+  * recorded evidence with the same calculation genuine records use, but creates no monitor notifications or alerts and never
+  * touches a genuine record. Returns the monitoring state, or null when no deadline can be established.
+  */
+ public function establishDemonstrationDeadline(string $key): ?string {
+  if(!\App\Support\SampleData::isId($key))throw new \InvalidArgumentException('Only demonstration records can be established here.');
+  return DB::transaction(function()use($key){
+   $s=$this->monitoringSubject($key,true);if(!$s||!\App\Support\SampleData::isId($s['id']))return null;
+   $existing=DB::table('personnel_assignments')->where('id',$key)->lockForUpdate()->first();
+   $payload=$this->evidencePayload($existing,$key);$had=isset($payload['originalDeadline']);
+   $timing=$this->subjectTiming($s,$payload,(int)($existing->receipt_evidence_revision??0));
+   if(!$had&&isset($payload['originalDeadline'])){
+    if(!$existing)DB::table('personnel_assignments')->insert(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);
+    DB::table('personnel_assignments')->where('id',$key)->update(['receipt_evidence_payload'=>Crypt::encryptString(json_encode($payload,JSON_THROW_ON_ERROR)),'updated_at'=>now()]);
+   }
+   return isset($payload['originalDeadline'])?$this->monitoringState($timing):null;
+  });
+ }
  public function monitorIndex(Request $r){
   $actor=StaffAuth::user($r);abort_unless(in_array($actor->role,['ADMIN','SUPER_ADMIN'],true),403);$items=[];$notifications=[];
   if(!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload'))return response()->json(['transactions'=>[],'notifications'=>[]],503);
@@ -578,8 +597,6 @@ class PersonnelAssignmentController extends Controller {
   $measures=['appointmentWaiting'=>[0,0],'queueWaiting'=>[0,0],'artaProcessing'=>[0,0],'onSiteTime'=>[0,0],'documentCollection'=>[0,0]];
   $instant=static function($value){if(!is_string($value)||$value==='')return null;try{return \Carbon\CarbonImmutable::parse($value);}catch(\Throwable){return null;}};
   $privacy=[];foreach($subjects as $key=>$s){try{
-   // Demonstration records never enter ARTA dashboards or official ARTA reports.
-   if(\App\Support\SampleData::isId($key)||\App\Support\SampleData::isId($s['id']??null))continue;
    $confidential=$privacy[$s['serviceKey']]??=ServicePrivacy::confidential($s['serviceKey']);
    if($confidential){$allowed=match($s['kind']){'appointment'=>CaseAccess::canEditAppointment($actor,$s['row']),'queue'=>CaseAccess::canEdit($actor,CaseAccess::queueCaseId($s['queue'])),'transaction'=>CaseAccess::canEdit($actor,$s['id'])};abort_unless($allowed,403,'Confidential edit access is required.');}
    $assignment=$assignments->get($key);

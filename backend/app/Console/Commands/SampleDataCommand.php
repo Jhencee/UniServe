@@ -1,7 +1,7 @@
 <?php
 namespace App\Console\Commands;
 
-use App\Support\{CsmSurvey, DocumentOutput, EmailIndex, OfficeCalendar, QueueData, SampleData, ServicePrivacy, ServiceRequirements, SystemAudit, TransactionCode, VisitId};
+use App\Support\{ArtaSnapshot, CsmSurvey, DocumentOutput, EmailIndex, OfficeCalendar, QueueData, SampleData, ServicePrivacy, ServiceRequirements, SystemAudit, TransactionCode, VisitId};
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\{Crypt, DB, Schema};
@@ -21,9 +21,10 @@ use Random\Randomizer;
  *   verify   Read-only check that the complete batch exists and is consistent. Fails if it is absent.
  *   purge    Delete only rows that carry both sample markers (row id and payload batch).
  *
- * Sample records are excluded from ARTA deadline monitoring and ARTA dashboards/reports,
- * carry no ARTA snapshot, no CSAT feedback and no personnel assignment, and use reserved
- * example.com addresses so no message can reach a real person.
+ * Sample records never enter official ARTA monitoring, dashboards or reports, CSAT or public ratings, and use
+ * reserved example.com addresses so no message can reach a real person. With the arta-demo-v1 extension they
+ * carry the service's verified Citizen's Charter snapshot and labelled completion events, and are measured by the
+ * same ARTA calculation as genuine records; they appear only in the clearly labelled demonstration view.
  */
 class SampleDataCommand extends Command
 {
@@ -530,6 +531,12 @@ class SampleDataCommand extends Command
      *                      output, a document pickup (Ready, then Claimed) is recorded instead.
      *  csm-demo-v1         48 completed sample visits receive a fictional ARTA CSM v2 response,
      *                      marked as sample feedback and excluded from every official figure.
+     *  arta-demo-v1        Completed sample visits receive the service's current verified Citizen's
+     *                      Charter snapshot and labelled completion events (official issuance at the
+     *                      Ready time for a physical document; a written approval at completion for a
+     *                      service with no document), then their original ARTA deadline is established
+     *                      by the same calculation genuine records use. A service whose Charter data is
+     *                      not verified gets no snapshot and is reported, never given an invented value.
      */
     private function applyExtensions(): array
     {
@@ -541,8 +548,8 @@ class SampleDataCommand extends Command
         $ids = array_keys($completed);
         usort($ids, fn ($a, $b) => strcmp(hash('sha256', 'csm|'.$a), hash('sha256', 'csm|'.$b)));
         $respondents = array_flip(array_slice($ids, 0, self::CSM_RESPONSES));
-        $calendar = OfficeCalendar::get();
-        $counts = ['requestActions' => 0, 'pickups' => 0, 'csmResponses' => 0, 'skippedChanged' => [], 'rowsUpdated' => ['queues' => 0, 'shared_transactions' => 0, 'shared_appointments' => 0]];
+        $calendar = OfficeCalendar::get(); $snapshots = [];
+        $counts = ['requestActions' => 0, 'pickups' => 0, 'csmResponses' => 0, 'artaSnapshots' => 0, 'artaNoSnapshot' => [], 'artaDeadlines' => 0, 'skippedChanged' => [], 'rowsUpdated' => ['queues' => 0, 'shared_transactions' => 0, 'shared_appointments' => 0]];
         foreach ($completed as $queueId => $r) {
             $q = $r['payload']; $done = SampleData::extensions($q);
             $txnId = $txnByQueue[$queueId]; $t = $rows['shared_transactions'][$txnId]['payload'];
@@ -564,11 +571,139 @@ class SampleDataCommand extends Command
                 if (isset($respondents[$queueId]) && !isset($q['feedback'])) { $q['feedback'] = $this->demoFeedback($q); $counts['csmResponses']++; }
                 $q = $this->withExtension($q, 'csm-demo-v1'); $changed['queue'] = true;
             }
+            if (!in_array('arta-demo-v1', $done, true)) {
+                $serviceKey = (string) ($q['serviceKey'] ?? '');
+                $snapshot = $snapshots[$serviceKey] ??= (ArtaSnapshot::forService($serviceKey) ?? false);
+                if (!$snapshot) $counts['artaNoSnapshot'][$serviceKey] = $q['serviceLabel'] ?? $serviceKey;
+                else {
+                    if (empty($q['artaSnapshot'])) $q['artaSnapshot'] = $snapshot;
+                    if (empty($t['artaSnapshot'])) $t['artaSnapshot'] = $snapshot;
+                    if ($a !== null && empty($a['artaSnapshot'])) $a['artaSnapshot'] = $snapshot;
+                    // Receipt and completion events only on a request nobody but the sample generator has acted on.
+                    if ($this->sampleOnlyHistory($t)) {
+                        $end = $this->artaEndFields($q, $t, $a, $calendar);
+                        $q = array_merge($q, $end['queue']); $t = array_merge($t, $end['record']);
+                        if ($a !== null) $a = array_merge($a, $end['appointment']);
+                    }
+                    $q = $this->withExtension($q, 'arta-demo-v1'); $t = $this->withExtension($t, 'arta-demo-v1');
+                    if ($a !== null) { $a = $this->withExtension($a, 'arta-demo-v1'); $changed['appointment'] = true; }
+                    $changed['queue'] = $changed['transaction'] = true; $counts['artaSnapshots']++;
+                }
+            }
             if ($changed['queue']) { DB::table('queues')->where('id', $queueId)->update(['portal_payload' => QueueData::write($q)]); $counts['rowsUpdated']['queues']++; }
             if ($changed['transaction']) { DB::table('shared_transactions')->where('id', $txnId)->update(['payload' => Crypt::encryptString(json_encode($t))]); $counts['rowsUpdated']['shared_transactions']++; }
             if ($changed['appointment']) { DB::table('shared_appointments')->where('id', $apptId)->update(['payload' => Crypt::encryptString(json_encode($a)), 'revision' => $rows['shared_appointments'][$apptId]['row']->revision + 1]); $counts['rowsUpdated']['shared_appointments']++; }
         }
+        // Visits that never completed (cancelled walk-ins and appointments, no-shows) carry the snapshot like any
+        // registered visit, and a cancellation records its time, so it reads as cancelled rather than unresolved.
+        $openAppointments = array_filter($rows['shared_appointments'], fn ($r) => !$r['row']->queue_id);
+        foreach (['queues' => array_diff_key($rows['queues'], $completed), 'shared_appointments' => $openAppointments] as $table => $list) foreach ($list as $id => $r) {
+            $p = $r['payload'];
+            if (in_array('arta-demo-v1', SampleData::extensions($p), true)) continue;
+            $serviceKey = (string) ($p['serviceKey'] ?? $r['row']->service_key ?? '');
+            $snapshot = $snapshots[$serviceKey] ??= (ArtaSnapshot::forService($serviceKey) ?? false);
+            if (!$snapshot) { $counts['artaNoSnapshot'][$serviceKey] = $p['serviceLabel'] ?? $p['service'] ?? $serviceKey; continue; }
+            if (empty($p['artaSnapshot'])) $p['artaSnapshot'] = $snapshot;
+            if (($p['requestStatus'] ?? null) === 'Cancelled' && empty($p['requestStatusHistory']) && !empty($p['cancelledAt']))
+                $p['requestStatusHistory'] = [$this->sampleHistory('Pending', 'Cancelled', $p['cancelledAt'], 'demonstration cancellation by the visitor.')];
+            $p = $this->withExtension($p, 'arta-demo-v1');
+            if ($table === 'queues') DB::table('queues')->where('id', $id)->update(['portal_payload' => QueueData::write($p)]);
+            else DB::table('shared_appointments')->where('id', $id)->update(['payload' => Crypt::encryptString(json_encode($p)), 'revision' => $r['row']->revision + 1]);
+            $counts['rowsUpdated'][$table]++;
+        }
+        // Same calculation as genuine records; idempotent, so a rerun establishes nothing twice.
+        $controller = app(\App\Http\Controllers\PersonnelAssignmentController::class);
+        foreach ($completed as $queueId => $r) {
+            $q = QueueData::read(DB::table('queues')->where('id', $queueId)->value('portal_payload'));
+            if (!in_array('arta-demo-v1', SampleData::extensions($q), true)) continue;
+            $key = (string) ($q['assignmentKey'] ?? 'queue:'.$queueId);
+            $had = (bool) DB::table('personnel_assignments')->where('id', $key)->whereNotNull('receipt_evidence_payload')->exists();
+            if ($controller->establishDemonstrationDeadline($key) !== null && !$had) { $counts['artaDeadlines']++; $counts['rowsUpdated']['personnel_assignments'] = ($counts['rowsUpdated']['personnel_assignments'] ?? 0) + 1; }
+        }
         return $counts;
+    }
+
+    /** Every recorded request action on this record came from the sample generator (no staff action). */
+    private function sampleOnlyHistory(array $p): bool
+    {
+        foreach ($p['requestStatusHistory'] ?? [] as $entry) if (!is_array($entry) || ($entry['sampleData'] ?? null) !== SampleData::BATCH) return false;
+        return !empty($p['requestStatusHistory']);
+    }
+
+    /**
+     * Labelled ARTA receipt and completion events for one completed sample request, following the office practice
+     * the calculation measures:
+     *  - Receipt: each counter tick records when the document was physically received (at the tick).
+     *  - Walk-in: a physical document is officially issued when it is marked Ready; a service with no document
+     *    records its written approval when the visit is completed.
+     *  - Appointment with accepted uploads: the clock starts at the upload, so OSS issues the document (or records
+     *    the approval) on the next open office day, before the appointment, and the visitor collects it at the visit.
+     *    About one in five keeps the after-visit timing instead, so the demonstration also shows late completions.
+     * Other document outputs are left as they are, so the calculation treats them exactly as a genuine record.
+     */
+    private function artaEndFields(array $q, array $t, ?array $a, array $calendar): array
+    {
+        $fields = ['queue' => [], 'record' => [], 'appointment' => []];
+        $receivedChecks = fn (array $checks) => array_map(fn ($c) => is_array($c) && !empty($c['checked']) && empty($c['physicalReceivedAt']) && !empty($c['checkedAt']) ? $c + ['physicalReceivedAt' => $c['checkedAt']] : $c, $checks);
+        if (!empty($q['requirementChecks'])) $fields['queue']['requirementChecks'] = $receivedChecks($q['requirementChecks']);
+        if (!empty($t['requirementChecks'])) $fields['record']['requirementChecks'] = $receivedChecks($t['requirementChecks']);
+        $physical = !empty($t['pickupStatus']) && empty($t['documentIssuedAt']) && !empty($t['documentReadyAt']);
+        // A physical document whose pickup would fall after the sample period was handed over when the visit completed.
+        $handedOver = empty($t['pickupStatus']) && empty($t['documentIssuedAt']) && in_array(DocumentOutput::of($t), ['physical', 'both'], true) && ($t['requestStatus'] ?? null) === 'Completed';
+        $noDocument = empty($t['pickupStatus']) && DocumentOutput::of($t) === 'none' && ($t['requestStatus'] ?? null) === 'Completed';
+        if (!$physical && !$handedOver && !$noDocument) return $fields;
+        foreach ($t['requestStatusHistory'] ?? [] as $entry) if (($entry['to'] ?? null) === 'Approved') return $fields;
+        $completedAt = $t['serviceFulfilledAt'] ?? $t['completedAt'];
+        // Appointment: issue before the visit, on the next open office day after the accepted upload.
+        $advance = null;
+        if ($a !== null && crc32('arta-late|'.$q['id']) % 5 !== 0) {
+            $receipt = ServiceRequirements::completeReceipt($t['requirementsSnapshot'] ?? null, (string) $t['service'], $fields['record']['requirementChecks'] ?? [], array_map(fn ($f) => ['uploadedAt' => $f['uploadedAt'] ?? null, 'review' => $f['review'] ?? []], $a['attachments'] ?? []));
+            $candidate = $receipt ? $this->nextOpenTime(CarbonImmutable::parse($receipt)->setTimezone('Asia/Manila'), $calendar, 'arta|'.$q['id']) : null;
+            if ($candidate && $candidate < CarbonImmutable::parse($q['checkedInAt'])) $advance = $candidate->toIso8601String();
+        }
+        if ($physical) {
+            $issuedAt = $advance ?? $t['documentReadyAt'];
+            $issued = ['documentIssuedAt' => $issuedAt, 'documentIssuanceSource' => 'recorded_at_issuance', 'documentIssuedBy' => SampleData::ACTOR_ID,
+                'documentIssuanceNote' => 'Demonstration only. No document was signed or issued.'];
+            if ($advance) {
+                // Prepared and issued before the appointment, collected at the visit.
+                $collected = ['documentReadyAt' => $issuedAt, 'documentReleasedAt' => $q['completedAt'], 'pickupUpdatedAt' => $q['completedAt'], 'serviceFulfilledAt' => $q['completedAt'],
+                    'requestStatusHistory' => [
+                        $this->sampleHistory('Pending', 'In Progress', $issuedAt, 'demonstration document preparation.'),
+                        $this->sampleHistory('In Progress', 'For Release', $issuedAt, 'demonstration document issued before the appointment.'),
+                        $this->sampleHistory('For Release', 'Released', $q['completedAt'], 'demonstration pickup at the appointment. No document was prepared or released.'),
+                    ]];
+                return ['queue' => $fields['queue'] + $issued + $collected, 'record' => $fields['record'] + $issued + $collected,
+                    'appointment' => ['serviceFulfilledAt' => $q['completedAt'], 'requestStatusHistory' => $collected['requestStatusHistory']]];
+            }
+            return ['queue' => $fields['queue'] + $issued, 'record' => $fields['record'] + $issued, 'appointment' => []];
+        }
+        if ($handedOver) {
+            $issued = ['documentIssuedAt' => $advance ?? $completedAt, 'documentIssuanceSource' => 'recorded_at_issuance', 'documentIssuedBy' => SampleData::ACTOR_ID,
+                'documentIssuanceNote' => 'Demonstration only. No document was signed or issued.'];
+            return ['queue' => $fields['queue'] + $issued, 'record' => $fields['record'] + $issued, 'appointment' => []];
+        }
+        $approvedAt = $advance ?? $completedAt;
+        $request = ['requestStatusRevision' => 2, 'requestStatusHistory' => [
+            $this->sampleHistory('Pending', 'Approved', $approvedAt, 'demonstration written approval.'),
+            $this->sampleHistory('Approved', 'Completed', $completedAt, 'demonstration request completion.'),
+        ]];
+        return ['queue' => $fields['queue'] + $request, 'record' => $fields['record'] + $request, 'appointment' => $request];
+    }
+
+    /** A deterministic time within office hours on the first open office day after $from's date. */
+    private function nextOpenTime(CarbonImmutable $from, array $calendar, string $seed): ?CarbonImmutable
+    {
+        $rng = new Randomizer(new Mt19937(crc32($seed)));
+        $day = $from->startOfDay();
+        for ($guard = 0; $guard < 60; $guard++) {
+            $day = $day->addDay();
+            if (!($intervals = OfficeCalendar::intervals($day->toDateString(), $calendar))) continue;
+            $start = CarbonImmutable::parse($day->toDateString().' '.$intervals[0][0], 'Asia/Manila');
+            $minutes = max(1, (int) $start->diffInMinutes(CarbonImmutable::parse($day->toDateString().' '.$intervals[0][1], 'Asia/Manila')) - 60);
+            return $start->addMinutes($rng->getInt(30, max(30, $minutes)));
+        }
+        return null;
     }
 
     /** The request is exactly as the sample insert left it: Pending, with no recorded action, fulfilment or pickup. */
@@ -583,7 +718,7 @@ class SampleDataCommand extends Command
     {
         if (DB::getDriverName() !== 'mysql') return [];
         $bad = [];
-        foreach (['queues', 'shared_transactions', 'shared_appointments', 'system_audit'] as $table) {
+        foreach (['queues', 'shared_transactions', 'shared_appointments', 'personnel_assignments', 'system_audit'] as $table) {
             $engine = DB::selectOne('SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$table])->engine ?? 'missing';
             if (strtolower((string) $engine) !== 'innodb') $bad[] = "{$table} ({$engine})";
         }
@@ -706,6 +841,8 @@ class SampleDataCommand extends Command
     {
         if (!$c) return;
         $this->line(sprintf('  extensions: %d request actions (%d with document pickup), %d demonstration CSM responses', $c['requestActions'], $c['pickups'], $c['csmResponses']));
+        $this->line(sprintf('  ARTA demonstration: %d visits with a Citizen\'s Charter snapshot, %d original deadlines established', $c['artaSnapshots'], $c['artaDeadlines']));
+        if ($c['artaNoSnapshot']) $this->warn('  no verified Citizen\'s Charter data, so no ARTA timing for: '.implode(', ', array_values($c['artaNoSnapshot'])));
         if ($c['skippedChanged']) $this->warn('  skipped: '.count($c['skippedChanged']).' completed sample visits whose request was already changed after insertion, left untouched ('.implode(', ', $c['skippedChanged']).')');
     }
 
@@ -797,14 +934,22 @@ class SampleDataCommand extends Command
             if (($status[$k] ?? 0) !== ($expected['status'][$k] ?? 0)) $notes[] = "Status {$k}: ".($status[$k] ?? 0).", inserted as ".($expected['status'][$k] ?? 0).' (changed after insertion).';
         }
         $assignments = DB::table('personnel_assignments')->get(['id'])->filter(fn ($r) => SampleData::isId($r->id))->count();
-        if ($assignments) $problems[] = "{$assignments} personnel assignments reference sample records.";
+        // ARTA demonstration deadlines live in personnel_assignments, and staff may assign or forward sample records:
+        // both are reported, never failed. Purge removes them with the batch.
+        if ($assignments) $notes[] = "{$assignments} personnel assignment rows reference sample records (ARTA demonstration deadlines or staff actions).";
         $visitors = array_merge(array_map(fn ($r) => $r['row']->email_hash, $rows['queues']), array_map(fn ($r) => $r['row']->email, $rows['shared_appointments']));
         // Extensions are reported, never failed, so a batch inserted before they existed still verifies.
         $completedQueues = array_filter($rows['queues'], fn ($r) => $r['row']->status === 'Completed');
         $extensions = ['completedVisits' => count($completedQueues)];
-        foreach (['request-actions-v1', 'csm-demo-v1'] as $ext) {
+        $snapshots = [];
+        foreach (['request-actions-v1', 'csm-demo-v1', 'arta-demo-v1'] as $ext) {
             $extensions[$ext] = count(array_filter($completedQueues, fn ($r) => in_array($ext, SampleData::extensions($r['payload']), true)));
-            if ($present > 0 && $extensions[$ext] < count($completedQueues)) $notes[] = "Extension {$ext} is not yet applied to ".(count($completedQueues) - $extensions[$ext]).' completed sample visits (run extend).';
+            // ARTA timing can only be applied where the service has verified Citizen's Charter data; others are not pending.
+            $applicable = $ext !== 'arta-demo-v1' ? $completedQueues : array_filter($completedQueues, function ($r) use (&$snapshots) {
+                $key = (string) ($r['payload']['serviceKey'] ?? '');
+                return in_array('arta-demo-v1', SampleData::extensions($r['payload']), true) || ($snapshots[$key] ??= ArtaSnapshot::forService($key) !== null);
+            });
+            if ($present > 0 && $extensions[$ext] < count($applicable)) $notes[] = "Extension {$ext} is not yet applied to ".(count($applicable) - $extensions[$ext]).' completed sample visits (run extend).';
         }
         $extensions['documentPickups'] = count(array_filter($rows['shared_transactions'], fn ($r) => ($r['payload']['pickupStatus'] ?? null) === 'Claimed'));
         $extensions['csmResponses'] = count(array_filter($rows['queues'], fn ($r) => (($r['payload']['feedback']['sampleData'] ?? null) === SampleData::BATCH) && CsmSurvey::complete($r['payload']['feedback'])));
