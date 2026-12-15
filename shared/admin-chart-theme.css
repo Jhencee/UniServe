@@ -225,3 +225,13 @@ body #content .admin-service-dashboard .admin-office-insights .admin-insights-gr
 body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > #artaClientRatings { order:4; }
 body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-feedback-card { order:5; }
 body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-rating-trend-card { order:6; }
+
+/* Balanced Admin dashboard: Time measures as one full-width strip, the other four cards in an even 2 x 2 grid */
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .arta-admin-time-card { grid-column:1 / -1; order:-1; min-height:0; }
+body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-insight-card:not(.arta-admin-time-card):not(.admin-arrival-card) { min-height:380px; }
+body #content .admin-service-dashboard .admin-office-insights .arta-admin-time-card .card-pad { align-items:stretch; }
+body #content .admin-service-dashboard .admin-office-insights .arta-admin-time-card .arta-time-body { width:100%; }
+body #content .admin-service-dashboard .admin-office-insights .arta-admin-time-card .arta-time-measures { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); }
+@media(max-width:680px) {
+ body #content .admin-service-dashboard .admin-office-insights .admin-insights-grid > .admin-insight-card:not(.arta-admin-time-card):not(.admin-arrival-card) { min-height:200px; }
+}

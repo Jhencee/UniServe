@@ -277,3 +277,17 @@ body .scheduled-approval-controls .appointment-capacity-button { align-self:cent
 .assisted-intake-form .field.has-error input, .assisted-intake-form .field.has-error select, .assisted-intake-form .field.has-error textarea { border-color:var(--danger,#c62828); box-shadow:0 0 0 3px rgba(198,40,40,.12); }
 .assisted-submit-hint:empty { display:none; }
 .assisted-submit-hint { margin:10px 0 0; color:var(--text-soft); }
+
+/* Forward to Super Admin dialog: summary rows like the capacity and intake dialogs */
+.forward-dialog { display:flex; flex-direction:column; gap:16px; }
+.forward-summary { margin:0; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+.forward-summary > div { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:10px 14px; font-size:.8rem; }
+.forward-summary > div + div { border-top:1px solid var(--border); }
+.forward-summary dt { color:var(--text-soft); flex:0 0 auto; }
+.forward-summary dd { margin:0; color:var(--text); font-weight:500; text-align:right; min-width:0; overflow-wrap:anywhere; }
+.forward-summary dd span { margin-left:6px; padding:2px 8px; border-radius:999px; background:var(--surface-2); color:var(--text-soft); font-size:.7rem; font-weight:500; white-space:nowrap; }
+.forward-dialog .field { margin:0; }
+.forward-hint { display:flex; align-items:flex-start; gap:8px; margin:0; color:var(--text-soft); font-size:.74rem; line-height:1.5; }
+.forward-hint svg { flex:0 0 auto; margin-top:2px; }
+/* Daily capacity sits in the list toolbar beside Filters, away from approval */
+.appointment-filter-toolbar .appointment-capacity-button { gap:6px; white-space:nowrap; }

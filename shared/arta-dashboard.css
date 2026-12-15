@@ -111,6 +111,14 @@ body #content .staff-attention #artaCurrentDeadlines, .staff-attention-set { dis
 .arta-time-measure strong{color:var(--text);font-size:1.25rem;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums}
 .arta-time-measure strong.is-empty{color:var(--text-soft);font-size:.85rem;font-weight:500}
 .arta-time-measure small{color:var(--text-soft);font-size:.7rem;line-height:1.4}
-.arta-time-breakdown{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 24px;margin:0;padding:14px 0 0;border-top:1px solid var(--border);list-style:none;color:var(--text-soft);font-size:.72rem;line-height:1.4}
-.arta-time-breakdown li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0}
-.arta-time-breakdown strong{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.arta-breakdown-chart{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px 32px;padding-top:14px;border-top:1px solid var(--border)}
+.arta-breakdown-group{display:flex;flex-direction:column;gap:8px;min-width:0}
+.arta-breakdown-group-title{margin:0;color:var(--text-soft);font-size:.68rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.arta-breakdown-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(60px,1fr) 2.5ch;align-items:center;gap:10px;font-size:.72rem;line-height:1.3;color:var(--text-soft)}
+.arta-breakdown-label{min-width:0}
+.arta-breakdown-track{position:relative;height:8px;border-radius:0 4px 4px 0;background:color-mix(in srgb,var(--border) 55%,transparent)}
+.arta-breakdown-bar{display:block;width:calc(var(--share,0) * 100%);height:100%;border-radius:0 4px 4px 0;background:var(--dashboard-chart-1,var(--accent));transition:width .3s ease}
+.arta-breakdown-row:hover .arta-breakdown-bar{filter:brightness(1.12)}
+.arta-breakdown-row strong{color:var(--text);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){.arta-breakdown-bar{transition:none}}
+@media (forced-colors:active){.arta-breakdown-bar{background:CanvasText}.arta-breakdown-track{border:1px solid CanvasText}}

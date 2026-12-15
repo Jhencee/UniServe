@@ -49,7 +49,9 @@ test('time measures show appointment waiting, queue waiting, ARTA processing and
  assert.match(panel.innerHTML,/Appointment waiting time<\/dt><dd><strong>3 days<\/strong><small>Average, booking to appointment check-in · 2 measured/);
  assert.match(panel.innerHTML,/On-site time<\/dt><dd><strong>1 hr 30 min<\/strong><small>Average, check-in to end of visit · 3 measured/);
  assert.doesNotMatch(panel.innerHTML,/Total client time/);
- assert.match(panel.innerHTML,/<ul class="arta-time-breakdown"[^>]*><li><span>Walk-ins<\/span><strong>3<\/strong><\/li><li><span>Appointments<\/span><strong>2<\/strong><\/li><li><span>Incomplete, awaiting requirements<\/span><strong>1<\/strong><\/li><li><span>Processing completed, awaiting release<\/span><strong>2<\/strong><\/li><li><span>Officially issued<\/span><strong>0<\/strong>/);
+ assert.match(panel.innerHTML,/class="arta-breakdown-chart" role="img" aria-label="Request counts in the selected period: Walk-ins 3, Appointments 2, Incomplete, awaiting requirements 1, Processing completed, awaiting release 2, Officially issued 0/);
+ assert.match(panel.innerHTML,/<span class="arta-breakdown-label">Walk-ins<\/span><span class="arta-breakdown-track"><span class="arta-breakdown-bar" style="--share:1.000"><\/span><\/span><strong>3<\/strong>/);
+ assert.match(panel.innerHTML,/Officially issued<\/span><span class="arta-breakdown-track"><span class="arta-breakdown-bar is-zero" style="--share:0">/);
  assert.match(panel.innerHTML,/Still processing/);assert.match(panel.innerHTML,/Processing completed/);
  const none=setup(empty());await none.c.window.mountArtaDashboard('super');
  assert.match(none.panel.innerHTML,/ARTA processing time<\/dt><dd><strong class="is-empty">Not yet measurable/);
