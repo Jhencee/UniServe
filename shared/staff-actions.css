@@ -236,14 +236,37 @@ body .assisted-intake-form .ph-phone-input:focus-within { border-color:var(--con
 }
 
 /* Daily intake capacity dialog */
-.capacity-settings .capacity-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin:12px 0 14px; }
-.capacity-summary-item { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,var(--surface)); }
-.capacity-summary-item span { color:var(--text-soft); font-size:.74rem; font-weight:600; }
-.capacity-summary-item strong { font-size:1rem; }
-.capacity-summary-item small { color:var(--text-soft); font-size:.74rem; }
-.capacity-summary-item.is-full { border-color:var(--danger); }
-.capacity-summary-item .capacity-full { color:var(--danger); font-weight:600; }
-.scheduled-visits-title .appointment-capacity-button { margin-top:6px; }
+/* Daily intake capacity: same layout as the Walk-in intake dialog. */
+.modal:has(.capacity-settings) { max-width:480px; border-radius:10px; }
+.modal:has(.capacity-settings) .modal-head { padding:18px 20px; }
+.modal:has(.capacity-settings) .modal-head h3 { font-family:var(--font-body); font-size:.95rem; font-weight:600; color:var(--text); }
+.modal:has(.capacity-settings) .modal-body { padding:18px 20px; }
+.modal:has(.capacity-settings) .modal-foot { padding:12px 20px; gap:8px; }
+.modal:has(.capacity-settings) .modal-foot .btn { min-height:38px; padding:8px 14px; border-radius:6px; font-size:.8rem; font-weight:500; line-height:1.4; box-shadow:none; }
+.capacity-settings { display:grid; gap:16px; }
+.capacity-summary { display:grid; gap:12px; padding:0 0 14px; border-bottom:1px solid var(--border); }
+.capacity-summary-item > div { display:flex; align-items:baseline; justify-content:space-between; gap:12px; font-size:.8rem; }
+.capacity-summary-item span { color:var(--text-soft); }
+.capacity-summary-item strong { color:var(--text); font-weight:500; font-variant-numeric:tabular-nums; }
+.capacity-summary-item p { margin:5px 0 0; color:var(--text-soft); font-size:.74rem; line-height:1.5; }
+.capacity-summary-item.is-full strong, .capacity-summary-item .capacity-full { color:var(--danger,#c62828); }
+.capacity-summary-item .capacity-full { font-weight:500; }
+.capacity-limits { display:grid; gap:12px; }
+.capacity-settings .field { margin:0; min-width:0; }
+.capacity-settings .capacity-inline-field { display:grid; grid-template-columns:minmax(0,1fr) 110px; align-items:center; gap:6px 12px; }
+.capacity-settings .capacity-date-field { grid-template-columns:minmax(0,1fr) 170px; }
+.capacity-settings .capacity-inline-field > label { margin:0; font-size:.78rem; font-weight:500; }
+.capacity-settings .field input { width:100%; min-height:40px; border-radius:6px; font-size:.84rem; }
+.capacity-settings .capacity-inline-field .field-error { grid-column:1 / -1; margin:0; color:var(--danger,#c62828); font-size:.74rem; }
+.capacity-settings .capacity-inline-field .field-error:empty { display:none; }
+.capacity-settings .field.has-error input { border-color:var(--danger,#c62828); }
+.capacity-settings > .field-hint { margin:0; padding-top:12px; border-top:1px solid var(--border); color:var(--text-soft); font-size:.74rem; line-height:1.5; }
+@media(max-width:600px) {
+ .modal:has(.capacity-settings) .modal-foot .btn { min-height:44px; }
+ .capacity-settings .field input { min-height:44px; font-size:16px; }
+ .capacity-settings .capacity-date-field { grid-template-columns:1fr; }
+}
+body .scheduled-approval-controls .appointment-capacity-button { align-self:center; white-space:nowrap; }
 /* Transaction ownership (forwarding to the Super Admin) */
 .ownership-pill { display:inline-block; margin-top:3px; padding:1px 8px; border-radius:999px; font-size:.7rem; font-weight:600; background:var(--surface-2,#f3f4f6); color:var(--text-soft); }
 .ownership-pill.is-forwarded { background:rgba(180,83,9,.12); color:#92400e; }

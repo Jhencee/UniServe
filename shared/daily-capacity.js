@@ -16,9 +16,10 @@
   function summaryHtml(data) {
     const walk = data.walkIn || {}, appt = data.appointment || {};
     const remaining = (limit, left) => limit === null || limit === undefined ? 'Unlimited' : String(left);
+    const row = (label, value, note, full, fullText) => `<div class="capacity-summary-item${full ? ' is-full' : ''}"><div><span>${label}</span><strong>${value}</strong></div><p>${note}</p>${full ? `<p class="capacity-full">${fullText}</p>` : ''}</div>`;
     return `<div class="capacity-summary" role="group" aria-label="Today's intake">
-      <div class="capacity-summary-item${walk.full ? ' is-full' : ''}"><span>Walk-ins today</span><strong>${escapeHtml(String(walk.registered ?? 0))} registered</strong><small>Limit: ${escapeHtml(text(walk.limit))} &middot; Remaining: ${escapeHtml(remaining(walk.limit, walk.remaining))}</small>${walk.full ? '<small class="capacity-full">Full: new walk-ins are blocked</small>' : ''}</div>
-      <div class="capacity-summary-item${appt.full ? ' is-full' : ''}"><span>Appointments on ${escapeHtml(appt.date || '')}</span><strong>${escapeHtml(String(appt.booked ?? 0))} booked</strong><small>Limit: ${escapeHtml(text(appt.limit))} &middot; Remaining: ${escapeHtml(remaining(appt.limit, appt.remaining))}</small>${appt.full ? '<small class="capacity-full">Full: this date is closed to new requests</small>' : ''}</div>
+      ${row('Walk-ins today', `${escapeHtml(String(walk.registered ?? 0))} registered`, `Limit: ${escapeHtml(text(walk.limit))} &middot; Remaining: ${escapeHtml(remaining(walk.limit, walk.remaining))}`, walk.full, 'Full: new walk-ins are blocked')}
+      ${row(`Appointments on ${escapeHtml(appt.date || '')}`, `${escapeHtml(String(appt.booked ?? 0))} booked`, `Limit: ${escapeHtml(text(appt.limit))} &middot; Remaining: ${escapeHtml(remaining(appt.limit, appt.remaining))}`, appt.full, 'Full: this date is closed to new requests')}
     </div>`;
   }
 
@@ -28,14 +29,13 @@
     catch (error) { toast(escapeHtml(error.message), 'err'); return; }
     const limits = data.limits || {};
     openModal('Daily intake capacity', `<div class="capacity-settings">
-      <p class="field-hint">Walk-in and appointment limits are separate. Cancelled visits free their place. Counts restart each operating day; past records are kept.</p>
       <div id="capacitySummary">${summaryHtml(data)}</div>
-      <div class="field"><label for="capacityDate">Check appointments for date</label><input id="capacityDate" type="date" value="${escapeHtml(data.appointment?.date || '')}"></div>
-      <div class="form-row">
-        <div class="field" id="fwCapacityWalkIn"><label for="capacityWalkIn">Maximum walk-ins per day</label><input id="capacityWalkIn" type="number" inputmode="numeric" min="1" max="${MAX}" step="1" placeholder="No daily limit" value="${limits.walkIn ?? ''}" aria-describedby="capacityWalkInError"><div class="field-error" id="capacityWalkInError" role="alert"></div></div>
-        <div class="field" id="fwCapacityAppointment"><label for="capacityAppointment">Maximum appointments per day</label><input id="capacityAppointment" type="number" inputmode="numeric" min="1" max="${MAX}" step="1" placeholder="No daily limit" value="${limits.appointment ?? ''}" aria-describedby="capacityAppointmentError"><div class="field-error" id="capacityAppointmentError" role="alert"></div></div>
+      <div class="field capacity-inline-field capacity-date-field"><label for="capacityDate">Check appointments for date</label><input id="capacityDate" type="date" value="${escapeHtml(data.appointment?.date || '')}"></div>
+      <div class="capacity-limits">
+        <div class="field capacity-inline-field" id="fwCapacityWalkIn"><label for="capacityWalkIn">Maximum walk-ins per day</label><input id="capacityWalkIn" type="number" inputmode="numeric" min="1" max="${MAX}" step="1" placeholder="No limit" value="${limits.walkIn ?? ''}" aria-describedby="capacityWalkInError"><div class="field-error" id="capacityWalkInError" role="alert"></div></div>
+        <div class="field capacity-inline-field" id="fwCapacityAppointment"><label for="capacityAppointment">Maximum appointments per day</label><input id="capacityAppointment" type="number" inputmode="numeric" min="1" max="${MAX}" step="1" placeholder="No limit" value="${limits.appointment ?? ''}" aria-describedby="capacityAppointmentError"><div class="field-error" id="capacityAppointmentError" role="alert"></div></div>
       </div>
-      <p class="field-hint">Leave a field blank for no daily limit. Lowering a limit never cancels visits already registered.</p>
+      <p class="field-hint">Walk-in and appointment limits are separate. Leave a field blank for no daily limit. Cancelled visits free their place, counts restart each operating day, and lowering a limit never cancels visits already registered.</p>
     </div>`, [
       { label: 'Cancel', cls: 'btn-ghost', action: closeModal },
       { label: 'Save limits', cls: 'btn-primary', action: save },
