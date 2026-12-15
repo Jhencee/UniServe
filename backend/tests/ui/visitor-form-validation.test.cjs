@@ -111,11 +111,12 @@ test('Enter on an incomplete form reveals errors instead of submitting',()=>{
  submit.disabled=false;c.uxEnter(event,'submitForm');assert.equal(submitted,1);
 });
 
-test('walk-in requirements are required acknowledgment checkboxes and optional ones are plain text',()=>{
+test('walk-in requirements are an information list without checkboxes, and optional ones stay plain text',()=>{
  const c={documentsChecklist:new Map(),escapeHtml:String};vm.createContext(c);vm.runInContext(userSource.slice(userSource.indexOf('function documentsChecklistHtml('),userSource.indexOf('function renderDocumentsPage()')),c);
  const html=c.documentsChecklistHtml({key:'svc',requirements:['Valid ID','Request form'],optionalRequirements:['Old receipt']});
- assert.equal((html.match(/type="checkbox"/g)||[]).length,2);assert.match(html,/data-requirement-ack aria-required="true"/);
- assert.match(html,/Confirm your requirements/);assert.match(html,/<li>Old receipt<\/li>/);assert.ok(!/for your reference/.test(html));
+ // Staff verify walk-in requirements at the counter, so the visitor has nothing to tick and nothing blocks submission.
+ assert.equal((html.match(/<input/g)||[]).length,0);assert.doesNotMatch(html,/data-requirement-ack|qRequirementAcks/);
+ assert.match(html,/Requirements to bring/);assert.match(html,/<li class="documents-checklist-item">Valid ID<\/li><li class="documents-checklist-item">Request form<\/li>/);assert.match(html,/<li>Old receipt<\/li>/);assert.ok(!/for your reference/.test(html));
 });
 
 test('appointment upload status is plain text, not a disabled checkbox',()=>{

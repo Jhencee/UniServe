@@ -3759,10 +3759,15 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 .documents-checklist-item { display:flex; align-items:flex-start; gap:10px; padding:5px 0; color:var(--text); font-size:.8rem; line-height:1.5; cursor:pointer; }
 .documents-checklist-item input { flex:0 0 16px; width:16px; height:16px; margin:2px 0 0; accent-color:var(--accent); }
 .documents-checklist-item span { min-width:0; overflow-wrap:anywhere; }
+.documents-checklist-title { margin:0 0 4px; color:var(--accent-strong); font-size:.8rem; font-weight:600; }
+.documents-checklist-list { margin:0; padding:0; list-style:none; }
+.documents-checklist-list .documents-checklist-item { position:relative; padding-left:24px; cursor:default; overflow-wrap:anywhere; }
+.documents-checklist-list .documents-checklist-item::before { content:''; position:absolute; left:4px; top:9px; width:5px; height:9px; border:solid var(--accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
 .visit-details-form .documents-checklist { margin:4px 0 22px; padding:14px 16px; }
 .visit-details-form .documents-checklist legend { font-size:.8rem; }
 .visit-details-form .documents-checklist .field-hint { margin-bottom:8px; }
 .visit-details-form .documents-checklist-item { padding:4px 0; }
+.visit-details-form .documents-checklist-list .documents-checklist-item { padding:4px 0 4px 24px; }
 .visit-details-form .visitor-form-section + .visitor-form-section { margin-top:0; }
 .visit-details-form .visit-upload-label { margin-bottom:8px; }
 .visit-details-form .field label.dropzone { min-height:100px; }
