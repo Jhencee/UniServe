@@ -37,6 +37,8 @@ class SampleDataCommand extends Command
     // Fixed demonstration window: production go-live to December 12, 2026. Never today or later.
     private const WINDOW_FROM = '2026-11-10';
     private const WINDOW_TO = '2026-12-12';
+    /** Earliest date the sample visits' copy of the ARTA calendar covers (before WINDOW_FROM, for advance uploads). */
+    private const SAMPLE_CALENDAR_FROM = '2026-10-01';
 
     private Randomizer $rng;
     private array $extensionCounts = [];
@@ -573,7 +575,7 @@ class SampleDataCommand extends Command
             }
             if (!in_array('arta-demo-v1', $done, true)) {
                 $serviceKey = (string) ($q['serviceKey'] ?? '');
-                $snapshot = $snapshots[$serviceKey] ??= (ArtaSnapshot::forService($serviceKey) ?? false);
+                $snapshot = $snapshots[$serviceKey] ??= ($this->sampleSnapshot($serviceKey) ?? false);
                 if (!$snapshot) $counts['artaNoSnapshot'][$serviceKey] = $q['serviceLabel'] ?? $serviceKey;
                 else {
                     if (empty($q['artaSnapshot'])) $q['artaSnapshot'] = $snapshot;
@@ -607,7 +609,7 @@ class SampleDataCommand extends Command
             $p = $r['payload'];
             if (in_array('arta-demo-v1', SampleData::extensions($p), true)) continue;
             $serviceKey = (string) ($p['serviceKey'] ?? $r['row']->service_key ?? '');
-            $snapshot = $snapshots[$serviceKey] ??= (ArtaSnapshot::forService($serviceKey) ?? false);
+            $snapshot = $snapshots[$serviceKey] ??= ($this->sampleSnapshot($serviceKey) ?? false);
             if (!$snapshot) { $counts['artaNoSnapshot'][$serviceKey] = $p['serviceLabel'] ?? $p['service'] ?? $serviceKey; continue; }
             if (empty($p['artaSnapshot'])) $p['artaSnapshot'] = $snapshot;
             if (($p['requestStatus'] ?? null) === 'Cancelled' && empty($p['requestStatusHistory']) && !empty($p['cancelledAt']))
@@ -728,7 +730,7 @@ class SampleDataCommand extends Command
     {
         $t = json_decode(Crypt::decryptString(DB::table('shared_transactions')->where('id', $txnId)->value('payload')), true);
         if (!$this->sampleOnlyHistory($t) || !is_array($q['artaSnapshot'] ?? null)) return;
-        $fresh = ArtaSnapshot::forService((string) ($q['serviceKey'] ?? ''));
+        $fresh = $this->sampleSnapshot((string) ($q['serviceKey'] ?? ''));
         if (!$fresh || ($fresh['calendarVersions'] ?? null) === ($q['artaSnapshot']['calendarVersions'] ?? null)) return;
         $calendars = fn (array $p) => array_merge($p, ['artaSnapshot' => array_merge($p['artaSnapshot'] ?? $fresh, ['calendarVersions' => $fresh['calendarVersions']])]);
         DB::table('queues')->where('id', $queueId)->update(['portal_payload' => QueueData::write($calendars($q))]); $counts['rowsUpdated']['queues']++;
@@ -737,6 +739,25 @@ class SampleDataCommand extends Command
             $a = json_decode(Crypt::decryptString($row->payload), true);
             if (is_array($a['artaSnapshot'] ?? null)) { DB::table('shared_appointments')->where('id', $apptId)->update(['payload' => Crypt::encryptString(json_encode($calendars($a))), 'revision' => $row->revision + 1]); $counts['rowsUpdated']['shared_appointments']++; }
         }
+    }
+
+    /**
+     * The service's current Charter snapshot for a sample visit. Its copy of the ARTA working calendar starts no later
+     * than SAMPLE_CALENDAR_FROM, with the same weekly hours, breaks and holidays, because the sample visits predate the
+     * date the office calendar was entered. Only the copy on sample records changes; the office calendar itself and
+     * every genuine transaction keep their own dates.
+     */
+    private function sampleSnapshot(string $serviceKey): ?array
+    {
+        $snapshot = ArtaSnapshot::forService($serviceKey);
+        if (!$snapshot) return null;
+        $raw = json_decode(DB::table('office_calendar')->where('id', 1)->value('payload') ?? '{}', true)['artaCalendars'] ?? [];
+        if (!is_array($raw) || !$raw || array_filter($raw, fn ($v) => !is_array($v))) return $snapshot;
+        usort($raw, fn ($a, $b) => strcmp($a['effectiveDate'] ?? '', $b['effectiveDate'] ?? ''));
+        if (($raw[0]['effectiveDate'] ?? '') <= self::SAMPLE_CALENDAR_FROM) return $snapshot;
+        $raw[0]['effectiveDate'] = self::SAMPLE_CALENDAR_FROM;
+        $snapshot['calendarVersions'] = \App\Support\PhilippineHolidayCalendar::applyToArtaVersions($raw);
+        return $snapshot;
     }
 
     /** Every recorded request action on this record came from the sample generator (no staff action). */

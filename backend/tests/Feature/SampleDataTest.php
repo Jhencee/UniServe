@@ -773,29 +773,42 @@ it('reports sample records that staff assigned or acted on without failing, and 
         ->and(DB::table('personnel_assignments')->where('id', $t['assignmentKey'])->value('staff_id'))->toBe('admin');
 });
 
-it('waits for an ARTA calendar that covers the visit dates, then fits issuance within short standards', function () {
+it('covers the visit dates in the sample calendar copy, fits short standards, and never changes the office calendar', function () {
     artaDemoConfig(); setDocumentOutput('physical'); verifySampleArta();
     foreach (DB::table('service_catalog')->get() as $row) {
         $p = json_decode($row->payload, true);
         $p['arta'] = array_merge($p['arta'], ['processingTime' => 15, 'processingUnit' => 'Minutes', 'processingDuration' => ['workingDays' => 0, 'hours' => 0, 'minutes' => 15]]);
         DB::table('service_catalog')->where('key', $row->key)->update(['payload' => json_encode($p)]);
     }
-    $calendarFrom = function (string $date) { $c = json_decode(DB::table('office_calendar')->where('id', 1)->value('payload'), true); $c['artaCalendars'][0]['effectiveDate'] = $date; DB::table('office_calendar')->where('id', 1)->update(['payload' => json_encode($c)]); };
-    $calendarFrom('2026-12-13');
-    [, $out] = sampleRun('insert');
-    expect($out)->toContain('0 original deadlines established')->and($out)->toContain('no ARTA deadline yet');
+    // As in production: the office entered its ARTA calendar after the sample visit dates.
+    $c = json_decode(DB::table('office_calendar')->where('id', 1)->value('payload'), true); $c['artaCalendars'][0]['effectiveDate'] = '2026-12-13';
+    DB::table('office_calendar')->where('id', 1)->update(['payload' => json_encode($c)]);
+    $office = DB::table('office_calendar')->where('id', 1)->value('payload');
 
-    // The calendar is corrected to cover the visit dates: the next deploy's extend establishes every deadline.
-    $calendarFrom('2026-11-01');
-    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
-    expect($code)->toBe(0)->and($out)->toContain('72 original deadlines established')->and($out)->toContain('issuance times fitted');
-    $c = $this->getJson('/api/arta-dashboard', superHeaders())->assertOk()->json('counts');
-    expect($c['review_required'])->toBe(0)->and($c['completed_within_deadline'] + $c['completed_beyond_deadline'])->toBe(72)
-        ->and($c['completed_within_deadline'])->toBeGreaterThan(55)->and($c['completed_beyond_deadline'])->toBeGreaterThan(0);
+    [$code, $out] = sampleRun('insert');
+    expect($code)->toBe(0)->and($out)->toContain('72 original deadlines established')->and($out)->toContain('issuance times fitted')
+        ->and($out)->not->toContain('no ARTA deadline yet')
+        ->and(DB::table('office_calendar')->where('id', 1)->value('payload'))->toBe($office);
+    $counts = $this->getJson('/api/arta-dashboard', superHeaders())->assertOk()->json('counts');
+    expect($counts['review_required'])->toBe(0)->and($counts['completed_within_deadline'] + $counts['completed_beyond_deadline'])->toBe(72)
+        ->and($counts['completed_within_deadline'])->toBeGreaterThan(55)->and($counts['completed_beyond_deadline'])->toBeGreaterThan(0);
     foreach (DB::table('shared_transactions')->get() as $row) if (SampleData::isId($row->id)) {
         $t = json_decode(Crypt::decryptString($row->payload), true);
+        expect($t['artaSnapshot']['calendarVersions'][0]['effectiveDate'])->toBe('2026-10-01');
         if (!empty($t['documentReleasedAt'])) expect(CarbonImmutable::parse($t['documentIssuedAt'])->lte(CarbonImmutable::parse($t['documentReleasedAt'])))->toBeTrue();
     }
+
+    // Visits extended before this (calendar copy starting 2026-12-13, no deadline) are repaired once by extend.
+    $old = json_decode($office, true)['artaCalendars'];
+    foreach (['queues' => 'portal_payload', 'shared_transactions' => 'payload'] as $table => $column) foreach (DB::table($table)->get() as $row) if (SampleData::isId($row->id)) {
+        $p = $table === 'queues' ? QueueData::read($row->$column) : json_decode(Crypt::decryptString($row->$column), true);
+        if (empty($p['artaSnapshot'])) continue;
+        $p['artaSnapshot']['calendarVersions'] = \App\Support\PhilippineHolidayCalendar::applyToArtaVersions($old);
+        DB::table($table)->where('id', $row->id)->update([$column => $table === 'queues' ? QueueData::write($p) : Crypt::encryptString(json_encode($p))]);
+    }
+    DB::table('personnel_assignments')->get()->each(fn ($r) => SampleData::isId($r->id) ? DB::table('personnel_assignments')->where('id', $r->id)->delete() : null);
+    [$code, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
+    expect($code)->toBe(0)->and($out)->toContain('72 original deadlines established')->and(sampleAssignmentRows())->toBe(72);
     [, $out] = sampleRun('extend', ['--confirm' => SampleData::BATCH]);
     expect($out)->toContain('Nothing was changed');
 });
