@@ -87,6 +87,74 @@
           "value": "0"
         }
       ]
+    },
+    {
+      "source": "/visit/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/admin/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/superadmin/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/terms",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
+      ]
     }
   ],
   "redirects": [
@@ -101,8 +169,33 @@
       "permanent": false
     },
     {
+      "source": "/terms/landing.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/Landing/terms.html",
+      "destination": "/terms/",
+      "permanent": false
+    },
+    {
       "source": "/terms.html",
-      "destination": "/Landing/terms.html",
+      "destination": "/terms/",
+      "permanent": false
+    },
+    {
+      "source": "/User/user.html",
+      "destination": "/visit/",
+      "permanent": false
+    },
+    {
+      "source": "/Admin/admin.html",
+      "destination": "/admin/",
+      "permanent": false
+    },
+    {
+      "source": "/Super%20Admin/superadmin.html",
+      "destination": "/superadmin/",
       "permanent": false
     }
   ],
@@ -112,8 +205,41 @@
       "destination": "/Landing/landing.html"
     },
     {
+      "source": "/terms/",
+      "destination": "/Landing/terms.html"
+    },
+    {
+      "source": "/visit/",
+      "destination": "/User/user.html"
+    },
+    {
+      "source": "/admin/",
+      "destination": "/Admin/admin.html"
+    },
+    {
+      "source": "/superadmin/",
+      "destination": "/Super%20Admin/superadmin.html"
+    },
+    {
+      "source": "/terms/:path*",
+      "destination": "/Landing/:path*"
+    },
+    {
+      "source": "/visit/:path*",
+      "destination": "/User/:path*"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/Admin/:path*"
+    },
+    {
+      "source": "/superadmin/:path*",
+      "destination": "/Super%20Admin/:path*"
+    },
+    {
       "source": "/:file(landing\\.css|landing-containers\\.css|landing\\.js|desktop-viewport\\.js|uniserve\\.png|background\\.jpg)",
       "destination": "/Landing/:file"
     }
-  ]
+  ],
+  "trailingSlash": true
 }
