@@ -4,39 +4,116 @@
   "outputDirectory": "frontend-dist",
   "headers": [
     {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
+      ]
+    },
+    {
       "source": "/Landing/landing.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
-        { "key": "Pragma", "value": "no-cache" },
-        { "key": "Expires", "value": "0" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
       ]
     },
     {
       "source": "/Admin/admin.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
-        { "key": "Pragma", "value": "no-cache" },
-        { "key": "Expires", "value": "0" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
       ]
     },
     {
       "source": "/User/user.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
-        { "key": "Pragma", "value": "no-cache" },
-        { "key": "Expires", "value": "0" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
       ]
     },
     {
       "source": "/Super%20Admin/superadmin.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, private, max-age=0, must-revalidate" },
-        { "key": "Pragma", "value": "no-cache" },
-        { "key": "Expires", "value": "0" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        },
+        {
+          "key": "Expires",
+          "value": "0"
+        }
       ]
     }
   ],
   "redirects": [
-    { "source": "/", "destination": "/Landing/landing.html", "permanent": false }
+    {
+      "source": "/Landing/landing.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/landing.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/terms.html",
+      "destination": "/Landing/terms.html",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/Landing/landing.html"
+    },
+    {
+      "source": "/:file(landing\\.css|landing-containers\\.css|landing\\.js|desktop-viewport\\.js|uniserve\\.png|background\\.jpg)",
+      "destination": "/Landing/:file"
+    }
   ]
 }
