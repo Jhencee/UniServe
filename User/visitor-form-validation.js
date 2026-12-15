@@ -44,8 +44,6 @@
     const prefix = button.dataset.visitorSubmit, missing = missingItems(prefix);
     button.disabled = missing.length > 0;
     button.setAttribute('aria-disabled', String(missing.length > 0));
-    const hint = document.getElementById(prefix + 'SubmitHint');
-    if (hint) hint.textContent = missing.length ? 'To continue, complete: ' + missing.join(', ') + '.' : '';
   }
 
   // Show every field error at once, e.g. when Enter is pressed on an incomplete form.

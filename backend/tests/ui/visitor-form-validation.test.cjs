@@ -79,10 +79,10 @@ test('walk-in submit stays disabled until fields, requirement confirmations and 
  const acks=[{checked:false},{checked:false}];const {c,els,button}=setup({acks});
  c.VisitorFormValidation.refresh();
  assert.equal(button.disabled,true);
- assert.match(els.get('qSubmitHint').textContent,/first name, last name, student number, mobile number, email address, requirement confirmations, acceptance of the Terms/);
+ assert.match(c.VisitorFormValidation.missingItems('q').join(', '),/first name, last name, student number, mobile number, email address, requirement confirmations, acceptance of the Terms/);assert.equal(els.get('qSubmitHint').textContent,'');
  fill(els,'q',{First:'Juan',Last:'Dela Cruz',IdNum:'2021-12345-SM-0',Contact:'+63 917 123 4567',Email:'juan@gmail.com'});
- c.VisitorFormValidation.refresh();assert.equal(button.disabled,true);assert.match(els.get('qSubmitHint').textContent,/requirement confirmations, acceptance of the Terms/);
- acks.forEach(a=>a.checked=true);c.VisitorFormValidation.refresh();assert.equal(button.disabled,true);assert.match(els.get('qSubmitHint').textContent,/^To continue, complete: acceptance of the Terms & Conditions\.$/);
+ c.VisitorFormValidation.refresh();assert.equal(button.disabled,true);assert.match(c.VisitorFormValidation.missingItems('q').join(', '),/requirement confirmations, acceptance of the Terms/);
+ acks.forEach(a=>a.checked=true);c.VisitorFormValidation.refresh();assert.equal(button.disabled,true);assert.deepEqual([...c.VisitorFormValidation.missingItems('q')],['acceptance of the Terms & Conditions']);assert.equal(els.get('qSubmitHint').textContent,'');
  els.get('qTermsAccepted').checked=true;c.VisitorFormValidation.refresh();
  assert.equal(button.disabled,false);assert.equal(els.get('qSubmitHint').textContent,'');
  els.get('qEmail').value='bad';c.VisitorFormValidation.refresh();assert.equal(button.disabled,true);
@@ -93,7 +93,7 @@ test('appointment submit also needs a date, a time slot and requirement files',(
  els.set('bkDate',element('bkDate'));els.set('bkTime',element('bkTime'));
  fill(els,'bk',{First:'Ana',Last:'Reyes',IdType:'Passport',Contact:'09171234567',Email:'ana@gmail.com'});els.get('bkTermsAccepted').checked=true;
  c.missingAppointmentRequirements=()=>['Request letter'];c.VisitorFormValidation.refresh();
- assert.equal(button.disabled,true);assert.match(els.get('bkSubmitHint').textContent,/preferred date, time slot, requirement files/);
+ assert.equal(button.disabled,true);assert.match(c.VisitorFormValidation.missingItems('bk').join(', '),/preferred date, time slot, requirement files/);assert.equal(els.get('bkSubmitHint').textContent,'');
  els.get('bkDate').value='2026-12-15';els.get('bkTime').value='09:00';c.missingAppointmentRequirements=()=>[];c.VisitorFormValidation.refresh();
  assert.equal(button.disabled,false);
 });

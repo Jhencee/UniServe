@@ -1104,8 +1104,7 @@ function renderVisitWalkinForm() {
       <div class="field" id="fwQEmail"><label for="qEmail">Email address ${uxReq}</label><input id="qEmail" type="email" autocomplete="email" placeholder="name@example.com" required><div class="field-error"></div></div>
       </div></fieldset>${documentsChecklistHtml({...svc,requirements:serviceRequirements(svc,'walkin'),optionalRequirements:serviceOptionalRequirements(svc,'walkin')})}<p class="field-hint" style="margin-bottom:14px;">* Required fields. Watch for your number and go to the assigned counter when called.</p>
       ${visitorTermsHtml('q')}
-      <p class="field-hint submit-requirements-hint" id="qSubmitHint" aria-live="polite"></p>
-      <button class="btn btn-gold btn-block" id="qSubmitBtn" data-visitor-submit="q" aria-describedby="qSubmitHint" onclick="confirmWalkInPrompt()">${icon('check', 16)} Review details</button>
+      <button class="btn btn-gold btn-block" id="qSubmitBtn" data-visitor-submit="q" onclick="confirmWalkInPrompt()">${icon('check', 16)} Review details</button>
     </div>`;
   restoreVisitorDraft('q');
   globalThis.VisitorFormValidation?.refresh();
@@ -1215,8 +1214,7 @@ function renderVisitScheduleForm() {
       </div>
       </fieldset><p class="field-hint" style="margin-bottom:14px;">* Required fields. We will email you when OSS approves or reschedules your request.</p>
       ${visitorTermsHtml('bk')}
-      <p class="field-hint submit-requirements-hint" id="bkSubmitHint" aria-live="polite"></p>
-      <button class="btn btn-primary btn-block" id="bkSubmitBtn" data-visitor-submit="bk" aria-describedby="bkSubmitHint" onclick="confirmSchedulePrompt()">Review details</button>
+      <button class="btn btn-primary btn-block" id="bkSubmitBtn" data-visitor-submit="bk" onclick="confirmSchedulePrompt()">Review details</button>
     </div>`;
   restoreVisitorDraft('bk');
   loadBookingOffices();

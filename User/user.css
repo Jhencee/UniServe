@@ -3762,7 +3762,7 @@ html[data-theme] .printable-ticket .ticket-v2-stub, .printable-ticket .ticket-v2
 .documents-checklist-title { margin:0 0 4px; color:var(--accent-strong); font-size:.8rem; font-weight:600; }
 .documents-checklist-list { margin:0; padding:0; list-style:none; }
 .documents-checklist-list .documents-checklist-item { position:relative; padding-left:24px; cursor:default; overflow-wrap:anywhere; }
-.documents-checklist-list .documents-checklist-item::before { content:''; position:absolute; left:4px; top:9px; width:5px; height:9px; border:solid var(--accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
+.documents-checklist-list .documents-checklist-item::before { content:''; position:absolute; left:6px; top:12px; width:6px; height:6px; border-radius:50%; background:var(--text-soft); }
 .visit-details-form .documents-checklist { margin:4px 0 22px; padding:14px 16px; }
 .visit-details-form .documents-checklist legend { font-size:.8rem; }
 .visit-details-form .documents-checklist .field-hint { margin-bottom:8px; }
