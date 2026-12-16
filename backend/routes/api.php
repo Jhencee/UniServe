@@ -173,6 +173,10 @@ Route::get('/walk-in-capacity',[\App\Http\Controllers\WalkInCapacityController::
 Route::post('/walk-in-capacity/override',[\App\Http\Controllers\WalkInCapacityController::class,'override'])->middleware('throttle:10,1,walkin-override');
 Route::get('/capacity-limits',[\App\Http\Controllers\CapacityController::class,'show'])->middleware('throttle:60,1,capacity-limits-read');
 Route::put('/capacity-limits',[\App\Http\Controllers\CapacityController::class,'update'])->middleware('throttle:20,1,capacity-limits-write');
+Route::put('/capacity-day',[\App\Http\Controllers\CapacityController::class,'updateDay'])->middleware('throttle:30,1,capacity-day-write');
+Route::put('/capacity-appointment-booking',[\App\Http\Controllers\CapacityController::class,'appointmentBooking'])->middleware('throttle:20,1,capacity-booking-write');
+Route::put('/capacity-config',[\App\Http\Controllers\CapacityController::class,'updateConfig'])->middleware('throttle:20,1,capacity-config-write');
+Route::get('/appointment-dates',[\App\Http\Controllers\CapacityController::class,'appointmentDates'])->middleware('throttle:60,1,appointment-dates');
 
 Route::post('/history/session', function(\Illuminate\Http\Request $request) {
  $data=$request->validate(['email'=>'required|email|max:120']);

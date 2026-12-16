@@ -11,6 +11,7 @@ beforeEach(function(){
  foreach(['2026_10_12_000003_office_calendar.php','2026_10_12_000004_audit_and_notifications.php','2026_10_13_000005_confidential_access.php','2026_10_14_000006_shared_appointments.php','2026_10_14_000007_appointment_submission_key.php','2026_10_15_000008_remaining_flows.php','2026_10_15_000009_encrypt_queue_details.php','2026_12_04_000001_personnel_assignments.php','2026_12_04_000002_transaction_lifecycles.php','2026_12_06_000001_arta_authority_records.php','2026_12_06_000002_disapproval_notice_timing.php'] as $file)(require database_path('migrations/'.$file))->up();
  DB::table('staff_users')->insert(['id'=>'supervisor','full_name'=>'Designated Supervisor','role'=>'ADMIN','password_hash'=>Hash::make('FixturePassword123'),'is_active'=>true,'arta_immediate_supervisor'=>true,'arta_authority_designation'=>'OSS Immediate Supervisor','arta_authority_reference'=>'Official designation ref 123','arta_authority_recorded_by'=>'admin','arta_authority_recorded_at'=>now()]);
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
+ installIntakeCapacitySchema();configureIntakeCapacity();
 });
 afterEach(function(){CarbonImmutable::setTestNow();foreach(['transaction_lifecycles','personnel_assignments','queue_counters','shared_chats','shared_system_settings','shared_transactions','shared_visitor_log','shared_appointments','service_catalog','confidential_requests','confidential_cases','notification_outbox','system_audit','calendar_audit','office_calendar','queues','staff_users'] as $t)Schema::dropIfExists($t);});
 it('establishes a synthetic appointment deadline from recorded requirements and preserves it after check-in',function(){
@@ -364,10 +365,11 @@ it('does not return a visitor when walk-in intake is closed or the appointment c
  DB::table('shared_appointments')->where('visit_id',$q['visitId'])->update(['status'=>'Booked']);
  $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
  DB::table('shared_appointments')->where('visit_id',$q['visitId'])->update(['status'=>'Unfinished']);
- \Illuminate\Support\Facades\Cache::put('walk-in-manual-cutoff:2026-10-13',true,300);
+ // Walk-in intake closed for the day (stored durably, as the Walk-in intake dialog does).
+ DB::table('intake_capacity_days')->insert(['date'=>'2026-10-13','walk_in_mode'=>'closed','walk_in_cutoff_at'=>'2026-10-13T10:00:00+08:00']);
  $this->postJson($path.'/return-walkin',[],$h)->assertConflict();
  expect(DB::table('queues')->where('id',$q['id'])->value('status'))->toBe('Unfinished');
- \Illuminate\Support\Facades\Cache::forget('walk-in-manual-cutoff:2026-10-13');
+ DB::table('intake_capacity_days')->where('date','2026-10-13')->delete();
 });
 function physicalLifecycleFixture(): array {
  config(['services.appointment_lifecycle_integration'=>true]);$flow=readyFlowVisit();$q=$flow['queue'];$a=$flow['appointment'];$h=appointmentHeaders();
@@ -743,7 +745,8 @@ it('logs arrival at appointment check-in and preserves it through service',funct
 it('accepts appointment requests at night but keeps maintenance intake blocked',function(){
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-18 23:00','Asia/Manila'));
  $this->verifiedPostJson('/api/appointments',appointmentInput())->assertCreated();
- DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode(['maintenanceMode'=>true])]);
+ // Turn maintenance on within the existing settings (as the Settings page does), keeping the capacity configuration.
+ DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode(['maintenanceMode'=>true]+json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload'),true))]);
  $this->verifiedPostJson('/api/appointments',appointmentInput())->assertStatus(503);
 });
 it('protects reschedule requests and retains details when recovering a no-show',function(){
@@ -788,13 +791,13 @@ it('shows late status at the grace boundary and preserves the actual arrival tim
 });
 it('enforces slot capacity without changing the conflicting request',function(){
  $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
- $b=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
+ $b=$this->verifiedPostJson('/api/appointments',['email'=>'second.visitor@gmail.com']+appointmentInput())->json('appointment');
  foreach([$a,$b] as $index=>$item)$this->patchJson('/api/appointments/'.$item['id'],['date'=>'2026-10-14','time'=>'10:00','revision'=>0],appointmentHeaders())->assertStatus($index?409:200);
  expect(DB::table('shared_appointments')->where('id',$b['id'])->value('status'))->toBe('Requested');
 });
 it('allows an Admin to call two visitors including an appointment',function(){
  $q=readyFlowVisit()['queue'];$headers=appointmentHeaders();
- $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
+ $a=$this->verifiedPostJson('/api/appointments',['email'=>'second.visitor@gmail.com']+appointmentInput())->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>0],$headers)->assertOk();
  $other=$this->postJson('/api/appointments/'.$a['id'].'/check-in',[],$headers)->assertOk()->json('queue');
  $this->postJson('/api/queue/call-next',[],$headers)->assertOk();
@@ -950,7 +953,8 @@ it('does not require an appointment visitor to upload proof of payment',function
  $input=appointmentInput();$input['attachments']=array_slice($input['attachments'],0,1);$input['attachments'][0]['requirement']='Valid School ID';
  $this->verifiedPostJson('/api/appointments',$input)->assertCreated()->assertJsonPath('appointment.requirementsSnapshot.requirements',['Valid School ID']);
  $service['requirements']=['Proof of Payment'];DB::table('service_catalog')->where('key','good_moral')->update(['payload'=>json_encode($service)]);
- $input=appointmentInput();$input['attachments']=[];$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->assertJsonPath('appointment.requirementsSnapshot.requirements',[]);
+ // A different visitor: one visitor may hold only one active request per service and date.
+ $input=appointmentInput();$input['email']='second.visitor@gmail.com';$input['attachments']=[];$this->verifiedPostJson('/api/appointments',$input)->assertCreated()->assertJsonPath('appointment.requirementsSnapshot.requirements',[]);
  expect(\App\Support\ServiceRequirements::forVisit($service,'walkin'))->toContain('Proof of Payment');
 });
 it('blocks payment-required appointment check-in until a current payment receipt is recorded',function(){
@@ -1382,12 +1386,15 @@ it('stops walk-ins at fixed cutoff while preserving queued visits and allows Adm
  \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 17:00','Asia/Manila'));
  $this->getJson('/api/walk-in-capacity')->assertOk()->assertJsonPath('accepting',false);
 });
-it('closes intake early when projected workload is too large and does not oscillate',function(){
+it('closes intake early when projected workload is too large and reopens once the workload clears',function(){
+ // The projection is recalculated on every request (no permanent latch), so finished or cancelled visits can reopen intake.
  \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 16:00','Asia/Manila'));
  for($i=0;$i<5;$i++)DB::table('queues')->insert(['id'=>'capacity-'.$i,'queue_number'=>'CP-'.$i,'visitor_type'=>'Student','source'=>'Walk-in','status'=>'Waiting','service_label_text'=>'Service','portal_payload'=>\App\Support\QueueData::write(['status'=>'Waiting','source'=>'Walk-in']),'created_at'=>now(),'updated_at'=>now()]);
+ $this->getJson('/api/walk-in-capacity')->assertOk()->assertJsonPath('accepting',false)->assertJsonPath('projectedFull',true);
+ // Reading the status changes nothing.
  $this->getJson('/api/walk-in-capacity')->assertOk()->assertJsonPath('accepting',false);
  DB::table('queues')->where('id','like','capacity-%')->update(['status'=>'Completed']);
- $this->getJson('/api/walk-in-capacity')->assertOk()->assertJsonPath('accepting',false);
+ $this->getJson('/api/walk-in-capacity')->assertOk()->assertJsonPath('accepting',true)->assertJsonPath('projectedFull',false);
  expect(DB::table('queues')->count())->toBe(5);
 });
 
@@ -1604,7 +1611,7 @@ it('reserves requested slots and releases them on cancellation',function(){
  expect($this->getJson($query)->assertOk()->json('slots'))->toContain($d['time']);
 });
 it('uses OSS as the only office and approves a request in its reserved slot',function(){
- DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode(['appointmentOffices'=>['Office of Student Services','Registrar']])]);
+ DB::table('shared_system_settings')->where('id',1)->update(['payload'=>json_encode(['appointmentOffices'=>['Office of Student Services','Registrar']]+json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload'),true))]);
  $d=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
  $other=$d;$other['office']='Registrar';$this->verifiedPostJson('/api/appointments',$other)->assertUnprocessable();
  $this->getJson('/api/appointment-offices')->assertOk()->assertJsonPath('offices',['Office of Student Services']);
@@ -1620,7 +1627,7 @@ it('requires a valid office and future slot on the office calendar',function(){
 });
 it('bulk approves same-day requests and reports stale requests individually',function(){
  $one=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$one)->assertCreated()->json('appointment');
- $two=appointmentInput();$two['time']=\App\Support\AppointmentSlots::slots($one['date'],$one['office'])[0];
+ $two=appointmentInput();$two['email']='second.visitor@gmail.com';$two['time']=\App\Support\AppointmentSlots::slots($one['date'],$one['office'])[0];
  $b=$this->verifiedPostJson('/api/appointments',$two)->assertCreated()->json('appointment');
  $items=[['id'=>$a['id'],'revision'=>$a['revision']],['id'=>$b['id'],'revision'=>$b['revision']]];
  $this->postJson('/api/appointments/bulk-approve',['requests'=>$items])->assertUnauthorized();
@@ -1636,7 +1643,7 @@ it('previews an available approval time without changing the request',function()
 });
 it('rescheduling releases the previous slot and cannot take another pending request slot',function(){
  $d=appointmentInput();$a=$this->verifiedPostJson('/api/appointments',$d)->assertCreated()->json('appointment');
- $next=appointmentInput();$b=$this->verifiedPostJson('/api/appointments',$next)->assertCreated()->json('appointment');
+ $next=appointmentInput();$next['email']='second.visitor@gmail.com';$b=$this->verifiedPostJson('/api/appointments',$next)->assertCreated()->json('appointment');
  $this->patchJson('/api/appointments/'.$a['id'],['date'=>$next['date'],'time'=>$next['time'],'revision'=>0],appointmentHeaders())->assertConflict();
  $free=appointmentInput();$this->patchJson('/api/appointments/'.$a['id'],['date'=>$free['date'],'time'=>$free['time'],'revision'=>0],appointmentHeaders())->assertOk();
  expect($this->getJson('/api/appointment-slots?'.http_build_query(['date'=>$d['date'],'office'=>$d['office']]))->json('slots'))->toContain($d['time']);

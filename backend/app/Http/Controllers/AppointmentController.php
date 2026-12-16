@@ -79,6 +79,12 @@ class AppointmentController extends Controller {
   abort_unless(\App\Support\EmailIndex::key(VisitorAccess::email($r))===$row->email,403,'This visit belongs to another visitor.');
  }
  private function open(): void { \App\Support\Availability::requireOpen(); }
+ /** One active appointment per verified visitor email, service and date. Call under the office_calendar lock. */
+ private static function requireNoDuplicateAppointment(string $emailKey,string $serviceKey,string $date,?string $except=null): void {
+  $duplicate=DB::table('shared_appointments')->where('email',$emailKey)->where('service_key',$serviceKey)->where('date',$date)
+   ->whereIn('status',\App\Support\IntakeCapacity::ACTIVE_APPOINTMENT)->when($except,fn($q)=>$q->where('id','!=',$except))->exists();
+  abort_if($duplicate,409,'An active appointment for this service on this date already exists for this visitor. Check or cancel the existing request in Check My Visit instead of submitting another.');
+ }
  public function services(Request $request) {
   // A bearer token selects the staff projection, so validate it before returning
   // fields intentionally omitted from the visitor projection.
@@ -197,10 +203,12 @@ class AppointmentController extends Controller {
   $except=null;
   if(!empty($d['exclude'])){$row=DB::table('shared_appointments')->where('id',$d['exclude'])->first();abort_unless($row,404);$this->access($r,$row);$except=$row->id;}
   $serviceKey=$except ? $row->service_key : ($d['serviceKey'] ?? null);
-  $availability=\App\Support\AppointmentSlots::availability($d['date'],$d['office'],$except,$serviceKey);
-  $daily=\App\Support\DailyCapacity::appointment($d['date'],$except);
-  $result=['offices'=>\App\Support\AppointmentSlots::offices(),'slots'=>array_values(array_map(fn($slot)=>$slot['time'],array_filter($availability,fn($slot)=>$slot['available']))),'slotMinutes'=>30,
-   'dailyCapacity'=>['limit'=>$daily['limit'],'remaining'=>$daily['remaining'],'full'=>$daily['full']]+($r->bearerToken()?['booked'=>$daily['booked']]:[])];
+  $capacity=\App\Support\IntakeCapacity::appointment($d['date'],$except);
+  $availability=\App\Support\AppointmentSlots::availability($d['date'],$d['office'],$except,$serviceKey,$capacity);
+  // Visitors cannot submit new requests during a global pause, so they see no slots; staff keep scheduling.
+  $visitorPaused=!$r->bearerToken()&&!$except&&$capacity['globalPaused'];
+  $result=['offices'=>\App\Support\AppointmentSlots::offices(),'slots'=>$visitorPaused?[]:array_values(array_map(fn($slot)=>$slot['time'],array_filter($availability,fn($slot)=>$slot['available']))),'slotMinutes'=>$capacity['slotMinutes'],
+   'dailyCapacity'=>['limit'=>$capacity['limit'],'remaining'=>$capacity['remaining'],'full'=>$capacity['full'],'configured'=>$capacity['configured'],'paused'=>$visitorPaused||$capacity['datePaused']]+($r->bearerToken()?['booked'=>$capacity['booked']]:[])];
   if($r->bearerToken()){
    StaffAuth::user($r,'ADMIN');$result['availability']=$availability;
    if($except&&in_array($row->status,['Requested','Booked','Checked-in'])&&$row->date===$d['date']){
@@ -222,6 +230,7 @@ class AppointmentController extends Controller {
     $existing=DB::table('shared_appointments')->where('submission_key',$d['submissionKey'])->first();
     if($existing){request()->attributes->set('system_audit_recorded',true);return ['appointment'=>self::present($existing),'emailQueued'=>false];}
    }
+   abort_if(\App\Support\IntakeCapacity::config()['appointmentBookingPaused'],409,'New appointment requests are paused at the moment. Please try again later.');
    \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],$d['office'],null,$d['serviceKey']);
    $svc=DB::table('service_catalog')->where('key',$d['serviceKey'])->first();
    $catalog=json_decode($svc->payload,true)??[];
@@ -241,6 +250,8 @@ class AppointmentController extends Controller {
    }
    $missing=array_values(array_filter(array_unique(array_filter($requirements)),fn($requirement)=>empty($requirementCounts[$requirement])));
    if($missing)throw \Illuminate\Validation\ValidationException::withMessages(['attachments'=>'Upload a file for each requirement: '.implode(', ',$missing).'.']);
+   // Input errors are reported first; then one active request per visitor, service and date (still under the lock).
+   self::requireNoDuplicateAppointment(\App\Support\EmailIndex::key($d['email']),$d['serviceKey'],$d['date']);
    do{$visitId='APT-'.strtoupper(Str::random(6));}while(DB::table('shared_appointments')->where('visit_id',$visitId)->orWhere('id',$visitId)->exists());
    $receivedAt=now()->toIso8601String();foreach($files as &$file)$file['uploadedAt']=$receivedAt;unset($file);
    // Appointment queue numbers (A-###) follow the appointment's own operating day.
@@ -307,9 +318,12 @@ class AppointmentController extends Controller {
    abort_unless($row->revision===$d['revision'],409,'Another Admin changed this request. Refresh it.');
    $recoverable=$row->queue_id&&DB::table('queues')->where('id',$row->queue_id)->where('status','Unfinished')->exists();
    abort_unless(in_array($row->status,['Requested','Booked','No-show','Unfinished'])&&(!$row->queue_id||$recoverable),409,'This appointment can no longer be scheduled.');
+   // The global pause stops new placements by staff too: confirming a request or moving to another date. A time change on the current date stays allowed.
+   abort_if(\App\Support\IntakeCapacity::config()['appointmentBookingPaused']&&($row->status==='Requested'||$row->date!==$d['date']),409,'Appointment booking is paused for all dates. Resume it in Daily Intake Capacity before scheduling a request or moving an appointment to another date.');
    $at=CarbonImmutable::parse($d['date'].' '.$d['time'],'Asia/Manila');abort_unless($at>CarbonImmutable::now('Asia/Manila'),422,'Choose a future appointment time.');
    $original=json_decode(Crypt::decryptString($row->payload),true);
    $availability=OfficeCalendar::status($at);abort_unless($availability['open'],422,$availability['reason']);
+   if($row->email&&$row->service_key)self::requireNoDuplicateAppointment($row->email,$row->service_key,$d['date'],$id);
    \App\Support\AppointmentSlots::reserve($d['date'],$d['time'],'Office of Student Services',$id,$row->service_key);
    if(!str_starts_with($row->visit_id,'VIS-')){
     $issuedVisitId=\App\Support\VisitId::next();

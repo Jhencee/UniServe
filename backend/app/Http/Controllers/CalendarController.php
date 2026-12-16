@@ -189,7 +189,8 @@ class CalendarController extends Controller
             if (!array_key_exists('officerStatuses',$calendar)) $calendar['officerStatuses'] = ($calendar['officersOnDuty'] ?? []) === ($before['officersOnDuty'] ?? []) ? ($before['officerStatuses'] ?? array_fill(0,count($calendar['officersOnDuty'] ?? []),'On Duty')) : array_fill(0,count($calendar['officersOnDuty'] ?? []),'On Duty');
             if (($calendar['studentIdSlots'] ?? null) !== ($before['studentIdSlots'] ?? null) && isset($calendar['studentIdSlots'])) {
                 $future = DB::table('shared_appointments')->where('service_key','student_id')->whereIn('status',['Requested','Booked'])->whereNotNull('date')->where('date','>=',now('Asia/Manila')->toDateString())->get();
-                foreach ($future as $booking) if (\Carbon\CarbonImmutable::parse($booking->date.' '.$booking->time,'Asia/Manila')->isFuture() && !in_array(substr($booking->time,0,5), $calendar['studentIdSlots'], true)) abort(409, 'Existing student ID appointments use a time outside this list. Reschedule them before changing the available times.');
+                $slotMinutes = \App\Support\IntakeCapacity::config()['appointmentSlotMinutes'] ?? 30;
+                foreach ($future as $booking) if (\Carbon\CarbonImmutable::parse($booking->date.' '.$booking->time,'Asia/Manila')->isFuture() && !\App\Support\IntakeCapacity::withinStudentIdHours($calendar['studentIdSlots'], substr($booking->time,0,5), $slotMinutes)) abort(409, 'Existing student ID appointments use a time outside this list. Reschedule them before changing the available times.');
             }
             abort_unless($calendar['revision'] === $before['revision'], 409, 'Another Admin changed the calendar. Reload it and try again.');
             if(\Illuminate\Support\Facades\Schema::hasTable('shared_appointments')){

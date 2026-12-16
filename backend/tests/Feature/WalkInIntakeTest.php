@@ -11,9 +11,10 @@ beforeEach(function(){
  (require database_path('migrations/2026_10_12_000004_audit_and_notifications.php'))->up();
  Schema::create('queues',function(Blueprint $t){$t->string('id');$t->string('status');$t->text('portal_payload');});
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
+ installIntakeCapacitySchema();configureIntakeCapacity();
  Cache::flush();
 });
-afterEach(function(){CarbonImmutable::setTestNow();Cache::flush();foreach(['queues','office_calendar','calendar_audit','system_audit','notification_outbox','staff_users'] as $table)Schema::dropIfExists($table);});
+afterEach(function(){CarbonImmutable::setTestNow();Cache::flush();foreach(['queues','office_calendar','calendar_audit','system_audit','notification_outbox','staff_users','shared_system_settings','intake_capacity_days'] as $table)Schema::dropIfExists($table);});
 function intakeHeaders($id='head'){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];}
 function intakeChange($mode='closed'){return ['mode'=>$mode,'counters'=>1];}
 
@@ -80,7 +81,7 @@ it('notifies once when a scheduled cutoff takes effect and not before',function(
 });
 it('uses staffed capacity and active workload for waiting estimates',function(){
  foreach(['called'=>'Called','first'=>'Waiting','second'=>'Waiting'] as $id=>$status)DB::table('queues')->insert(['id'=>$id,'status'=>$status,'portal_payload'=>json_encode(['id'=>$id,'status'=>$status,'source'=>'Walk-in','createdAt'=>'2026-10-13T09:00:00+08:00'])]);
- Cache::put('walk-in-counters:2026-10-13',2,3600);
+ DB::table('intake_capacity_days')->insert(['date'=>'2026-10-13','walk_in_counters'=>2,'walk_in_mode'=>'automatic']);
  $status=WalkInCapacity::status();
  expect($status['waitEstimates']['first'])->toBe(5);
  expect($status['waitEstimates']['second'])->toBe(10);

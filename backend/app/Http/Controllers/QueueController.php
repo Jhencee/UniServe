@@ -36,6 +36,20 @@ class QueueController extends Controller
         return null;
     }
 
+    /** ID numbers compared without case, spaces or punctuation (for example "2026-00001-sm-0" equals "202600001SM0"). */
+    public static function normalizeIdNumber(?string $id): string
+    {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper(trim((string) $id))) ?? '';
+    }
+    private function activeWalkInById(?string $idNumber): bool
+    {
+        $key = self::normalizeIdNumber($idNumber);
+        if ($key === '') return false;
+        foreach (DB::table('queues')->where('source', 'Walk-in')->whereIn('status', ['Waiting', 'Called', 'Serving', 'Skipped'])->get(['portal_payload']) as $row) {
+            if (self::normalizeIdNumber(\App\Support\QueueData::read($row->portal_payload)['idNumber'] ?? '') === $key) return true;
+        }
+        return false;
+    }
     public function activeVisit(Request $request)
     {
         $email = \App\Support\VisitorAccess::email($request);
@@ -83,19 +97,22 @@ class QueueController extends Controller
                 if ($assisted) abort(409, 'This visitor already has an active walk-in visit.');
                 return ['queue' => $existing, 'existing' => true];
             }
+            // Assisted visitors may have no email, so also match the normalized ID number. The message never
+            // reveals the other visit's details.
+            if ($assisted && $this->activeWalkInById($data['idNumber'] ?? '')) abort(409, 'This visitor already has an active walk-in visit. Find it in the queue instead of registering again.');
             $availability = \App\Support\OfficeCalendar::status(null, json_decode($calendar->payload, true));
             if (!$availability['open']) {
                 throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $availability['reason'], 'availability' => $availability], 409));
             }
             \App\Support\Availability::requireOpen();
             // Derive the warning from authoritative records, never the submitted flag.
-            $identity = strtolower(trim($data['idNumber'] ?? ''));
+            $identity = self::normalizeIdNumber($data['idNumber'] ?? '');
             $data['possibleDuplicate'] = DB::table('queues')->whereIn('status', ['Waiting','Called','Serving','Skipped','Unfinished'])->get()
                 ->contains(function ($row) use ($data, $identity) {
                     $existing = \App\Support\QueueData::read($row->portal_payload);
                     return ($existing['serviceKey'] ?? '') === $data['serviceKey'] &&
-                        (strtolower(trim($existing['email'] ?? '')) === $data['email'] ||
-                        ($identity !== '' && strtolower(trim($existing['idNumber'] ?? '')) === $identity));
+                        (($data['email'] !== '' && strtolower(trim($existing['email'] ?? '')) === $data['email']) ||
+                        ($identity !== '' && self::normalizeIdNumber($existing['idNumber'] ?? '') === $identity));
                 });
             if (!$data['possibleDuplicate'] && \Illuminate\Support\Facades\Schema::hasTable('shared_appointments')) {
                 $data['possibleDuplicate'] = DB::table('shared_appointments')->where('email', \App\Support\EmailIndex::key($data['email']))

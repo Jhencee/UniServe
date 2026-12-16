@@ -13,6 +13,7 @@ beforeEach(function(){
  config(['services.appointment_lifecycle_integration'=>true]);
  DB::table('office_calendar')->where('id',1)->update(['payload'=>json_encode(\App\Support\OfficeCalendar::defaults())]);
  \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
+ configureIntakeCapacity();
 });
 afterEach(function(){\Carbon\CarbonImmutable::setTestNow();});
 

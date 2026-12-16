@@ -4,12 +4,15 @@ namespace App\Support;
 use Illuminate\Support\Facades\{DB, Schema};
 
 /**
- * Configurable daily intake limits, kept independently for Walk-ins and Appointments.
- * A limit of null means no daily limit (the behaviour before limits were configured).
+ * Daily intake limits, kept independently for Walk-ins and Appointments.
+ *
+ * The limit itself comes from IntakeCapacity: the capacity calculated from configured office resources, lowered
+ * by a manual override when one is set. walkInDailyLimit / appointmentDailyLimit (limits()) are the standing
+ * manual overrides that existed before automatic capacity; a date-specific override takes precedence over them.
  *
  * Counts are derived from the records for one operating day, so they "reset" naturally when the
  * Manila date changes and no history is ever deleted. Cancelled visits and cancelled or declined
- * appointment requests release their place.
+ * appointment requests release their place; the appointment rule is the same one that decides slot occupancy.
  *
  * Checks that guard a new registration must run inside the transaction that also holds the
  * office_calendar row lock (as visit and appointment creation already do), so simultaneous
@@ -18,9 +21,8 @@ use Illuminate\Support\Facades\{DB, Schema};
 final class DailyCapacity
 {
     public const MAX_LIMIT = 5000;
-    private const RELEASED_APPOINTMENT_STATUSES = ['Cancelled', 'Declined'];
 
-    /** @return array{walkIn:?int,appointment:?int} */
+    /** Standing manual overrides. @return array{walkIn:?int,appointment:?int} */
     public static function limits(?array $settings = null): array
     {
         $settings ??= Schema::hasTable('shared_system_settings')
@@ -38,36 +40,32 @@ final class DailyCapacity
     /** @param string|null $exceptQueueId a visit being re-queued, so it is not counted twice */
     public static function walkInRegistered(string $day, ?string $exceptQueueId = null): int
     {
-        if (! Schema::hasColumn('queues', 'day_key')) return 0;
-        return DB::table('queues')->where('day_key', $day)->where('source', 'Walk-in')->where('status', '!=', 'Cancelled')
-            ->when($exceptQueueId, fn ($query) => $query->where('id', '!=', $exceptQueueId))->count();
+        return IntakeCapacity::walkInsRegistered($day, $exceptQueueId);
     }
 
     public static function appointmentsBooked(string $date, ?string $except = null): int
     {
-        return DB::table('shared_appointments')->where('date', $date)
-            ->whereNotIn('status', self::RELEASED_APPOINTMENT_STATUSES)
-            ->when($except, fn ($query) => $query->where('id', '!=', $except))
-            ->count();
+        return IntakeCapacity::appointmentsHeld($date, $except);
     }
 
-    /** @return array{limit:?int,registered:int,remaining:?int,full:bool,day:string} */
+    /** @return array{limit:?int,registered:int,remaining:?int,full:bool,day:string,configured:bool} */
     public static function walkIn(?string $day = null, ?array $settings = null, ?string $exceptQueueId = null): array
     {
         $day ??= QueueNumber::today();
-        $limit = self::limits($settings)['walkIn'];
-        $registered = self::walkInRegistered($day, $exceptQueueId);
+        $status = IntakeCapacity::walkIn($day, $exceptQueueId, $settings);
 
-        return ['limit' => $limit, 'registered' => $registered, 'remaining' => $limit === null ? null : max(0, $limit - $registered), 'full' => $limit !== null && $registered >= $limit, 'day' => $day];
+        return ['limit' => $status['limit'], 'registered' => $status['registered'], 'remaining' => $status['remaining'], 'full' => $status['full'], 'day' => $day,
+            'configured' => $status['configured'], 'calculated' => $status['calculated'], 'override' => $status['override'], 'overrideSource' => $status['overrideSource'], 'mode' => $status['mode']];
     }
 
-    /** @return array{limit:?int,booked:int,remaining:?int,full:bool,date:string} */
+    /** @return array{limit:?int,booked:int,remaining:?int,full:bool,date:string,configured:bool} */
     public static function appointment(string $date, ?string $except = null, ?array $settings = null): array
     {
-        $limit = self::limits($settings)['appointment'];
-        $booked = self::appointmentsBooked($date, $except);
+        $status = IntakeCapacity::appointment($date, $except, $settings);
 
-        return ['limit' => $limit, 'booked' => $booked, 'remaining' => $limit === null ? null : max(0, $limit - $booked), 'full' => $limit !== null && $booked >= $limit, 'date' => $date];
+        return ['limit' => $status['limit'], 'booked' => $status['booked'], 'remaining' => $status['remaining'], 'full' => $status['full'], 'date' => $date,
+            'configured' => $status['configured'], 'calculated' => $status['calculated'], 'override' => $status['override'], 'overrideSource' => $status['overrideSource'], 'mode' => $status['mode'],
+            'paused' => $status['paused']];
     }
 
     public static function walkInFullMessage(array $status): string
@@ -78,12 +76,14 @@ final class DailyCapacity
     public static function requireWalkInSpace(?string $day = null, ?string $exceptQueueId = null): void
     {
         $status = self::walkIn($day, null, $exceptQueueId);
+        abort_unless($status['configured'], 409, IntakeCapacity::notConfiguredMessage());
         abort_if($status['full'], 409, self::walkInFullMessage($status));
     }
 
     public static function requireAppointmentSpace(string $date, ?string $except = null): void
     {
         $status = self::appointment($date, $except);
+        abort_unless($status['configured'], 409, IntakeCapacity::notConfiguredMessage());
         abort_if($status['full'], 409, 'Appointments for this date are fully booked. Choose another date.');
     }
 }

@@ -45,6 +45,9 @@ body #content .calendar-page .calendar-lunch > span:last-child { padding:0; bord
 .calendar-page .calendar-legend .pill-danger::before, .office-calendar-modal .ux-calendar-legend .closed::before { background:var(--text-soft); }
 .calendar-page .calendar-legend .pill-info::before, .office-calendar-modal .ux-calendar-legend .holiday::before { background:var(--accent); border-radius:2px; }
 .calendar-page .calendar-legend .pill-warn::before, .office-calendar-modal .ux-calendar-legend .special::before { background:transparent; border:1px solid var(--accent); border-radius:2px; }
+.office-calendar-modal .ux-calendar-legend .booked::before { background:var(--danger,#c62828); border-radius:2px; }
+.office-calendar-modal .ux-calendar-day.booked { opacity:.6; text-decoration:line-through; text-decoration-color:var(--danger,#c62828); }
+.office-calendar-modal .ux-calendar-day.booked small { color:var(--danger,#c62828); text-decoration:none; }
 .calendar-page .calendar-grid { gap:6px; padding:0 24px 24px; grid-template-rows:auto; grid-auto-rows:100px; }
 .calendar-page .calendar-heading, .office-calendar-modal .ux-calendar-grid > span { padding:12px 0; font-size:.68rem; font-weight:600; color:var(--text-soft); }
 .calendar-page .calendar-empty { border:0; min-height:0; }
@@ -151,6 +154,7 @@ html[data-theme="dark"] { --cal-open:#75d6a0; --cal-closed:#f59898; --cal-holida
 .office-calendar-modal .closed .ux-calendar-dot { background:var(--cal-closed); }
 .office-calendar-modal .holiday .ux-calendar-dot { background:var(--cal-holiday); border-radius:1px; }
 .office-calendar-modal .special .ux-calendar-dot { background:var(--cal-special); border-radius:1px; }
+.office-calendar-modal .ux-calendar-day.booked .ux-calendar-dot { background:var(--danger,#c62828); border-radius:2px; }
 .office-calendar-modal .ux-calendar-day small { display:none; }
 body:is(:has(#visitorApp),:has(#landing)) .office-calendar-modal .ux-calendar-day { padding:5px; border-radius:8px; height:clamp(40px,calc((100dvh - 300px) / 6),54px); }
 .office-calendar-modal .ux-calendar-toolbar .btn { border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text); }

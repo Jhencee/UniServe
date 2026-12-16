@@ -30,6 +30,8 @@ class EnsureReleaseSchemaReady
         '2026_12_09_000002_create_oss_announcements',
         // A/W queue numbering and daily capacity: queue writes need day_key, queue_counters and the unique indexes.
         '2026_12_14_000001_separate_queue_numbering_and_capacity',
+        // Automatic intake capacity: per-date decisions and the capacity configuration are read on every intake.
+        '2026_12_16_000002_automatic_intake_capacity',
     ];
 
     public function handle(Request $request, Closure $next): Response

@@ -50,6 +50,32 @@ function something()
 }
 
 /**
+ * Configure automatic intake capacity the way an operator would through the Super Admin settings.
+ * Walk-in intake is refused while this is missing (NOT CONFIGURED), so tests that register walk-ins call this
+ * in their setup. The defaults (one counter, 10-minute service, appointments served at the same counters)
+ * reproduce the values the capacity code assumed before these settings were configurable.
+ */
+/** For tests that build a minimal schema by hand: the settings row and the intake capacity table. */
+function installIntakeCapacitySchema(): void
+{
+    if (! \Illuminate\Support\Facades\Schema::hasTable('shared_system_settings')) {
+        \Illuminate\Support\Facades\Schema::create('shared_system_settings', function (\Illuminate\Database\Schema\Blueprint $t) { $t->integer('id')->primary(); $t->json('payload'); $t->unsignedInteger('revision')->default(0); });
+        \Illuminate\Support\Facades\DB::table('shared_system_settings')->insert(['id' => 1, 'payload' => json_encode(['maintenanceMode' => false]), 'revision' => 0]);
+    }
+    (require database_path('migrations/2026_12_16_000002_automatic_intake_capacity.php'))->up();
+}
+
+function configureIntakeCapacity(array $overrides = []): void
+{
+    $row = \Illuminate\Support\Facades\DB::table('shared_system_settings')->where('id', 1)->first();
+    $payload = json_decode($row->payload ?? '{}', true) ?? [];
+    $payload['intakeCapacity'] = array_merge([
+        'appointmentSlotMinutes' => 30, 'appointmentsPerSlot' => 1, 'walkInCutoffMinutes' => 30, 'walkInBufferMinutes' => 15, 'appointmentBookingPaused' => false,
+    ], $payload['intakeCapacity'] ?? [], ['walkInCounters' => 1, 'walkInServiceMinutes' => 10, 'appointmentCounterMode' => 'shared'], $overrides);
+    \Illuminate\Support\Facades\DB::table('shared_system_settings')->where('id', 1)->update(['payload' => json_encode($payload)]);
+}
+
+/**
  * Reproduce Wasmer's production PHP, whose iconv rejects "//TRANSLIT" targets with
  * "iconv(): Wrong encoding ... is not allowed". Unqualified iconv() calls inside
  * App\Support resolve to this stand-in; other conversions use the real function.

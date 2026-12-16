@@ -13,7 +13,7 @@ beforeEach(function(){
  CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00','Asia/Manila'));
  foreach(['a','b','c'] as $id){$q=['id'=>$id,'visitId'=>'VIS-'.$id,'number'=>$id,'status'=>'Waiting','source'=>'Walk-in','serviceKey'=>'other','serviceLabel'=>'Other','createdAt'=>'2026-10-13T09:00:00+08:00'];DB::table('queues')->insert(['id'=>$id,'status'=>'Waiting','portal_payload'=>QueueData::write($q)]);}
 });
-afterEach(function(){CarbonImmutable::setTestNow();foreach(['shared_system_settings','queues','office_calendar','calendar_audit','system_audit','notification_outbox','staff_users'] as $table)Schema::dropIfExists($table);});
+afterEach(function(){CarbonImmutable::setTestNow();foreach(['shared_system_settings','queues','office_calendar','calendar_audit','system_audit','notification_outbox','staff_users','intake_capacity_days'] as $table)Schema::dropIfExists($table);});
 function multipleQueueHeaders($id='one'){return ['Authorization'=>'Bearer '.StaffAuth::token(DB::table('staff_users')->where('id',$id)->first())];}
 it('allows one admin to call and serve multiple visitors while retaining separate ownership',function(){
  $headers=multipleQueueHeaders();
@@ -40,6 +40,7 @@ it('transfers called visits back to waiting and returns skipped visitors',functi
  $this->patchJson('/api/queue/b',['status'=>'Waiting'],$headers)->assertOk()->assertJsonPath('queue.status','Waiting');
 });
 it('retains yesterday’s active visits as Unfinished and never completes them',function(){
+ installIntakeCapacitySchema();configureIntakeCapacity();
  foreach(['a'=>'Waiting','b'=>'Serving','c'=>'Skipped'] as $id=>$status){
   $q=QueueData::read(DB::table('queues')->where('id',$id)->value('portal_payload'));
   $q['createdAt']='2026-10-12T09:00:00+08:00';$q['status']=$status;

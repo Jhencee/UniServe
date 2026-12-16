@@ -11,6 +11,7 @@ beforeEach(function () {
         DB::table('staff_users')->insert(['id' => $id, 'username' => $id, 'email' => $id.'@example.com', 'full_name' => $id, 'role' => $role, 'password_hash' => Hash::make('CapacityFixture42!'), 'is_active' => true]);
     }
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-10-13 10:00', 'Asia/Manila'));
+    configureIntakeCapacity();
 });
 afterEach(function () { CarbonImmutable::setTestNow(); Cache::flush(); Schema::dropAllTables(); });
 

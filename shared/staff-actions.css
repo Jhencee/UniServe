@@ -266,6 +266,35 @@ body .assisted-intake-form .ph-phone-input:focus-within { border-color:var(--con
  .capacity-settings .field input { min-height:44px; font-size:16px; }
  .capacity-settings .capacity-date-field { grid-template-columns:1fr; }
 }
+/* Automatic daily intake capacity */
+.modal:has(.capacity-cards) { max-width:680px; }
+.capacity-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.capacity-card { border:1px solid var(--border); border-radius:8px; padding:12px 14px; display:grid; gap:8px; min-width:0; }
+.capacity-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.capacity-card-head h4 { margin:0; font-size:.84rem; font-weight:600; color:var(--text); }
+.capacity-state { font-size:.72rem; font-weight:500; padding:2px 8px; border-radius:999px; background:var(--surface-2,#f1f3f5); color:var(--text-soft); white-space:nowrap; }
+.capacity-card.is-ok .capacity-state { color:var(--success,#2e7d32); }
+.capacity-card.is-warn .capacity-state { color:var(--warning,#a15c00); }
+.capacity-card.is-full .capacity-state { color:var(--danger,#c62828); }
+.capacity-facts { display:grid; gap:4px; }
+.capacity-facts > div { display:flex; justify-content:space-between; gap:10px; font-size:.78rem; }
+.capacity-facts span { color:var(--text-soft); }
+.capacity-facts strong { color:var(--text); font-weight:500; font-variant-numeric:tabular-nums; text-align:right; }
+.capacity-basis { margin:0; font-size:.72rem; line-height:1.45; color:var(--text-soft); }
+.capacity-reasons { margin:0; padding-left:16px; font-size:.72rem; line-height:1.45; color:var(--text); }
+.capacity-booking-row, .capacity-standing { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:.78rem; padding:10px 12px; border:1px solid var(--border); border-radius:8px; }
+.capacity-standing p { margin:0; color:var(--text-soft); flex:1 1 220px; }
+.capacity-inline-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.capacity-day { border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin:0; display:grid; gap:10px; min-width:0; }
+.capacity-day legend { padding:0 4px; font-size:.78rem; font-weight:600; color:var(--text); }
+.capacity-check { display:flex; align-items:center; gap:8px; font-size:.78rem; color:var(--text); }
+.capacity-field-hint { grid-column:1 / -1; margin:0; font-size:.72rem; color:var(--text-soft); }
+.capacity-config { border:1px solid var(--border); border-radius:8px; padding:10px 14px; display:grid; gap:10px; }
+.capacity-config[open] { gap:10px; }
+.capacity-config summary { cursor:pointer; font-size:.8rem; font-weight:600; color:var(--text); }
+.capacity-config > * + * { margin-top:10px; }
+.capacity-settings select { width:100%; min-height:40px; border-radius:6px; font-size:.84rem; }
+@media(max-width:600px) { .capacity-cards { grid-template-columns:1fr; } }
 body .scheduled-approval-controls .appointment-capacity-button { align-self:center; white-space:nowrap; }
 /* Transaction ownership (forwarding to the Super Admin) */
 .ownership-pill { display:inline-block; margin-top:1px; padding:0; border:0; border-radius:0; background:none; font-size:.72rem; font-weight:400; color:var(--text-soft); }

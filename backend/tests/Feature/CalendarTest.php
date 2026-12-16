@@ -25,11 +25,12 @@ beforeEach(function () {
     });
     Schema::create('queue_counters', function (Blueprint $t) { $t->date('day_key'); $t->string('prefix'); $t->unsignedInteger('last_seq'); $t->primary(['day_key','prefix']); });
     Schema::create('shared_appointments', function (Blueprint $t) { $t->string('visit_id')->nullable(); $t->string('status')->nullable(); $t->date('date')->nullable(); });
+    installIntakeCapacitySchema(); configureIntakeCapacity(['appointmentCounterMode' => 'separate']);
 });
 
 afterEach(function () {
     CarbonImmutable::setTestNow();
-    foreach (['shared_appointments','queue_counters','queues','service_catalog','calendar_audit','office_calendar','staff_users'] as $table) Schema::dropIfExists($table);
+    foreach (['shared_appointments','queue_counters','queues','service_catalog','calendar_audit','office_calendar','staff_users','shared_system_settings','intake_capacity_days'] as $table) Schema::dropIfExists($table);
 });
 
 function calendarHeaders(string $id = 'admin'): array

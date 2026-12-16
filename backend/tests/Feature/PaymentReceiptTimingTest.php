@@ -15,6 +15,7 @@ beforeEach(function(){
  DB::table('staff_users')->insert(['id'=>'pay-fixture-admin','username'=>'pay.fixture','full_name'=>'Payment Fixture','role'=>'ADMIN','password_hash'=>\Illuminate\Support\Facades\Hash::make('FixturePassword123'),'is_active'=>true,'confidential_access'=>true]);
  config(['services.appointment_lifecycle_integration'=>true,'services.arta_counting_policy_version'=>'office-calendar-operational-v1','services.arta_local_mock_data'=>false,'services.arta_counting_policy_test_fixture'=>null]);
  \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00','Asia/Manila'));
+ configureIntakeCapacity();
 });
 afterEach(function(){\Carbon\CarbonImmutable::setTestNow();});
 
