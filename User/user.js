@@ -1053,7 +1053,9 @@ async function refreshWalkInEntryAvailability() {
     const capacity=await UniServeUX.request('/walk-in-capacity');
     if(document.getElementById('walkInEntryButton')!==button)return;
     button.disabled=!capacity.accepting;
-    status.textContent=capacity.accepting?(capacity.dailyLimit?`Get a queue number · ${capacity.remainingToday} of ${capacity.dailyLimit} walk-in ${capacity.dailyLimit===1?'place':'places'} left today`:'Get a queue number'):(capacity.message||'Only appointment requests are available at this time.');
+    const slots=n=>`${n} walk-in ${n===1?'slot':'slots'}`;
+    // Say how many walk-in slots are still open, not "X of Y", which reads like a queue position.
+    status.textContent=capacity.accepting?(capacity.dailyLimit?(capacity.remainingToday<=5?`Get a queue number · Only ${slots(capacity.remainingToday)} left today`:`Get a queue number · ${slots(capacity.remainingToday)} still open today`):'Get a queue number'):(capacity.message||'Only appointment requests are available at this time.');
   } catch (_) {
     if(document.getElementById('walkInEntryButton')===button){button.disabled=true;status.textContent='Walk-in availability could not be verified. Please try again later.';}
   }

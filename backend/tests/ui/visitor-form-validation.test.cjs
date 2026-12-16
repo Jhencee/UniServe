@@ -142,7 +142,7 @@ test('walk-in entry shows remaining daily places',async()=>{
  const button={disabled:true},status={textContent:''};
  const c={isOfficeHours:()=>true,document:{getElementById:id=>id==='walkInEntryButton'?button:status},UniServeUX:{request:async()=>({accepting:true,dailyLimit:40,remainingToday:3})}};
  vm.createContext(c);vm.runInContext(appHelpers('User/user.js',['refreshWalkInEntryAvailability']),c);
- await c.refreshWalkInEntryAvailability();assert.equal(button.disabled,false);assert.match(status.textContent,/3 of 40 walk-in places left today/);
+ await c.refreshWalkInEntryAvailability();assert.equal(button.disabled,false);assert.equal(status.textContent,'Get a queue number · Only 3 walk-in slots left today');
 });
 
 test('unfinished visitor details are kept in page memory only and cleared on abandon',()=>{

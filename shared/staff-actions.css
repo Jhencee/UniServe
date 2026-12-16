@@ -267,34 +267,57 @@ body .assisted-intake-form .ph-phone-input:focus-within { border-color:var(--con
  .capacity-settings .capacity-date-field { grid-template-columns:1fr; }
 }
 /* Automatic daily intake capacity */
-.modal:has(.capacity-cards) { max-width:680px; }
+.modal:has(.capacity-cards) { max-width:720px; }
+.capacity-settings .capacity-date-field { padding-bottom:2px; }
 .capacity-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.capacity-card { border:1px solid var(--border); border-radius:8px; padding:12px 14px; display:grid; gap:8px; min-width:0; }
+.capacity-card { border:1px solid var(--border); border-top:3px solid var(--border); border-radius:10px; padding:14px 16px; display:flex; flex-direction:column; gap:10px; min-width:0; background:var(--surface,#fff); }
+.capacity-card.is-ok { border-top-color:var(--ok,#16803c); }
+.capacity-card.is-warn { border-top-color:var(--warn,#b7791f); }
+.capacity-card.is-full { border-top-color:var(--danger,#c62828); }
 .capacity-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.capacity-card-head h4 { margin:0; font-size:.84rem; font-weight:600; color:var(--text); }
-.capacity-state { font-size:.72rem; font-weight:500; padding:2px 8px; border-radius:999px; background:var(--surface-2,#f1f3f5); color:var(--text-soft); white-space:nowrap; }
-.capacity-card.is-ok .capacity-state { color:var(--success,#2e7d32); }
-.capacity-card.is-warn .capacity-state { color:var(--warning,#a15c00); }
-.capacity-card.is-full .capacity-state { color:var(--danger,#c62828); }
-.capacity-facts { display:grid; gap:4px; }
-.capacity-facts > div { display:flex; justify-content:space-between; gap:10px; font-size:.78rem; }
+.capacity-card-head h4 { margin:0; font-size:.86rem; font-weight:600; color:var(--text); }
+.capacity-state, .capacity-pill { display:inline-block; font-size:.7rem; font-weight:600; line-height:1.4; padding:2px 9px; border-radius:999px; background:var(--surface-2,#f3f4f6); color:var(--text-soft); white-space:nowrap; }
+.capacity-card.is-ok .capacity-state, .capacity-pill.is-ok { background:var(--ok-bg,#e6f4ea); color:var(--ok,#16803c); }
+.capacity-card.is-warn .capacity-state, .capacity-pill.is-warn { background:var(--warn-bg,#fbf1dc); color:var(--warn,#b7791f); }
+.capacity-card.is-full .capacity-state { background:var(--danger-bg,#fde8e8); color:var(--danger,#c62828); }
+.capacity-headline { display:flex; align-items:baseline; gap:8px; }
+.capacity-headline strong { font-size:1.6rem; font-weight:700; line-height:1.1; color:var(--text); font-variant-numeric:tabular-nums; }
+.capacity-headline span { font-size:.76rem; color:var(--text-soft); }
+.capacity-headline.is-empty strong { color:var(--text-soft); }
+.capacity-card.is-full .capacity-headline strong { color:var(--danger,#c62828); }
+.capacity-facts { display:grid; gap:6px; padding-top:10px; border-top:1px solid var(--border); }
+.capacity-facts > div { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:.78rem; }
 .capacity-facts span { color:var(--text-soft); }
 .capacity-facts strong { color:var(--text); font-weight:500; font-variant-numeric:tabular-nums; text-align:right; }
-.capacity-basis { margin:0; font-size:.72rem; line-height:1.45; color:var(--text-soft); }
-.capacity-reasons { margin:0; padding-left:16px; font-size:.72rem; line-height:1.45; color:var(--text); }
-.capacity-booking-row, .capacity-standing { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:.78rem; padding:10px 12px; border:1px solid var(--border); border-radius:8px; }
+.capacity-basis { margin:0; font-size:.72rem; line-height:1.5; color:var(--text-soft); }
+.capacity-reasons { margin:0; padding:8px 10px 8px 26px; border-radius:6px; background:var(--surface-2,#f3f4f6); font-size:.74rem; line-height:1.5; color:var(--text); }
+.capacity-card.is-warn .capacity-reasons { background:var(--warn-bg,#fbf1dc); }
+.capacity-card.is-full .capacity-reasons { background:var(--danger-bg,#fde8e8); }
+.capacity-booking-row, .capacity-standing { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:.8rem; color:var(--text); padding:10px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2,#f3f4f6); }
+.capacity-booking-row > span { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .capacity-standing p { margin:0; color:var(--text-soft); flex:1 1 220px; }
-.capacity-inline-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.capacity-day { border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin:0; display:grid; gap:10px; min-width:0; }
-.capacity-day legend { padding:0 4px; font-size:.78rem; font-weight:600; color:var(--text); }
-.capacity-check { display:flex; align-items:center; gap:8px; font-size:.78rem; color:var(--text); }
-.capacity-field-hint { grid-column:1 / -1; margin:0; font-size:.72rem; color:var(--text-soft); }
-.capacity-config { border:1px solid var(--border); border-radius:8px; padding:10px 14px; display:grid; gap:10px; }
-.capacity-config[open] { gap:10px; }
-.capacity-config summary { cursor:pointer; font-size:.8rem; font-weight:600; color:var(--text); }
-.capacity-config > * + * { margin-top:10px; }
+.capacity-inline-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.capacity-day { border:1px solid var(--border); border-radius:10px; padding:14px 16px 16px; margin:0; min-width:0; }
+.capacity-day legend { padding:0 6px; font-size:.8rem; font-weight:600; color:var(--text); }
+.capacity-day-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 20px; }
+.capacity-day-group { display:grid; gap:12px; align-content:start; min-width:0; }
+.capacity-day-group h5 { margin:0; font-size:.72rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--text-soft); }
+.capacity-settings .capacity-stack-field { display:grid; gap:5px; }
+.capacity-settings .capacity-stack-field > label { margin:0; font-size:.76rem; font-weight:500; color:var(--text); }
+.capacity-settings .capacity-stack-field .field-error { margin:0; color:var(--danger,#c62828); font-size:.72rem; }
+.capacity-settings .capacity-stack-field .field-error:empty { display:none; }
+.capacity-check { display:flex; align-items:center; gap:8px; font-size:.78rem; color:var(--text); cursor:pointer; }
+.capacity-check input { width:16px; height:16px; margin:0; accent-color:var(--accent,#800000); flex:none; }
+.capacity-day:disabled .capacity-check { cursor:default; opacity:.7; }
+.capacity-field-hint { margin:0; font-size:.72rem; color:var(--text-soft); }
+.capacity-config { border:1px solid var(--border); border-radius:10px; padding:0; }
+.capacity-config summary { cursor:pointer; padding:12px 16px; font-size:.8rem; font-weight:600; color:var(--text); list-style-position:inside; }
+.capacity-config[open] summary { border-bottom:1px solid var(--border); }
+.capacity-config .capacity-config-intro { margin:14px 16px 0; font-size:.74rem; line-height:1.5; color:var(--text-soft); }
+.capacity-config-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 20px; padding:14px 16px 0; }
+.capacity-config .capacity-inline-actions { padding:14px 16px 16px; }
 .capacity-settings select { width:100%; min-height:40px; border-radius:6px; font-size:.84rem; }
-@media(max-width:600px) { .capacity-cards { grid-template-columns:1fr; } }
+@media(max-width:600px) { .capacity-cards, .capacity-day-grid, .capacity-config-grid { grid-template-columns:1fr; } .capacity-settings select { min-height:44px; font-size:16px; } }
 body .scheduled-approval-controls .appointment-capacity-button { align-self:center; white-space:nowrap; }
 /* Transaction ownership (forwarding to the Super Admin) */
 .ownership-pill { display:inline-block; margin-top:1px; padding:0; border:0; border-radius:0; background:none; font-size:.72rem; font-weight:400; color:var(--text-soft); }
@@ -320,3 +343,6 @@ body .scheduled-approval-controls .appointment-capacity-button { align-self:cent
 .forward-hint svg { flex:0 0 auto; margin-top:2px; }
 /* Daily capacity sits in the list toolbar beside Filters, away from approval */
 .appointment-filter-toolbar .appointment-capacity-button { gap:6px; white-space:nowrap; }
+/* Appointments waiting to be checked in, shown at the top of the queue Waiting table */
+.queue-arrival-row > td { background:color-mix(in srgb, var(--warn-bg, #fff7e6) 45%, transparent); }
+.queue-arrival-actions { display:flex; gap:6px; justify-content:flex-end; white-space:nowrap; }

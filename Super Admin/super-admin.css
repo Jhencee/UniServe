@@ -4204,3 +4204,12 @@ body #content .arta-report-limitations { text-align:left; }
 .arta-processing-duration,.arta-procedure-duration { -moz-appearance:textfield; appearance:textfield; }
 .arta-processing-duration::-webkit-inner-spin-button,.arta-processing-duration::-webkit-outer-spin-button,
 .arta-procedure-duration::-webkit-inner-spin-button,.arta-procedure-duration::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+
+/* Space between a settings hint and the action button under it (e.g. Manage daily capacity). */
+.settings-block > .field-hint + .btn { margin-top:12px; display:inline-flex; align-items:center; gap:8px; }
+
+/* Settings block title with its action on the right (Queue numbers and daily capacity) */
+.settings-block-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+.settings-block-head h4 { margin:0; }
+.settings-block-head .btn { display:inline-flex; align-items:center; gap:8px; }
+.queue-capacity-block .settings-facts + .field-hint { margin-top:12px; }

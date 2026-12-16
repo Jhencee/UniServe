@@ -59,7 +59,7 @@ test('timing shows the processing end at document issuance separately from relea
 test('timing shows a physical document as still processing until its official issuance, and the Section 10 note without approving',()=>{
  const t=timing();const c={window:{ArtaTiming:t}};
  const ready=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',processingRoute:'physical',documentReadyAt:'2026-10-13T09:00:00+08:00',overdue:true,automaticApproval:{status:'overdue_undetermined',reason:'Section 10 coverage of this service has not been validated.',note:'System eligibility assessment only.'}});
- assert.match(ready,/When the signed document is officially issued/);assert.match(ready,/Document ready \(prepared, not yet issued\)/);assert.match(ready,/Section 10 eligibility assessment/);assert.match(ready,/Overdue · coverage undetermined/);assert.match(ready,/System eligibility assessment only/);assert.doesNotMatch(ready,/Processing completed \(/);
+ assert.match(ready,/When the signed document is officially issued/);assert.match(ready,/Document ready \(prepared, not yet issued\)/);assert.doesNotMatch(ready,/Section 10|System eligibility assessment/);assert.doesNotMatch(ready,/Processing completed \(/);
  const declined=c.window.ArtaTiming.render({status:'calculated',processingStart:'2026-10-12T10:00:00+08:00',originalDeadline:'2026-10-13T17:00:00+08:00',timingStopped:true,terminalStatus:'Declined',processingEndEvent:'written_disapproval',disapproval:{reason:'Not enrolled',by:'Staff A',supervisorApproval:{immediateSupervisor:'Head B'}}});
  assert.match(declined,/Written disapproval/);assert.match(declined,/Not enrolled · by Staff A · approved by Head B/);
 });

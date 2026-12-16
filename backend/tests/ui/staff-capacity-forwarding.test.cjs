@@ -90,5 +90,5 @@ test('Super Admin sees forwarded work, can take over, and history names each own
 });
 
 test('Super Admin settings describe A/W numbering and no longer edit old prefixes',()=>{
- const source=read('Super Admin/super-admin.js');assert.doesNotMatch(source,/stQPrefixStudent|stQPrefixGuest/);assert.match(source,/appointments use A-001/);assert.match(source,/Manage daily capacity/);
+ const source=read('Super Admin/super-admin.js');assert.doesNotMatch(source,/stQPrefixStudent|stQPrefixGuest/);assert.match(source,/<span>Appointments<\/span><strong>A-001, A-002/);assert.match(source,/<span>Walk-ins<\/span><strong>W-001, W-002/);assert.match(source,/Manage daily capacity/);
 });

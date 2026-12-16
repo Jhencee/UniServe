@@ -1125,7 +1125,7 @@ async function renderQueueDashboard(background=false) {
   if (sharedQueueLoading) return;
   sharedQueueLoading = true;
   let queueError = '';
-  try { await loadSharedQueue(); }
+  try { await Promise.all([loadSharedQueue(), refreshQueueAppointments(!background)]); }
   catch (_) { queueError = 'Cannot connect to UniServe. Please retry before changing a visit.'; }
   finally { sharedQueueLoading = false; }
   if (state_view !== 'queue' || document.querySelector('.ux-secondary-actions[open], .kebab-menu:not([hidden])')) return;
@@ -1134,8 +1134,8 @@ async function renderQueueDashboard(background=false) {
     startAdminQueuePolling();
     return;
   }
-  const db = loadDB(), stats = queueStats(db), mine = myQueueEntries(db, currentUser.id), waiting = waitingQueueSorted(db), nextUp = stats.next;
-  const snapshot=JSON.stringify([stats,mine,waiting,queueError,db.systemSettings?.allowParallelService,db.queues.filter(q=>['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status)).length]);
+  const db = loadDB(), stats = queueStats(db), mine = myQueueEntries(db, currentUser.id), waiting = waitingQueueSorted(db), nextUp = stats.next, arrivals = queueArrivals(db);
+  const snapshot=JSON.stringify([stats,mine,waiting,arrivals.map(r=>r.id+':'+r.status),queueError,db.systemSettings?.allowParallelService,db.queues.filter(q=>['Waiting','Called','Serving','Skipped','Unfinished'].includes(q.status)).length]);
   if(background&&(snapshot===lastQueueSnapshot||document.activeElement?.matches('#content input, #content select, #content textarea')||document.querySelector('#activeModal')))return;
   const scrollX=window.scrollX,scrollY=window.scrollY;
   document.getElementById('content').innerHTML = `
@@ -1159,21 +1159,45 @@ async function renderQueueDashboard(background=false) {
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h3>Waiting</h3><div class="desc">${waiting.length} in line &mdash; seniors and PWDs, then scheduled visits by time, then walk-ins</div></div><button type="button" class="queue-sound-toggle" onclick="window.UniServeQueueAlerts?.toggle()" aria-pressed="${!!window.UniServeQueueAlerts?.enabled}" aria-label="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}" title="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="queue-sound-waves" d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/><path class="queue-sound-muted" d="m16 9 5 6m0-6-5 6"/></svg></button></div>
+        <div class="card-head"><div><h3>Waiting</h3><div class="desc">${waiting.length} in line${arrivals.length?` &middot; ${arrivals.length} appointment${arrivals.length===1?'':'s'} to check in`:''} &mdash; seniors and PWDs, then scheduled visits by time, then walk-ins</div></div><button type="button" class="queue-sound-toggle" onclick="window.UniServeQueueAlerts?.toggle()" aria-pressed="${!!window.UniServeQueueAlerts?.enabled}" aria-label="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}" title="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="queue-sound-waves" d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/><path class="queue-sound-muted" d="m16 9 5 6m0-6-5 6"/></svg></button></div>
         <div class="table-wrap"><table><thead><tr><th>#</th><th>Ticket</th><th>Visitor</th><th>Service</th><th>Requirements</th><th>Entry</th><th class="appointment-action-heading">Actions</th></tr></thead>
-          <tbody>${waiting.length ? waiting.map((q, i) => `<tr><td class="row-num">${i + 1}</td>
+          <tbody>${arrivals.map(queueArrivalRowHtml).join('')}${waiting.length ? waiting.map((q, i) => `<tr><td class="row-num">${i + 1}</td>
             <td class="mono">${escapeHtml(queueRef(q))}${q.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${q.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${UniServeUX.previousDay(q) ? ' <span class="pill pill-warn">Previous day</span>' : ''}${q.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}${q.number ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(q.visitId || '')}</div>` : ''}</td>
             <td>${escapeHtml(q.name || '—')}<div class="muted" style="font-size:.72rem;">${escapeHtml(visitorCategoryLabel(q.visitorType,q.guestClass))}</div></td>
             <td>${escapeHtml(serviceQueueLabel(db, q))}</td>
             <td>${queueRequirementsBadge(db,q)}</td>
             <td>${q.source === 'Appointment' ? (dueTagHtml(q) || `<span class="pill pill-info">Scheduled</span>`) : `<span class="muted" style="font-size:.76rem;">Walk-in</span>`}</td>
             <td class="act-cell appointment-action-cell">${q.restricted?`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" onclick="requestConfidentialQueueFiles(this.dataset.queueId)" aria-label="Request access to confidential files" title="Request access to confidential files">${icon('lock',16)}</button>`:`<button type="button" class="icon-btn kebab-btn" data-queue-id="${escapeHtml(q.id)}" aria-label="Actions for ${escapeHtml(queueRef(q))}" title="Visit actions" aria-haspopup="true" onclick="toggleKebab(event,'queue_'+this.dataset.queueId)">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_queue_${escapeHtml(q.id)}" hidden><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();openQueueVisitDetail(this.dataset.queueId)">${icon('eye',14)} View details</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();arrangeFollowUp(this.dataset.queueId)">${icon('calendar',14)} Arrange another visit</button><button type="button" class="kebab-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();callWaitingVisit(this.dataset.queueId)">${icon('megaphone',14)} Call Now</button><button type="button" class="kebab-item appointment-cancel-item" data-queue-id="${escapeHtml(q.id)}" onclick="closeKebabs();closeUnservedVisit(this.dataset.queueId)">${icon('x',14)} Cancel visit</button></div>`}</td>
-            </tr>`).join('') : `<tr class="empty-row"><td colspan="7">Queue is empty.</td></tr>`}</tbody></table></div>
+            </tr>`).join('') : arrivals.length ? '' : `<tr class="empty-row"><td colspan="7">Queue is empty.</td></tr>`}</tbody></table></div>
       </div>
     </div>`;
   lastQueueSnapshot=snapshot;
   if(background)window.scrollTo(scrollX,scrollY);
   startAdminQueuePolling();
+}
+// Today's booked appointments whose check-in window has opened (30 minutes before their time) and who are
+// not yet checked in. They show at the top of the Waiting table so staff can check them in from the queue.
+function queueArrivals(db) {
+  const now=Date.now();
+  return (db.appointments||[]).filter(r=>r.shared&&!r.restricted&&r.status==='Booked'&&r.date===today()&&r.time&&!UniServeUX.conflict(r)&&now>=new Date(r.date+'T'+r.time+':00+08:00').getTime()-30*60000)
+    .sort((a,b)=>String(a.time).localeCompare(String(b.time)));
+}
+function queueArrivalRowHtml(r) {
+  const late=Date.now()>=new Date(r.date+'T'+r.time+':00+08:00').getTime()+(r.arrivalPolicy?.lateMinutes||60)*60000;
+  return `<tr class="queue-arrival-row"><td class="row-num">&mdash;</td>
+    <td class="mono">${escapeHtml(r.queueNumber||r.visitId||'—')}${r.queueNumber&&r.visitId?`<div class="muted" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>`:''}</td>
+    <td>${escapeHtml(r.name||'—')}<div class="muted" style="font-size:.72rem;">Appointment at ${escapeHtml(UniServeUX.timeLabel(r.time))}</div></td>
+    <td>${escapeHtml(r.service||'')}</td>
+    <td><span class="muted">&mdash;</span></td>
+    <td><span class="pill ${late?'pill-danger':'pill-warn'}">${late?'Late, not checked in':'Not checked in'}</span></td>
+    <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="btn btn-primary btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="adminCheckInAppointment(this.dataset.appointmentId)">Check in</button><button type="button" class="btn btn-ghost btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="openApptDetail(this.dataset.appointmentId)">Details</button></td>
+  </tr>`;
+}
+let queueAppointmentsFetchedAt=0;
+// The queue view needs today's appointments too; refresh them at most every 30 seconds.
+async function refreshQueueAppointments(force=false) {
+  if(!force&&Date.now()-queueAppointmentsFetchedAt<30000)return;
+  try{SharedAppointments.cache(await SharedAppointments.request('/appointments?metadata=1'));queueAppointmentsFetchedAt=Date.now();}catch(_){}
 }
 const queueRequirementSaving = new Set();
 const pickupIdentityDrafts = new Map();
@@ -2191,7 +2215,7 @@ async function openAssignmentFromNotification(kind,id){if(kind==='transaction')r
 function txnFilteredRows(db,{status=true,search=true,processing=true}={}){
  let rows=[...txnScope(db)].sort((a,b)=>b.createdAt-a.createdAt);
  if(search){const terms=UniServeUX.searchTerms(document.getElementById('txnSearch')?.value||'');if(terms.length)rows=rows.filter(record=>UniServeUX.matchesSearch(isTxnLocked(record)?[record.code]:[record.name,record.code,record.visitId,serviceLabel(db,record.service)],terms));}
- if(processing&&typeof artaFilter!=='undefined'&&artaFilter!=='all')rows=rows.filter(record=>(artaItem('transaction',record.id)?.state||'unavailable')===artaFilter);
+ if(processing&&typeof artaFilter!=='undefined'&&artaFilter!=='all')rows=rows.filter(record=>{const item=artaItem('transaction',record.id);return (item?.state||'unavailable')===artaFilter&&!(['approaching','due_today','overdue'].includes(artaFilter)&&item?.current===false);});
  if(status&&txnStatusFilter!=='all'){
   if(txnStatusFilter==='document:preparing')rows=rows.filter(record=>record.pickupStatus==='Preparing');
   else if(txnStatusFilter==='document:ready')rows=rows.filter(record=>record.pickupStatus==='Ready');
@@ -2227,6 +2251,7 @@ async function openAssignmentsWithContext({processing='all',service=''}={}){
 }
 function txnProcessingStatusText(item){
  if(!item)return '';
+ if(ArtaTiming.ended?.(item))return ArtaTiming.endedLabel(item);
  if(item.state==='unavailable'){
   const reason=String(item.timing?.reason||'').trim();
   if(/^(?:no processing time (?:is )?set|processing time (?:is )?(?:not set|missing|unconfigured))\.?$/i.test(reason))return 'No processing time set';

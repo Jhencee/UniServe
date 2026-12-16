@@ -44,7 +44,7 @@ async function refreshArtaMonitor(){
 }
 function clearArtaMonitor(){artaMonitor={transactions:[],notifications:[]};artaMonitorLoadedAt=0;}
 function artaItem(kind,id){const assignment=staffAssignments.find(t=>t.kind===kind&&t.id===id);return artaMonitor.transactions.find(t=>(assignment&&t.key===assignment.key)||(t.kind===kind&&t.id===id));}
-function artaStateCell(item){if(!item)return 'Processing Status Unavailable';const text=ArtaTiming.label(item.state);return escapeHtml(text)+(item.state==='overdue'?' · '+escapeHtml(ArtaTiming.duration(item.timing?.overdueWorkingSeconds)):'');}
+function artaStateCell(item){if(!item)return 'Processing Status Unavailable';if(ArtaTiming.ended?.(item))return escapeHtml(ArtaTiming.endedLabel(item)+(item.timing.overdue?' after the deadline':''));const text=ArtaTiming.label(item.state);return escapeHtml(text)+(item.state==='overdue'?' · '+escapeHtml(ArtaTiming.duration(item.timing?.overdueWorkingSeconds)):'');}
 function setArtaFilter(value){artaFilter=value;txnPage=1;renderTxnTable();}
 function setAssignmentArtaFilter(value){assignmentArtaFilter=value||'all';assignmentPage=1;renderStaffAssignmentTable();}
 function assignmentAppliedFilterCount(){return Number(!!assignmentServiceFilter)+Number(assignmentArtaFilter!=='all');}

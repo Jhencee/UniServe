@@ -253,6 +253,9 @@ let staffHistoryRedirectPending = false;
 
 (function redirectIfAlreadyLoggedIn() {
   const historyReturn = window.UniServeStaffPageAuth?.cameFromHistory();
+  if (historyReturn && sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
+    if (returnToStaffDashboard()) return;
+  }
   if (historyReturn && location.hash === '#staff-login') {
     if (sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
       if (returnToStaffDashboard()) return;
@@ -278,7 +281,11 @@ let staffHistoryRedirectPending = false;
 })();
 
 window.addEventListener('pageshow', event => {
-  if (!event.persisted || location.hash !== '#staff-login') return;
+  if (!event.persisted) return;
+  if (sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
+    if (returnToStaffDashboard()) return;
+  }
+  if (location.hash !== '#staff-login') return;
   if (sessionStorage.getItem('uniserve_staff_navigation_started') === '1') {
     if (returnToStaffDashboard()) return;
   } else {
