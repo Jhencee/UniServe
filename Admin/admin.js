@@ -1669,6 +1669,9 @@ async function openApptDetail(id, editSchedule = false, viewOnly = false) {
   if(!await loadAppointmentDetailsIfNeeded(id))return;
   const db = loadDB(), r = db.appointments.find(x => x.id === id);
   if (!r) return;
+  // A confidential appointment this Admin is not assigned to cannot be viewed or scheduled:
+  // route every entry point (assignments, notifications, calendar) to the access request.
+  if(r.restricted){showAppointmentAccess(id);return;}
   if(r.permissions?.editAppointment===false){editSchedule=false;viewOnly=true;}
   let paymentEvidence=null;
   if(r.shared&&!r.restricted){try{paymentEvidence=await SharedAppointments.request('/receipt-evidence/appointment/'+encodeURIComponent(r.id));}catch(_){paymentEvidence={paymentRequirement:(r.artaSnapshot?.serviceKey===r.serviceKey?r.artaSnapshot?.paymentRequirement:null)||'unverified',paymentStatus:'unavailable'};}}

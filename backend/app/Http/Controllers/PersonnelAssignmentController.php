@@ -1025,8 +1025,9 @@ class PersonnelAssignmentController extends Controller {
   return DB::table('personnel_assignments')->where('id',$s['key'])->first();
  }
  /**
-  * When a confidential transaction moves to the Super Admin (forwarded or taken over), the Super Admin
-  * becomes the case's assigned handler so it can act on the case. The previous holder loses access.
+  * When a confidential transaction changes hands (forwarded, taken over, assigned, reassigned or returned
+  * to an Admin), the new handler becomes the case's assigned handler so it can act on the case.
+  * The previous holder loses access.
   */
  private function handOverConfidentialCase(array $s,object $actor,object $target): void {
   if(!ServicePrivacy::confidential($s['serviceKey']))return;
@@ -1036,7 +1037,7 @@ class PersonnelAssignmentController extends Controller {
   if($case)DB::table('confidential_cases')->where('id',$caseId)->update(['assigned_admin_id'=>$target->id,'updated_at'=>now()]);
   else DB::table('confidential_cases')->insert(['id'=>$caseId,'code'=>$s['reference'],'assigned_admin_id'=>$target->id,'created_at'=>now(),'updated_at'=>now()]);
   DB::table('confidential_requests')->where('case_id',$caseId)->where('status','Approved')->update(['status'=>'Revoked','updated_at'=>now()]);
-  SystemAudit::record($actor,'Confidential','Confidential case assigned',$caseId,[['field'=>'Assigned Admin','from'=>$case?->assigned_admin_id??'','to'=>$target->full_name.' (Super Admin)']]);
+  SystemAudit::record($actor,'Confidential','Confidential case assigned',$caseId,[['field'=>'Assigned Admin','from'=>$case?->assigned_admin_id??'','to'=>$target->full_name.($target->role==='SUPER_ADMIN'?' (Super Admin)':'')]]);
  }
  private function ownershipReason(Request $r,string $message): string {
   $d=$r->validate(['reason'=>'required|string|min:5|max:500','revision'=>'required|integer|min:0'],['reason.required'=>$message,'reason.min'=>$message]);
@@ -1104,6 +1105,8 @@ class PersonnelAssignmentController extends Controller {
    $reason=trim($d['reason']??'');abort_if($row->staff_id&&mb_strlen($reason)<5,422,'Enter a reason for reassignment (at least 5 characters).');
    $action=$actor->role==='ADMIN'?'accepted':($row->staff_id?(($row->staff_role??'ADMIN')==='SUPER_ADMIN'?'returned to Admin':'reassigned'):'assigned');
    $result=$this->recordOwnership($s,$row,$actor,$target,$action,'Assigned',$reason);
+   // The chosen Admin must be able to open and act on a confidential case they now handle.
+   $this->handOverConfidentialCase($s,$actor,$target);
    SystemAudit::record($actor,'Transactions',$row->staff_id?'Personnel reassigned':'Personnel assigned',$s['reference'],[['field'=>'Assigned personnel','from'=>$row->staff_name??'','to'=>$target->full_name],['field'=>'Reason','from'=>'','to'=>$reason]]);
    return $result;
   });

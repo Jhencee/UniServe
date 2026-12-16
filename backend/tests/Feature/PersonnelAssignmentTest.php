@@ -38,6 +38,18 @@ it('rejects personnel without confidential access for confidential services',fun
  DB::table('queues')->where('id',$row->id)->update(['portal_payload'=>QueueData::write($q)]);
  $this->postJson('/api/personnel-assignments/queue/Qassignment',['personnelId'=>'one','revision'=>0],assignHeaders('head'))->assertUnprocessable();
 });
+it('moves confidential case access to the Admin a confidential transaction is assigned, reassigned or returned to',function(){
+ $row=DB::table('queues')->where('id','Qassignment')->first();$q=QueueData::read($row->portal_payload);$q['serviceKey']='concern';$q['serviceLabel']='Concern';
+ DB::table('queues')->where('id',$row->id)->update(['portal_payload'=>QueueData::write($q)]);
+ DB::table('staff_users')->whereIn('id',['one','two'])->update(['confidential_access'=>true]);
+ $url='/api/personnel-assignments/queue/Qassignment';$head=assignHeaders('head');$holder=fn()=>DB::table('confidential_cases')->where('id','queue:Qassignment')->value('assigned_admin_id');
+ $this->postJson($url,['personnelId'=>'one','revision'=>0],$head)->assertOk();
+ expect($holder())->toBe('one');
+ $this->postJson($url.'/take-over',['revision'=>1,'reason'=>'Needs head review'],$head)->assertOk();
+ expect($holder())->toBe('head');
+ $this->postJson($url,['personnelId'=>'two','revision'=>2,'reason'=>'Review finished'],$head)->assertOk()->assertJsonPath('transaction.history.2.action','returned to Admin');
+ expect($holder())->toBe('two');
+});
 it('records qualifying suspension intervals with agency-head evidence and no deadline adjustment',function(){
  $queue=QueueData::read(DB::table('queues')->where('id','Qassignment')->value('portal_payload'));$queue['email']='applicant@example.edu';DB::table('queues')->where('id','Qassignment')->update(['portal_payload'=>QueueData::write($queue)]);
  DB::table('staff_users')->where('id','head')->update(['arta_agency_head'=>true,'arta_authority_designation'=>'Agency Head','arta_authority_reference'=>'Institutional designation 123']);
