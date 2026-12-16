@@ -213,13 +213,13 @@ function notifyIncomingVisitors(queues){
   let notice=document.getElementById('incomingVisitorNotice');
   if(!notice){
     notice=document.createElement('div');notice.id='incomingVisitorNotice';notice.className='incoming-visitor-notice';notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');notice.setAttribute('aria-atomic','true');
-    notice.innerHTML='<span class="incoming-visitor-notice-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z"/></svg></span><span class="incoming-visitor-notice-copy"><strong>Queue update</strong><span class="incoming-visitor-notice-message"></span></span><button type="button" class="incoming-visitor-notice-close" aria-label="Dismiss queue update">&times;</button><span class="incoming-visitor-notice-progress" aria-hidden="true"></span>';
-    notice.querySelector?.('.incoming-visitor-notice-close')?.addEventListener?.('click',()=>{clearTimeout(notice.hideTimer);notice.hidden=true;});document.body.appendChild(notice);
+    notice.innerHTML='<span class="incoming-visitor-notice-dot" aria-hidden="true"></span><span class="incoming-visitor-notice-message"></span>';
+    notice.addEventListener?.('click',()=>{clearTimeout(notice.hideTimer);notice.hidden=true;});document.body.appendChild(notice);
   }
   const message=incoming.length===1?'A student or guest has joined the queue.':`${incoming.length} students or guests have joined the queue.`;
   const messageNode=notice.querySelector?.('.incoming-visitor-notice-message');if(messageNode)messageNode.textContent=message;else notice.textContent=message;
   clearTimeout(notice.hideTimer);notice.hidden=false;notice.classList?.remove('is-visible');void notice.offsetWidth;notice.classList?.add('is-visible');
-  notice.hideTimer=setTimeout(()=>{notice.hidden=true;notice.classList.remove('is-visible');},8000);
+  notice.hideTimer=setTimeout(()=>{notice.hidden=true;notice.classList.remove('is-visible');},5000);
 }
 let sharedQueueWrites = Promise.resolve();
 function saveDB(s) {
@@ -1190,7 +1190,7 @@ function queueArrivalRowHtml(r) {
     <td>${escapeHtml(r.service||'')}</td>
     <td><span class="muted">&mdash;</span></td>
     <td><span class="pill ${late?'pill-danger':'pill-warn'}">${late?'Late, not checked in':'Not checked in'}</span></td>
-    <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="btn btn-primary btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="adminCheckInAppointment(this.dataset.appointmentId)">Check in</button><button type="button" class="btn btn-ghost btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="openApptDetail(this.dataset.appointmentId)">Details</button></td>
+    <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="btn btn-primary btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="adminCheckInAppointment(this.dataset.appointmentId)">Check in</button></td>
   </tr>`;
 }
 let queueAppointmentsFetchedAt=0;
