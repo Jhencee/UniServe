@@ -12,6 +12,7 @@ class AttentionController extends Controller
         $items=[];
         $add=function($id,$title,$detail,$kind,$target,$occurredAt=null)use(&$items){$items[] = compact('id','title','detail','kind','target','occurredAt');};
         $staff=StaffAuth::user($request);
+        if($staff)$this->ownershipNotices($staff,$add);
         $failed=fn()=>DB::table('notification_outbox')->where(fn($q)=>$q->where('status','failed')->orWhere(fn($q)=>$q->where('status','pending')->where('attempts','>=',5)));
         if($staff && $staff->role==='SUPER_ADMIN'){
             $count=$failed()->count();
@@ -71,5 +72,49 @@ class AttentionController extends Controller
             if($count)$add('chat:'.$row->id.':'.$row->updated_at,'Unread conversation messages',$count.' unread '.($count===1?'message':'messages').'.','chat',$row->id,$row->updated_at);
         }
         return response()->json(['notifications'=>array_values(collect($items)->unique('id')->all())]);
+    }
+
+    /**
+     * Forwarding to the Super Admin and the Super Admin accepting or taking over a transaction notify both
+     * sides: the Admin involved and the Super Admin. Derived from the assignment history (last 14 days).
+     */
+    private function ownershipNotices(object $staff,callable $add): void
+    {
+        if(!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','assignment_status'))return;
+        $cutoff=now()->subDays(14);
+        foreach(DB::table('personnel_assignments')->whereIn('assignment_status',['Forwarded to Super Admin','Taken over by Super Admin'])->get(['id','history']) as $row){
+            $history=json_decode($row->history??'[]',true);if(!is_array($history))continue;
+            $reference=null;$forwarder=null;
+            foreach($history as $i=>$event){
+                if(!is_array($event))continue;$action=$event['action']??null;
+                if($action==='forwarded')$forwarder=['id'=>$event['assignedById']??null,'name'=>$event['assignedBy']??'An Admin'];
+                if(!in_array($action,['forwarded','taken over','accepted forwarded'],true))continue;
+                try{if(\Carbon\CarbonImmutable::parse($event['at']??'')->lessThan($cutoff))continue;}catch(\Throwable){continue;}
+                $admin=$action==='forwarded'?($event['assignedById']??null):($action==='accepted forwarded'?($forwarder['id']??null):($event['previousId']??null));
+                $head=$action==='forwarded'?($event['assignedId']??null):($event['assignedById']??null);
+                if($staff->id!==$admin&&$staff->id!==$head)continue;
+                $reference??=$this->ownershipReference($row->id);
+                $reason=trim((string)($event['reason']??''));$note=$reference.($reason!==''?' — '.$reason:'');
+                $headName=$action==='forwarded'?($event['assignedName']??'the Super Admin'):($event['assignedBy']??'the Super Admin');
+                [$title,$detail]=match(true){
+                    $action==='forwarded'&&$staff->id===$head=>['Transaction forwarded to you',$note.' (from '.($event['assignedBy']??'an Admin').')'],
+                    $action==='forwarded'=>['Transaction forwarded to Super Admin',$reference.' — forwarded to '.$headName],
+                    $action==='accepted forwarded'&&$staff->id===$head=>['You accepted a forwarded transaction',$reference.' (from '.($forwarder['name']??'an Admin').')'],
+                    $action==='accepted forwarded'=>['Super Admin accepted your forwarded transaction',$reference.' — accepted by '.$headName],
+                    $staff->id===$head=>['You took over a transaction',$note],
+                    default=>['Transaction taken over by Super Admin',$note.' (by '.$headName.')'],
+                };
+                $add('ownership:'.$row->id.':'.$i,$title,$detail,'ownership',$row->id,$event['at']);
+            }
+        }
+    }
+
+    private function ownershipReference(string $key): string
+    {
+        try{
+            if(str_starts_with($key,'appointment:')){$a=DB::table('shared_appointments')->where('id',substr($key,12))->first();if(!$a)return $key;$data=json_decode(Crypt::decryptString($a->payload),true)??[];return $data['requestReference']??$data['code']??$a->visit_id??$key;}
+            if(str_starts_with($key,'queue:')){$q=DB::table('queues')->where('id',substr($key,6))->first();if(!$q||!$q->portal_payload)return $key;$data=\App\Support\QueueData::read($q->portal_payload);return $data['visitId']??$key;}
+        }catch(\Throwable){}
+        return $key;
     }
 }

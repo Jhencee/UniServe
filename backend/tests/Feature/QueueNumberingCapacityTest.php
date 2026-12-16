@@ -211,6 +211,31 @@ it('makes the Super Admin the confidential case handler when a confidential tran
     expect(DB::table('system_audit')->where('action', 'Confidential case assigned')->count())->toBe(2);
 });
 
+it('keeps a forwarded transaction visible to the Admin and notifies both sides on forward and accept', function () {
+    $payload = json_decode(DB::table('service_catalog')->where('key', 'good_moral')->value('payload'), true);
+    DB::table('service_catalog')->where('key', 'good_moral')->update(['payload' => json_encode(['confidential' => true] + $payload)]);
+    DB::table('staff_users')->where('id', 'cap-admin')->update(['confidential_access' => true]);
+    $q = $this->verifiedPostJson('/api/visits', capWalkIn(1))->assertCreated()->json('queue');
+    $this->postJson('/api/personnel-assignments/queue/'.$q['id'], ['revision' => 0], capHeaders())->assertOk();
+    $this->postJson('/api/personnel-assignments/queue/'.$q['id'].'/forward', ['revision' => 1, 'reason' => 'Requires head approval'], capHeaders())->assertOk();
+    // Once the visit leaves the active queue, the forwarding Admin (who lost case access) still sees the row; an uninvolved Admin does not.
+    $row = DB::table('queues')->where('id', $q['id'])->first();
+    DB::table('queues')->where('id', $q['id'])->update(['status' => 'Unfinished-closed', 'portal_payload' => \App\Support\QueueData::write(['status' => 'Closed'] + \App\Support\QueueData::read($row->portal_payload))]);
+    $mine = collect($this->getJson('/api/personnel-assignments', capHeaders())->assertOk()->json('transactions'))->firstWhere('id', $q['id']);
+    expect($mine['assignmentStatus'])->toBe('Forwarded to Super Admin');
+    DB::table('staff_users')->where('id', 'cap-admin-2')->update(['confidential_access' => true]);
+    expect(collect($this->getJson('/api/personnel-assignments', capHeaders('cap-admin-2'))->json('transactions'))->firstWhere('id', $q['id']))->toBeNull();
+
+    $titles = fn (string $who) => collect($this->getJson('/api/attention', capHeaders($who))->assertOk()->json('notifications'))->where('kind', 'ownership')->pluck('title')->all();
+    expect($titles('cap-head'))->toBe(['Transaction forwarded to you']);
+    expect($titles('cap-admin'))->toBe(['Transaction forwarded to Super Admin']);
+    expect($titles('cap-admin-2'))->toBe([]);
+
+    $this->postJson('/api/personnel-assignments/queue/'.$q['id'].'/take-over', ['revision' => 2, 'reason' => 'Accepting the escalation'], capHeaders('cap-head'))->assertOk();
+    expect($titles('cap-head'))->toContain('You accepted a forwarded transaction');
+    expect($titles('cap-admin'))->toContain('Super Admin accepted your forwarded transaction');
+});
+
 it('invalidates staff sessions on logout so the token cannot be reused', function () {
     $headers = capHeaders();
     $this->getJson('/api/session', $headers)->assertOk();

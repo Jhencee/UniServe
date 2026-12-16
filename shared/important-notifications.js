@@ -25,6 +25,7 @@
       }else if(item.kind==='case'){
         if(typeof openTransactionFromNotification==='function')await openTransactionFromNotification(item.target);else openTxnDetail(item.target);
       }
+      else if(item.kind==='ownership'){navigate('transactions');}
       else if(item.kind==='access'){await openConfidentialAccess();viewAccessRequest(item.target);}
       else if(item.kind==='chat'){
         navigate('messages');await openStaffChat(item.target);

@@ -60,6 +60,8 @@ async function refreshStaffAssignments(){
  catch(error){staffAssignmentsLoading=false;staffAssignmentsError=error.message||'Could not load assignments.';if(state_view==='transactions')renderStaffAssignments();}
 }
 function assignmentForTransaction(id){return staffAssignments.find(t=>t.kind==='transaction'&&t.id===id);}
+// Mine: held by this Admin, or handed by them to the Super Admin (forwarded, or held when taken over).
+function assignmentMine(t){if(t.assignedId===currentUser.id)return true;if(!['Forwarded to Super Admin','Taken over by Super Admin'].includes(t.assignmentStatus))return false;return (t.history||[]).some(h=>(h.action==='forwarded'&&h.assignedById===currentUser.id)||(h.action==='taken over'&&h.previousId===currentUser.id));}
 function assignmentIsActive(t){return !['Completed','Cancelled','Declined','Disapproved','Resolved','Released','Claimed','Skipped','No-show','No Show'].includes(String(t.transactionStatus||t.status||'').trim());}
 function assignmentRowsForFilters({ownership=true}={}){
  const search=UniServeUX.searchTerms(document.getElementById('assignmentSearch')?.value??assignmentSearchValue);
@@ -67,7 +69,7 @@ function assignmentRowsForFilters({ownership=true}={}){
   .filter(({t})=>!assignmentServiceFilter||t.service===assignmentServiceFilter)
   .filter(({t})=>assignmentArtaFilter==='all'||(artaItem(t.kind,t.id)?.state||'unavailable')===assignmentArtaFilter)
   .filter(({t})=>UniServeUX.matchesSearch([t.reference,t.service,t.assignedName],search))
-  .filter(({t})=>!ownership||assignmentFilter==='all'||(assignmentFilter==='mine'?t.assignedId===currentUser.id:!t.assignedId));
+  .filter(({t})=>!ownership||assignmentFilter==='all'||(assignmentFilter==='mine'?assignmentMine(t):!t.assignedId));
 }
 function renderStaffAssignments(){
  const panel=document.getElementById('staffAssignmentPanel');if(!panel)return;
@@ -85,15 +87,15 @@ function changeAssignmentPage(page){assignmentPage=Math.max(1,page);renderStaffA
 function renderStaffAssignmentTable(){
  const body=document.getElementById('staffAssignmentRows');if(!body)return;
  const base=assignmentRowsForFilters({ownership:false});
- const rows=base.filter(({t})=>assignmentFilter==='all'||(assignmentFilter==='mine'?t.assignedId===currentUser.id:!t.assignedId));
- for(const filter of ['all','mine','unassigned']){const count=document.querySelector(`[data-assignment-count="${filter}"]`);if(count)count.textContent=String(filter==='all'?base.length:base.filter(({t})=>filter==='mine'?t.assignedId===currentUser.id:!t.assignedId).length);}
+ const rows=base.filter(({t})=>assignmentFilter==='all'||(assignmentFilter==='mine'?assignmentMine(t):!t.assignedId));
+ for(const filter of ['all','mine','unassigned']){const count=document.querySelector(`[data-assignment-count="${filter}"]`);if(count)count.textContent=String(filter==='all'?base.length:base.filter(({t})=>filter==='mine'?assignmentMine(t):!t.assignedId).length);}
  const pages=Math.max(1,Math.ceil(rows.length/ASSIGNMENT_PAGE_SIZE));assignmentPage=Math.min(assignmentPage,pages);const start=(assignmentPage-1)*ASSIGNMENT_PAGE_SIZE;
  const visible=rows.slice(start,start+ASSIGNMENT_PAGE_SIZE);
  body.innerHTML=visible.length?visible.map(({t},index)=>{const key=`${t.kind}:${t.id}`,accepting=assignmentAccepting.has(key);return `<tr><td class="mono">${escapeHtml(t.reference)}</td><td>${escapeHtml(t.service)}</td><td>${escapeHtml(t.source)}</td><td>${escapeHtml(t.assignedName||'Unassigned')}${assignmentOwnershipHtml(t)}</td><td>${assignmentArtaCell(artaItem(t.kind,t.id))}</td><td class="act-cell appointment-action-cell assignment-action-cell">${assignmentActionsHtml(t,index,accepting)}</td></tr>`;}).join(''):staffAssignmentsLoading?`<tr><td colspan="6" class="assignment-empty">Loading assignments&hellip;</td></tr>`:staffAssignmentsError?`<tr><td colspan="6" class="assignment-empty" role="alert">${escapeHtml(staffAssignmentsError)}</td></tr>`:`<tr><td colspan="6" class="assignment-empty">${base.length?'No assignments match these filters.':'No assigned transactions.'}</td></tr>`;
  const pagination=document.getElementById('staffAssignmentPagination');if(pagination)pagination.innerHTML=rows.length?`<span>${start+1}–${Math.min(start+ASSIGNMENT_PAGE_SIZE,rows.length)} of ${rows.length} records</span><div><button type="button" class="pagination-icon-button" ${assignmentPage<=1?'disabled':''} onclick="changeAssignmentPage(${assignmentPage-1})" aria-label="Previous page" title="Previous page">${UniServeUX.paginationIcon('previous')}</button><span class="assignment-page-number">${assignmentPage} / ${pages}</span><button type="button" class="pagination-icon-button" ${assignmentPage>=pages?'disabled':''} onclick="changeAssignmentPage(${assignmentPage+1})" aria-label="Next page" title="Next page">${UniServeUX.paginationIcon('next')}</button></div>`:'<span>0 records</span>';
  updateAssignmentFilterCount();
 }
-function acceptStaffAssignmentAt(index){const row=assignmentRowsForFilters().filter(({t})=>assignmentFilter==='all'||(assignmentFilter==='mine'?t.assignedId===currentUser.id:!t.assignedId))[(assignmentPage-1)*ASSIGNMENT_PAGE_SIZE+index];if(row)acceptStaffAssignment(row.t.kind,row.t.id,row.t.revision);}
+function acceptStaffAssignmentAt(index){const row=assignmentRowsForFilters().filter(({t})=>assignmentFilter==='all'||(assignmentFilter==='mine'?assignmentMine(t):!t.assignedId))[(assignmentPage-1)*ASSIGNMENT_PAGE_SIZE+index];if(row)acceptStaffAssignment(row.t.kind,row.t.id,row.t.revision);}
 async function acceptStaffAssignment(kind,id,revision){
  const key=`${kind}:${id}`;if(assignmentAccepting.has(key))return;assignmentAccepting.add(key);renderStaffAssignmentTable();
  try{await SharedAppointments.request('/personnel-assignments/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id),'POST',{revision});closeModal();await refreshStaffAssignments();toast('Transaction assigned to you.','ok');}catch(e){toast(escapeHtml(e.message),'err');await refreshStaffAssignments();}finally{assignmentAccepting.delete(key);renderStaffAssignmentTable();}

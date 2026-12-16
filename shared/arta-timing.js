@@ -8,8 +8,8 @@
   const shortLabels={within_deadline:'On track',approaching:'Approaching',due_today:'Due today',overdue:'Overdue',completed_within_deadline:'Completed on time',completed_beyond_deadline:'Completed late',review_required:'For verification',unavailable:'Unavailable',overdue_unassigned:'Overdue, unassigned'};
   const shortLabel = value => shortLabels[value] || 'Unavailable';
   const tone = value => ({overdue:'danger',overdue_unassigned:'danger',completed_beyond_deadline:'danger',approaching:'warn',due_today:'warn',within_deadline:'ok',completed_within_deadline:'ok'})[value] || 'neutral';
-  // Plain status text (no badge): coloured word, with overdue time on a second line.
-  const statusText = item => { const state=item?.state||'unavailable'; const time=state==='overdue'&&item?.timing?.overdueWorkingSeconds!=null?'<span class="status-text-sub">'+esc(duration(item.timing.overdueWorkingSeconds))+' overdue</span>':''; return '<span class="status-text is-'+tone(state)+'" title="'+esc(label(state))+'">'+esc(shortLabel(state))+'</span>'+time; };
+  // Status badge with the overdue time as plain text on a second line.
+  const statusText = item => { const state=item?.state||'unavailable'; const time=state==='overdue'&&item?.timing?.overdueWorkingSeconds!=null?'<span class="status-text-sub">'+esc(duration(item.timing.overdueWorkingSeconds))+' overdue</span>':''; return '<span class="pill pill-'+(({danger:'danger',warn:'warn',ok:'ok'})[tone(state)]||'info')+'" title="'+esc(label(state))+'">'+esc(shortLabel(state))+'</span>'+time; };
   const extensionLabel = (entry, timingStatus) => {
     if (!entry || entry.decision === 'pending') return 'Pending Approval';
     if (entry.decision === 'reject') return 'Disapproved';

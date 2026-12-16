@@ -987,15 +987,26 @@ class PersonnelAssignmentController extends Controller {
  }
  public function index(Request $r){
   $u=StaffAuth::user($r);abort_unless(in_array($u->role,['ADMIN','SUPER_ADMIN'],true),403);
-  $rows=[];
-  foreach(DB::table('shared_appointments')->get(['id']) as $row){$s=$this->subject('appointment',$row->id);if($this->allowed($u,$s))$rows[$s['key']]=$s;}
-  foreach(DB::table('queues')->whereNotNull('portal_payload')->get(['id']) as $row){$s=$this->subject('queue',$row->id);if(empty($s['queue']['pickupTransactionId'])&&$this->allowed($u,$s))$rows[$s['key']]=$s;}
-  foreach(DB::table('shared_transactions')->get(['id']) as $row){$s=$this->subject('transaction',$row->id);if($this->allowed($u,$s))$rows[$s['key']]=$s;}
-  $assignments=DB::table('personnel_assignments')->get()->keyBy('id');
+  $rows=[];$assignments=DB::table('personnel_assignments')->get()->keyBy('id');
+  // An Admin keeps seeing a transaction they forwarded to, or that was taken over by, the Super Admin.
+  $visible=fn(array $s)=>$this->allowed($u,$s)||$this->handedOverBy($u,$assignments->get($s['key']));
+  foreach(DB::table('shared_appointments')->get(['id']) as $row){$s=$this->subject('appointment',$row->id);if($visible($s))$rows[$s['key']]=$s;}
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->get(['id']) as $row){$s=$this->subject('queue',$row->id);if(empty($s['queue']['pickupTransactionId'])&&$visible($s))$rows[$s['key']]=$s;}
+  foreach(DB::table('shared_transactions')->get(['id']) as $row){$s=$this->subject('transaction',$row->id);if($visible($s))$rows[$s['key']]=$s;}
   $items=[];foreach($rows as $key=>$s){$entry=$this->present($s,$assignments->get($key));$items[]=$entry;}
   $staff=$u->role==='SUPER_ADMIN'?DB::table('staff_users')->where('role','ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name','confidential_access']):[];
   $heads=DB::table('staff_users')->where('role','SUPER_ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name']);
   return response()->json(['transactions'=>$items,'personnel'=>$staff,'superAdmins'=>$heads]);
+ }
+ /** Whether this Admin handed the transaction to the Super Admin (forwarded it, or held it when it was taken over). */
+ private function handedOverBy(object $u,?object $assignment): bool {
+  if($u->role!=='ADMIN'||!$assignment||!in_array($assignment->assignment_status??null,['Forwarded to Super Admin','Taken over by Super Admin'],true))return false;
+  foreach(json_decode($assignment->history??'[]',true)?:[] as $event){
+   if(!is_array($event))continue;
+   if(($event['action']??null)==='forwarded'&&($event['assignedById']??null)===$u->id)return true;
+   if(($event['action']??null)==='taken over'&&($event['previousId']??null)===$u->id)return true;
+  }
+  return false;
  }
  private function hasOwnershipColumns(): bool {
   return \Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','assignment_status');
