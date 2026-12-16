@@ -3,6 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {realUniServeUX,prepareContext}=require('./support/ux.cjs');
 const admin=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
 const assignments=fs.readFileSync(path.resolve(__dirname,'../../../Admin/personnel-assignments.js'),'utf8');
+// The real shared timing helper, so the plain processing-status markup is checked as rendered.
+const realArtaTiming=(()=>{const w={};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../../shared/arta-timing.js'),'utf8'),{window:w});return w.ArtaTiming;})();
 
 test('transaction section tabs toggle panels and keep accessible selection state',()=>{
  const buttons=['all','assignments'].map(tab=>({id:'txn-tab-'+tab,classList:{toggle(name,on){this[name]=on;}},setAttribute(name,value){this[name]=value;},click(){c.setTxnPrimaryTab(tab);},focus(){this.focused=true;}})),panels={all:{},assignments:{}};
@@ -15,12 +17,12 @@ test('transaction section tabs toggle panels and keep accessible selection state
 
 test('assignment filters, search, Processing Status pill, and pagination work independently',()=>{
  const body={innerHTML:''},pagination={innerHTML:''},search={value:''},counts={all:{},mine:{},unassigned:{}};
- const c={currentUser:{id:'admin-1'},assignmentFilter:'all',assignmentPage:1,assignmentSearchValue:'',assignmentServiceFilter:'',assignmentArtaFilter:'all',ASSIGNMENT_PAGE_SIZE:10,artaFilter:'all',ArtaTiming:{label:s=>s,duration:()=> '1h'},escapeHtml:String,icon:(name,size)=>`<svg data-icon="${name}" width="${size}"></svg>`,artaItem:()=>({state:'within_deadline'}),document:{getElementById:id=>({staffAssignmentRows:body,staffAssignmentPagination:pagination,assignmentSearch:search})[id]||null,querySelector:s=>{const m=s.match(/data-assignment-count="(.*?)"/);return m?counts[m[1]]:null;},querySelectorAll:()=>[]}};
+ const c={currentUser:{id:'admin-1'},assignmentFilter:'all',assignmentPage:1,assignmentSearchValue:'',assignmentServiceFilter:'',assignmentArtaFilter:'all',ASSIGNMENT_PAGE_SIZE:10,artaFilter:'all',ArtaTiming:{...realArtaTiming,label:s=>s,duration:()=> '1h'},escapeHtml:String,icon:(name,size)=>`<svg data-icon="${name}" width="${size}"></svg>`,artaItem:()=>({state:'within_deadline'}),document:{getElementById:id=>({staffAssignmentRows:body,staffAssignmentPagination:pagination,assignmentSearch:search})[id]||null,querySelector:s=>{const m=s.match(/data-assignment-count="(.*?)"/);return m?counts[m[1]]:null;},querySelectorAll:()=>[]}};
  vm.createContext(prepareContext(c));vm.runInContext(assignments,c);
  vm.runInContext("staffAssignments=Array.from({length:13},(_,i)=>({kind:'appointment',id:'a'+i,reference:'APT-'+i,service:'Service',source:'Appointment',assignedId:i<4?'admin-1':i<8?'admin-2':null,assignedName:i<4?'Current Admin':i<8?'Other Admin':null,revision:3}))",c);
  vm.runInContext("artaMonitor={transactions:staffAssignments.map(t=>({kind:t.kind,id:t.id,state:'within_deadline'})),notifications:[]}",c);
- assert.equal(c.assignmentArtaCell({state:'unavailable'}),'<span class="muted assignment-processing-unavailable">Unavailable</span>');assert.equal(c.assignmentArtaCell(null),'<span class="muted assignment-processing-unavailable">Unavailable</span>');assert.match(c.assignmentArtaCell({state:'overdue',timing:{overdueWorkingSeconds:3600}}),/pill-danger/);
- c.renderStaffAssignmentTable();assert.equal((body.innerHTML.match(/<tr>/g)||[]).length,10);assert.ok(pagination.innerHTML.includes('10 of 13'));assert.match(body.innerHTML,/pill pill-ok/);assert.equal(counts.all.textContent,'13');
+ assert.equal(c.assignmentArtaCell({state:'unavailable'}),'<span class="muted assignment-processing-unavailable">Unavailable</span>');assert.equal(c.assignmentArtaCell(null),'<span class="muted assignment-processing-unavailable">Unavailable</span>');assert.match(c.assignmentArtaCell({state:'overdue',timing:{overdueWorkingSeconds:3600}}),/status-text is-danger/);
+ c.renderStaffAssignmentTable();assert.equal((body.innerHTML.match(/<tr>/g)||[]).length,10);assert.ok(pagination.innerHTML.includes('10 of 13'));assert.match(body.innerHTML,/status-text is-ok/);assert.equal(counts.all.textContent,'13');
  c.changeAssignmentPage(2);assert.equal((body.innerHTML.match(/<tr>/g)||[]).length,3);assert.ok(pagination.innerHTML.includes('13 of 13'));
  c.setAssignmentFilter('mine');assert.equal((body.innerHTML.match(/<tr>/g)||[]).length,4);assert.doesNotMatch(body.innerHTML,/Other Admin/);
  c.setAssignmentFilter('unassigned');assert.equal((body.innerHTML.match(/<tr>/g)||[]).length,5);assert.match(body.innerHTML,/acceptStaffAssignmentAt/);
