@@ -79,7 +79,7 @@ const pad2 = n => String(n).padStart(2, '0');
 const officeTimeParts = d => { if(d==null||d==='')return null;const date=new Date(d);if(!Number.isFinite(date.getTime()))return null;return Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(part=>[part.type,part.value])); };
 const fmtDate = d => { const p=officeTimeParts(d);return p?`${p.year}-${p.month}-${p.day}`:'—'; };
 const fmtTime = d => { const p=officeTimeParts(d);if(!p)return '—';const h=Number(p.hour);return `${h%12||12}:${p.minute} ${h>=12?'PM':'AM'}`; };
-const fmtDateTime = d => `${fmtDate(d)} &middot; ${fmtTime(d)}`;
+const fmtDateTime = d => `${fmtDate(d)} · ${fmtTime(d)}`;
 function formatVisitorDateTime(value){
   if(value==null||value==='')return 'Date unavailable';
   const dateOnly=typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value);
