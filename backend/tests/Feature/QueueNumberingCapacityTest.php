@@ -189,6 +189,28 @@ it('accepts a forwarded transaction as the Super Admin and rejects stale revisio
     $this->postJson('/api/personnel-assignments/queue/'.$q['id'].'/take-over', ['revision' => 1, 'reason' => 'Accepting the escalation'], capHeaders('cap-head'))->assertOk()->assertJsonPath('transaction.assignmentStatus', 'Taken over by Super Admin');
 });
 
+it('makes the Super Admin the confidential case handler when a confidential transaction is forwarded or taken over', function () {
+    $payload = json_decode(DB::table('service_catalog')->where('key', 'good_moral')->value('payload'), true);
+    DB::table('service_catalog')->where('key', 'good_moral')->update(['payload' => json_encode(['confidential' => true] + $payload)]);
+    $head = DB::table('staff_users')->where('id', 'cap-head')->first();
+    expect((bool) $head->confidential_access)->toBeFalse();
+
+    $forwarded = $this->verifiedPostJson('/api/visits', capWalkIn(1))->assertCreated()->json('queue');
+    $this->postJson('/api/personnel-assignments/queue/'.$forwarded['id'].'/forward', ['revision' => 0, 'reason' => 'Requires head approval'], capHeaders())->assertOk();
+    expect(DB::table('confidential_cases')->where('id', 'queue:'.$forwarded['id'])->value('assigned_admin_id'))->toBe('cap-head');
+    expect(\App\Support\CaseAccess::canEdit($head, 'queue:'.$forwarded['id']))->toBeTrue();
+
+    $taken = $this->verifiedPostJson('/api/visits', capWalkIn(2))->assertCreated()->json('queue');
+    expect(\App\Support\CaseAccess::canEdit($head, 'queue:'.$taken['id']))->toBeFalse();
+    $this->postJson('/api/personnel-assignments/queue/'.$taken['id'].'/take-over', ['revision' => 0, 'reason' => 'Head handling escalation'], capHeaders('cap-head'))->assertOk();
+    expect(\App\Support\CaseAccess::canEdit($head, 'queue:'.$taken['id']))->toBeTrue();
+    // Super Admin is still denied on confidential cases it does not hold.
+    $other = $this->verifiedPostJson('/api/visits', capWalkIn(3))->assertCreated()->json('queue');
+    DB::table('confidential_cases')->insert(['id' => 'queue:'.$other['id'], 'code' => 'X', 'assigned_admin_id' => 'cap-admin', 'created_at' => now(), 'updated_at' => now()]);
+    expect(\App\Support\CaseAccess::canEdit($head, 'queue:'.$other['id']))->toBeFalse();
+    expect(DB::table('system_audit')->where('action', 'Confidential case assigned')->count())->toBe(2);
+});
+
 it('invalidates staff sessions on logout so the token cannot be reused', function () {
     $headers = capHeaders();
     $this->getJson('/api/session', $headers)->assertOk();

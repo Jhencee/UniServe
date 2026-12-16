@@ -268,9 +268,9 @@ body .assisted-intake-form .ph-phone-input:focus-within { border-color:var(--con
 }
 body .scheduled-approval-controls .appointment-capacity-button { align-self:center; white-space:nowrap; }
 /* Transaction ownership (forwarding to the Super Admin) */
-.ownership-pill { display:inline-block; margin-top:3px; padding:1px 8px; border-radius:999px; font-size:.7rem; font-weight:600; background:var(--surface-2,#f3f4f6); color:var(--text-soft); }
-.ownership-pill.is-forwarded { background:rgba(180,83,9,.12); color:#92400e; }
-.ownership-pill.is-taken { background:rgba(128,0,0,.1); color:var(--accent-strong,#800000); }
+.ownership-pill { display:inline-block; margin-top:2px; padding:0; border:0; border-radius:0; background:none; font-size:.75rem; font-weight:500; color:var(--text-soft); }
+.ownership-pill.is-forwarded { color:#92400e; }
+.ownership-pill.is-taken { color:var(--accent-strong,#800000); }
 /* Assisted walk-in: inline validation */
 .assisted-intake-form .field-error { display:none; margin-top:4px; color:var(--danger,#c62828); font-size:.74rem; }
 .assisted-intake-form .field.has-error .field-error { display:block; }

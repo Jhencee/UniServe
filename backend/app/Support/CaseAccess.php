@@ -8,8 +8,7 @@ class CaseAccess
     public static function canEdit(object $user, string $id): bool
     {
         $case = DB::table('confidential_cases')->where('id', $id)->first();
-        return $case && ($user->confidential_access ?? false) && $case->assigned_admin_id === $user->id
-            && self::canView($user, $id);
+        return $case && self::canView($user, $id);
     }
 
     public static function canEditAppointment(object $user, object $appointment): bool
@@ -32,8 +31,10 @@ class CaseAccess
         $case = DB::table('confidential_cases')->where('id', $id)->first();
         // Record access remains limited to the existing permanent case assignment.
         // Temporary file grants are checked only by ConfidentialFileAccess and never
-        // expand access to transaction details or other files.
-        return $case && ($user->confidential_access ?? false) && $case->assigned_admin_id === $user->id;
+        // expand access to transaction details or other files. The Super Admin holds a case
+        // only after taking it over or receiving it by forwarding, and needs no separate permission.
+        return $case && $case->assigned_admin_id === $user->id
+            && (($user->role ?? null) === 'SUPER_ADMIN' || ($user->confidential_access ?? false));
     }
 
     public static function canViewAppointment(object $user, object $appointment): bool
@@ -49,6 +50,18 @@ class CaseAccess
         }
         if ($appointment->status === 'Completed') return false;
         return self::canView($user, 'appointment:'.$appointment->id);
+    }
+
+    /** The confidential case id the access checks use for an appointment. */
+    public static function appointmentCaseId(object $appointment): string
+    {
+        if ($appointment->queue_id) {
+            $row = DB::table('queues')->where('id', $appointment->queue_id)->first();
+            $queue = $row ? QueueData::read($row->portal_payload) : [];
+            $caseId = $queue['transactionId'] ?? DB::table('shared_transactions')->where('queue_id', $appointment->queue_id)->value('id');
+            if ($caseId) return $caseId;
+        }
+        return 'appointment:'.$appointment->id;
     }
 
     public static function queueCaseId(array $queue): string
