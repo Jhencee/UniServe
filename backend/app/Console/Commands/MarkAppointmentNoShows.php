@@ -8,7 +8,10 @@ class MarkAppointmentNoShows extends Command {
  protected $description='Mark missed open-calendar appointments without cancelling closed-day bookings';
  public function handle():int {
   $s=json_decode(DB::table('shared_system_settings')->where('id',1)->value('payload'),true);
-  foreach(DB::table('shared_appointments')->where('status','Booked')->whereNotNull('date')->get() as $a){
+  // Runs every minute: read only the schedule columns, and only dates up to today (a later date cannot be missed yet).
+  // The full record is loaded below, under lock, only for an appointment that is actually being marked.
+  $today=CarbonImmutable::now('Asia/Manila')->toDateString();
+  foreach(DB::table('shared_appointments')->where('status','Booked')->whereNotNull('date')->where('date','<=',$today)->get(['id','date','time']) as $a){
    $at=CarbonImmutable::parse($a->date.' '.$a->time,'Asia/Manila');
    if($at->addMinutes($s['noShowThresholdMinutes']??60)->isFuture()||!\App\Support\OfficeCalendar::status($at)['open'])continue;
    DB::transaction(function()use($a,$s){$row=DB::table('shared_appointments')->where('id',$a->id)->lockForUpdate()->first();if(!$row||$row->status!=='Booked'||!$row->date||!$row->time)return;

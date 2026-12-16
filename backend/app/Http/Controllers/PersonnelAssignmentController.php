@@ -382,11 +382,12 @@ class PersonnelAssignmentController extends Controller {
   });$result['monitorState']=$this->monitoringState($result);return response()->json(['artaTiming'=>$result])->header('Cache-Control','no-store, private');
  }
  private function monitoringSubject(string $key,bool $lock=false): ?array {
-  if(str_starts_with($key,'queue:')){$kind='queue';$id=substr($key,6);$origin=DB::table('queues')->where('id',$id)->first();$queueId=$origin?->id;}
-  elseif(str_starts_with($key,'appointment:')){$kind='appointment';$id=substr($key,12);$origin=DB::table('shared_appointments')->where('id',$id)->first();$queueId=$origin?->queue_id;}
+  // Only the identifying columns are read here; subject() then loads each full record once (with its lock when asked).
+  if(str_starts_with($key,'queue:')){$kind='queue';$id=substr($key,6);$origin=DB::table('queues')->where('id',$id)->first(['id']);$queueId=$origin?->id;}
+  elseif(str_starts_with($key,'appointment:')){$kind='appointment';$id=substr($key,12);$origin=DB::table('shared_appointments')->where('id',$id)->first(['id','queue_id']);$queueId=$origin?->queue_id;}
   else return null;
   if(!$origin)return null;
-  if($queueId)foreach(DB::table('shared_transactions')->where('queue_id',$queueId)->orderBy('created_at')->get() as $row){$s=$this->subject('transaction',$row->id,$lock);if($s['key']===$key)return $s;}
+  if($queueId)foreach(DB::table('shared_transactions')->where('queue_id',$queueId)->orderBy('created_at')->pluck('id') as $transactionId){$s=$this->subject('transaction',$transactionId,$lock);if($s['key']===$key)return $s;}
   $s=$this->subject($kind,$id,$lock);return $s['key']===$key?$s:null;
  }
  private function subjectTiming(array $s,array &$payload,int $revision): array {
@@ -514,8 +515,11 @@ class PersonnelAssignmentController extends Controller {
   if(!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload')||!\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision'))throw new \RuntimeException('Receipt evidence storage is unavailable.');
   $checked=0;$created=0;$failed=0;
   // Ensure original visits without personnel or receipt evidence remain visible as unavailable.
-  foreach(DB::table('shared_appointments')->get(['id','payload']) as $row){if(\App\Support\SampleData::isId($row->id))continue;try{$data=json_decode(Crypt::decryptString($row->payload),true,512,JSON_THROW_ON_ERROR);$key=$data['assignmentKey']??'appointment:'.$row->id;if($key==='appointment:'.$row->id)DB::table('personnel_assignments')->insertOrIgnore(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}catch(\Throwable $e){$failed++;report($e);}}
-  foreach(DB::table('queues')->whereNotNull('portal_payload')->get(['id','portal_payload']) as $row){if(\App\Support\SampleData::isId($row->id))continue;try{$data=QueueData::read($row->portal_payload);$key=$data['assignmentKey']??(!empty($data['appointmentId'])?'appointment:'.$data['appointmentId']:'queue:'.$row->id);if(empty($data['pickupTransactionId'])&&$key==='queue:'.$row->id)DB::table('personnel_assignments')->insertOrIgnore(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}catch(\Throwable $e){$failed++;report($e);}}
+  // Runs every minute: decrypt a record only while its own assignment row is still missing. Once that row exists the
+  // insertOrIgnore below cannot change anything, so the stored payload (with its uploaded files) is not read again.
+  $tracked=DB::table('personnel_assignments')->pluck('id')->flip();
+  foreach(DB::table('shared_appointments')->pluck('id') as $appointmentId){if(\App\Support\SampleData::isId($appointmentId)||isset($tracked['appointment:'.$appointmentId]))continue;$row=DB::table('shared_appointments')->where('id',$appointmentId)->first(['id','payload']);if(!$row)continue;try{$data=json_decode(Crypt::decryptString($row->payload),true,512,JSON_THROW_ON_ERROR);$key=$data['assignmentKey']??'appointment:'.$row->id;if($key==='appointment:'.$row->id)DB::table('personnel_assignments')->insertOrIgnore(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}catch(\Throwable $e){$failed++;report($e);}}
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->pluck('id') as $queueId){if(\App\Support\SampleData::isId($queueId)||isset($tracked['queue:'.$queueId]))continue;$row=DB::table('queues')->where('id',$queueId)->first(['id','portal_payload']);if(!$row||!$row->portal_payload)continue;try{$data=QueueData::read($row->portal_payload);$key=$data['assignmentKey']??(!empty($data['appointmentId'])?'appointment:'.$data['appointmentId']:'queue:'.$row->id);if(empty($data['pickupTransactionId'])&&$key==='queue:'.$row->id)DB::table('personnel_assignments')->insertOrIgnore(['id'=>$key,'staff_id'=>null,'staff_name'=>null,'revision'=>0,'history'=>'[]','created_at'=>now(),'updated_at'=>now()]);}catch(\Throwable $e){$failed++;report($e);}}
   foreach(DB::table('personnel_assignments')->orderBy('id')->pluck('id') as $key){
    if(\App\Support\SampleData::isId($key))continue; // Demonstration records are never ARTA-monitored.
    try{$result=DB::transaction(function()use($key){
