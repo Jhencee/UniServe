@@ -2398,3 +2398,11 @@ it('applies the captured document output and blocks document handover for disapp
  expect($read()['pickupStatus'])->toBe('Ready')->and($read()['documentReleasedAt']??null)->toBeNull();
  $write(['requestStatus'=>'In Progress']);$this->patchJson($path,['status'=>'Claimed','identityCheck'=>'Student ID checked'],$h)->assertOk();
 });
+it('lists today\'s booked appointments on the public queue with only their number and time',function(){
+ $a=$this->verifiedPostJson('/api/appointments',appointmentInput())->json('appointment');
+ $this->patchJson('/api/appointments/'.$a['id'],['date'=>'2026-10-13','time'=>'11:00','revision'=>0],appointmentHeaders())->assertOk();
+ $listed=$this->getJson('/api/public-queue')->assertOk()->assertJsonCount(1,'appointments')->json('appointments.0');
+ expect(array_keys($listed))->toBe(['number','visitId','time'])->and($listed['time'])->toBe('11:00')->and($listed['number'])->not->toBeEmpty();
+ $this->postJson('/api/appointments/'.$a['id'].'/check-in',['arrivalOverrideReason'=>'Fixture arrival reviewed by staff'],appointmentHeaders())->assertOk();
+ $this->getJson('/api/public-queue')->assertOk()->assertJsonCount(0,'appointments')->assertJsonCount(1,'queues');
+});

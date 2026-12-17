@@ -144,7 +144,13 @@ class SharedFlowController extends Controller {
   $total=array_sum($counts);
   return response()->json(['total'=>$total,'average'=>$total?round($sum/$total,1):0,'satisfied'=>$total?(int)round($satisfied/$total*100):0,'distribution'=>array_map(fn($rating)=>['s'=>$rating,'count'=>$counts[$rating]],[5,4,3,2,1])]);
  }
- public function publicQueue(){\App\Support\QueueDayClosure::run();return response()->json(['queues'=>DB::table('queues')->whereIn('status',['Waiting','Called','Serving','Skipped'])->get()->map(function($row){$q=\App\Support\QueueData::read($row->portal_payload)??[];$q['status']=$row->status;$q['isPriority']=!empty($q['isSenior'])||!empty($q['isPWD']);return array_intersect_key($q,array_flip(['id','number','visitId','status','source','scheduledAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminName','isPriority']));})]);}
+ public function publicQueue(){\App\Support\QueueDayClosure::run();return response()->json(['queues'=>DB::table('queues')->whereIn('status',['Waiting','Called','Serving','Skipped'])->get()->map(function($row){$q=\App\Support\QueueData::read($row->portal_payload)??[];$q['status']=$row->status;$q['isPriority']=!empty($q['isSenior'])||!empty($q['isPWD']);return array_intersect_key($q,array_flip(['id','number','visitId','status','source','scheduledAt','createdAt','calledAt','servingAt','recalledAt','recallCount','assignedAdminName','isPriority']));}),'appointments'=>self::publicAppointmentsToday()]);}
+ // Today's booked appointments not yet checked in, for the public queue display: queue number (or Visit ID) and time only.
+ private static function publicAppointmentsToday(): array {
+  // The display must keep working from queue data alone if appointments cannot be read.
+  try{$rows=DB::table('shared_appointments')->where('date',now('Asia/Manila')->toDateString())->where('status','Booked')->whereNull('queue_id')->orderBy('time')->get(['visit_id','time','payload']);}catch(\Throwable){return [];}
+  return $rows->map(function($row){try{$a=json_decode(Crypt::decryptString($row->payload),true)??[];}catch(\Throwable){$a=[];}return ['number'=>$a['queueNumber']??null,'visitId'=>$row->visit_id,'time'=>$row->time];})->values()->all();
+ }
  public function settings(){ $row=DB::table('shared_system_settings')->where('id',1)->first();return response()->json(['settings'=>json_decode($row->payload,true),'revision'=>$row->revision]);}
  public function saveSettings(Request $r){
   $u=StaffAuth::user($r,'SUPER_ADMIN');

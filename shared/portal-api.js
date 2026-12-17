@@ -295,7 +295,7 @@
     saveDB=function(db){saveLandingState({...db,queues:loadLandingState().queues});};
     var refreshPublicQueue=async function(){
       const queue=await request('/public-queue','GET',null,{cache:'no-store'});
-      publicQueues=queue.queues||[];renderLandingLive();
+      publicQueues=queue.queues||[];window.UniServePublicAppointments=Array.isArray(queue.appointments)?queue.appointments:[];renderLandingLive();
     };
     request('/services').then(cache).then(()=>{renderServicesPreview();renderLandingInfo();}).catch(()=>{});
     const original=renderPublicDisplay;let loading=false;

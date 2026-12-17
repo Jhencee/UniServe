@@ -644,6 +644,7 @@ function renderPublicDisplay() {
         : `<p class="qd-empty">${open ? (intakeClosed ? 'No one is waiting. Walk-in intake is closed for today.' : intake?.accepting === true ? 'No one is waiting. You may proceed to the counter.' : 'No one is waiting. Check walk-in availability with the OSS counter.') : 'No visits are waiting. New visits resume when the office opens.'}</p>`}
       </section>
     </div>
+    ${pdAppointmentsHtml()}
     <aside class="qd-help" ${!open ? 'hidden' : ''} aria-label="How to use this board">
       <ol class="qd-steps">
         <li><span class="qd-step-n">1</span><p>Find your number or Visit ID on your pass.</p></li>
@@ -660,6 +661,22 @@ function renderPublicDisplay() {
 }
 
 let personnelExpanded = false;
+// Today's booked appointments not yet checked in (number and time only), so visitors can confirm they are expected.
+function pdAppointmentsHtml() {
+  const list = Array.isArray(window.UniServePublicAppointments) ? window.UniServePublicAppointments : [];
+  if (!list.length) return '';
+  const shown = list.slice(0, 8), more = list.length - shown.length;
+  const clock = t => { const [h, m] = String(t || '').split(':').map(Number); return Number.isFinite(h) && Number.isFinite(m) ? `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}` : ''; };
+  return `<section class="qd-panel qd-appointments" aria-label="Today's appointments">
+      <h2 class="qd-label">Today's appointments <span class="qd-paused">Check in at the OSS counter when you arrive</span></h2>
+      <ul class="qd-serving">
+        <li class="qd-head"><span>Number</span><span>Time</span></li>
+        ${shown.map(a => `<li><span class="qd-serving-num${a.number ? '' : ' is-id'}">${escapeHtml(a.number || a.visitId || '')}</span><span class="qd-serving-counter">${escapeHtml(clock(a.time))}</span></li>`).join('')}
+      </ul>
+      ${more > 0 ? `<p class="qd-more">and ${more} more today</p>` : ''}
+    </section>`;
+}
+
 function renderOfficeStatus() {
   const el = document.getElementById('officeStatus');
   if (!el) return;

@@ -1159,7 +1159,7 @@ async function renderQueueDashboard(background=false) {
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h3>Waiting</h3><div class="desc">${waiting.length} in line${arrivals.length?` &middot; ${arrivals.length} appointment${arrivals.length===1?'':'s'} to check in`:''} &mdash; seniors and PWDs, then scheduled visits by time, then walk-ins</div></div><button type="button" class="queue-sound-toggle" onclick="window.UniServeQueueAlerts?.toggle()" aria-pressed="${!!window.UniServeQueueAlerts?.enabled}" aria-label="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}" title="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="queue-sound-waves" d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/><path class="queue-sound-muted" d="m16 9 5 6m0-6-5 6"/></svg></button></div>
+        <div class="card-head"><div><h3>Waiting</h3><div class="desc">${waiting.length} in line${arrivals.length?` &middot; ${arrivals.length} appointment${arrivals.length===1?'':'s'} today not checked in`:''} &mdash; seniors and PWDs, then scheduled visits by time, then walk-ins</div></div><button type="button" class="queue-sound-toggle" onclick="window.UniServeQueueAlerts?.toggle()" aria-pressed="${!!window.UniServeQueueAlerts?.enabled}" aria-label="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}" title="Queue sound: ${window.UniServeQueueAlerts?.enabled?'on':'off'}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="queue-sound-waves" d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/><path class="queue-sound-muted" d="m16 9 5 6m0-6-5 6"/></svg></button></div>
         <div class="table-wrap"><table><thead><tr><th>#</th><th>Ticket</th><th>Visitor</th><th>Service</th><th>Requirements</th><th>Entry</th><th class="appointment-action-heading">Actions</th></tr></thead>
           <tbody>${arrivals.map(queueArrivalRowHtml).join('')}${waiting.length ? waiting.map((q, i) => `<tr><td class="row-num">${i + 1}</td>
             <td class="mono">${escapeHtml(queueRef(q))}${q.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${q.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${UniServeUX.previousDay(q) ? ' <span class="pill pill-warn">Previous day</span>' : ''}${q.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}${q.number ? `<div class="muted" style="font-size:.68rem;">${escapeHtml(q.visitId || '')}</div>` : ''}</td>
@@ -1175,21 +1175,21 @@ async function renderQueueDashboard(background=false) {
   if(background)window.scrollTo(scrollX,scrollY);
   startAdminQueuePolling();
 }
-// Today's booked appointments whose check-in window has opened (30 minutes before their time) and who are
-// not yet checked in. They show at the top of the Waiting table so staff can check them in from the queue.
+// All of today's booked appointments not yet checked in, in time order. They show at the top of the Waiting
+// table so staff see who is expected; checking in before the 30-minute window asks for an override reason.
 function queueArrivals(db) {
-  const now=Date.now();
-  return (db.appointments||[]).filter(r=>r.shared&&!r.restricted&&r.status==='Booked'&&r.date===today()&&r.time&&!UniServeUX.conflict(r)&&now>=new Date(r.date+'T'+r.time+':00+08:00').getTime()-30*60000)
+  return (db.appointments||[]).filter(r=>r.shared&&!r.restricted&&r.status==='Booked'&&r.date===today()&&r.time&&!UniServeUX.conflict(r))
     .sort((a,b)=>String(a.time).localeCompare(String(b.time)));
 }
 function queueArrivalRowHtml(r) {
-  const late=Date.now()>=new Date(r.date+'T'+r.time+':00+08:00').getTime()+(r.arrivalPolicy?.lateMinutes||60)*60000;
+  const at=new Date(r.date+'T'+r.time+':00+08:00').getTime(),now=Date.now();
+  const late=now>=at+(r.arrivalPolicy?.lateMinutes||60)*60000,upcoming=now<at-30*60000;
   return `<tr class="queue-arrival-row"><td class="row-num">&mdash;</td>
     <td class="mono">${escapeHtml(r.queueNumber||r.visitId||'—')}${r.queueNumber&&r.visitId?`<div class="muted" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>`:''}</td>
     <td>${escapeHtml(r.name||'—')}<div class="muted" style="font-size:.72rem;">Appointment at ${escapeHtml(UniServeUX.timeLabel(r.time))}</div></td>
     <td>${escapeHtml(r.service||'')}</td>
     <td><span class="muted">&mdash;</span></td>
-    <td><span class="pill ${late?'pill-danger':'pill-warn'}">${late?'Late, not checked in':'Not checked in'}</span></td>
+    <td><span class="pill ${late?'pill-danger':upcoming?'pill-info':'pill-warn'}">${late?'Late, not checked in':upcoming?'Later today':'Not checked in'}</span></td>
     <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="btn btn-primary btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="adminCheckInAppointment(this.dataset.appointmentId)">Check in</button></td>
   </tr>`;
 }

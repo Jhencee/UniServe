@@ -3,7 +3,7 @@ const {prepareContext,appHelpers}=require('./support/ux.cjs');
 const source=fs.readFileSync(path.resolve(__dirname,'../../../Admin/admin.js'),'utf8');
 const manila=ms=>new Date(ms+8*3600000).toISOString();
 
-test('booked appointments appear in the queue Waiting table once their check-in window opens',async()=>{
+test('all of today\'s booked appointments appear in the queue Waiting table, later ones tagged',async()=>{
  const now=Date.now(),day=manila(now).slice(0,10),hm=ms=>manila(ms).slice(11,16);
  const appts=[
   {id:'due',shared:true,status:'Booked',date:day,time:hm(now+10*60000),name:'Due Visitor',service:'Good Moral',queueNumber:'A-001',visitId:'VIS-1'},
@@ -15,8 +15,18 @@ test('booked appointments appear in the queue Waiting table once their check-in 
  const c={window:{},sharedQueueLoading:false,loadSharedQueue:async()=>{},state_view:'queue',document:{querySelector:()=>null,getElementById:()=>el},loadDB:()=>({queues:[],appointments:appts}),queueStats:()=>({waiting:0,serving:0}),myQueueEntries:()=>[],waitingQueueSorted:()=>[],currentUser:{id:'one',fullName:'Admin One'},UniServeUX:{previousDay:()=>false,conflict:()=>false,timeLabel:t=>t},escapeHtml:String,fmtMinutes:()=>'',fmtCompactMinutes:()=>'',icon:()=>'',renderMyQueueCard:()=>'',queueRef:q=>q.id,serviceQueueLabel:()=>'',entryMethodLabel:()=>'',startAdminQueuePolling(){},today:()=>day,SharedAppointments:{request:async()=>[],cache(){}}};
  vm.createContext(prepareContext(c));vm.runInContext(appHelpers("Admin/admin.js",["visitorCategoryLabel","guestClassLabel"]),c);vm.runInContext(source.slice(source.indexOf('async function renderQueueDashboard('),source.indexOf('function renderMyQueueCard(')),c);
  await c.renderQueueDashboard();
- assert.match(el.innerHTML,/1 appointment to check in/);
+ assert.match(el.innerHTML,/2 appointments today not checked in/);
  assert.match(el.innerHTML,/<tr class="queue-arrival-row">[\s\S]*A-001[\s\S]*Due Visitor[\s\S]*Not checked in[\s\S]*onclick="adminCheckInAppointment\(this\.dataset\.appointmentId\)">Check in<\/button>/);
- assert.doesNotMatch(el.innerHTML,/Later Visitor|Already In|Hidden/);
+ assert.match(el.innerHTML,/Due Visitor[\s\S]*Later Visitor[\s\S]*Later today/);
+ assert.doesNotMatch(el.innerHTML,/Already In|Hidden/);
  assert.doesNotMatch(el.innerHTML,/Queue is empty/);
+});
+
+test('queue display lists today\'s appointments by number and time only',()=>{
+ const landing=fs.readFileSync(path.resolve(__dirname,'../../../Landing/landing.js'),'utf8');
+ const c={window:{UniServePublicAppointments:[{number:'A-002',visitId:'VIS-2',time:'14:30'},{number:null,visitId:'VIS-3',time:'09:00'}]},escapeHtml:String};
+ vm.createContext(c);vm.runInContext(landing.slice(landing.indexOf('function pdAppointmentsHtml('),landing.indexOf('function renderOfficeStatus(')),c);
+ const html=c.pdAppointmentsHtml();
+ assert.match(html,/Today's appointments[\s\S]*A-002[\s\S]*2:30 PM[\s\S]*is-id">VIS-3[\s\S]*9:00 AM/);
+ c.window.UniServePublicAppointments=[];assert.equal(c.pdAppointmentsHtml(),'');
 });
