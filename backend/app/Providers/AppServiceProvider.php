@@ -11,7 +11,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Reset for every request and queue job.
+        $this->app->scoped(\App\Support\ServiceCatalog::class);
     }
 
     /**
@@ -19,6 +20,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Each request reads service settings afresh, also where one application instance serves several requests.
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, fn () => \App\Support\ServiceCatalog::flush());
         \Illuminate\Support\Facades\Queue::looping(function(){
             try { \Illuminate\Support\Facades\Cache::put('system:worker-heartbeat',now()->toIso8601String(),600); }
             catch (\Throwable $e) { report($e); }

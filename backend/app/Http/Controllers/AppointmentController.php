@@ -152,7 +152,7 @@ class AppointmentController extends Controller {
   $changes=[];
   foreach(['label'=>'Name','desc'=>'Description','announcement'=>'Announcement','icon'=>'Icon'] as $field=>$label)if(($old[$field]??'')!==($d[$field]??''))$changes[]=['field'=>$label,'from'=>$field==='label'?($old[$field]??''):'','to'=>$field==='label'?($d[$field]??''):'Updated'];
   foreach(['requirements'=>'Requirements','walkinRequirements'=>'Walk-in requirements','appointmentRequirements'=>'Appointment requirements','walkinOptionalRequirements'=>'Walk-in supporting documents (optional)','appointmentOptionalRequirements'=>'Appointment supporting documents (optional)','templates'=>'Blank forms','examples'=>'Filled-out examples'] as $field=>$label)if(($old[$field]??[])!==($d[$field]??[]))$changes[]=['field'=>$label,'from'=>count($old[$field]??[]).' items','to'=>count($d[$field]??[]).' items; updated'];
-  DB::table('service_catalog')->updateOrInsert(['key'=>$key],['label'=>$d['label'],'payload'=>json_encode($d+['key'=>$key])]);SystemAudit::record($u,'Settings','Saved service '.$d['label'],$key,$changes);
+  DB::table('service_catalog')->updateOrInsert(['key'=>$key],['label'=>$d['label'],'payload'=>json_encode($d+['key'=>$key])]);\App\Support\ServiceCatalog::flush();SystemAudit::record($u,'Settings','Saved service '.$d['label'],$key,$changes);
   if($before!==$d['confidential']){
    if($d['confidential'])foreach(DB::table('shared_transactions')->get() as $row){$t=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload),true);if(($t['service']??'')===$key)DB::table('confidential_cases')->insertOrIgnore(['id'=>$t['id'],'code'=>$t['code']??$t['id'],'created_at'=>now(),'updated_at'=>now()]);}
    if(!$d['confidential']&&\App\Support\ConfidentialFileAccess::ready()){
@@ -166,7 +166,7 @@ class AppointmentController extends Controller {
 });return response()->json(['saved'=>true]);
  }
  public function deleteService(Request $r,string $key) {
-  $u=StaffAuth::user($r,'ADMIN');abort_if(\App\Support\ServicePrivacy::confidential($key),409,'This confidential service cannot be deleted by an Admin.');abort_if(DB::table('shared_appointments')->where('service_key',$key)->whereIn('status',['Requested','Booked','Checked-in'])->exists(),409,'This service has active appointments.');DB::table('service_catalog')->where('key',$key)->delete();SystemAudit::record($u,'Settings','Removed service',$key);return response()->json(['saved'=>true]);
+  $u=StaffAuth::user($r,'ADMIN');abort_if(\App\Support\ServicePrivacy::confidential($key),409,'This confidential service cannot be deleted by an Admin.');abort_if(DB::table('shared_appointments')->where('service_key',$key)->whereIn('status',['Requested','Booked','Checked-in'])->exists(),409,'This service has active appointments.');DB::table('service_catalog')->where('key',$key)->delete();\App\Support\ServiceCatalog::flush();SystemAudit::record($u,'Settings','Removed service',$key);return response()->json(['saved'=>true]);
  }
  public function index(Request $r) {
   $u=StaffAuth::user($r,'ADMIN');\App\Support\QueueDayClosure::run();

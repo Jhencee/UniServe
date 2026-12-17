@@ -995,9 +995,10 @@ class PersonnelAssignmentController extends Controller {
   $rows=[];$assignments=DB::table('personnel_assignments')->get()->keyBy('id');
   // An Admin keeps seeing a transaction they forwarded to, or that was taken over by, the Super Admin.
   $visible=fn(array $s)=>$this->allowed($u,$s)||$this->handedOverBy($u,$assignments->get($s['key']));
-  foreach(DB::table('shared_appointments')->get(['id']) as $row){$s=$this->subject('appointment',$row->id);if($visible($s))$rows[$s['key']]=$s;}
-  foreach(DB::table('queues')->whereNotNull('portal_payload')->get(['id']) as $row){$s=$this->subject('queue',$row->id);if(empty($s['queue']['pickupTransactionId'])&&$visible($s))$rows[$s['key']]=$s;}
-  foreach(DB::table('shared_transactions')->get(['id']) as $row){$s=$this->subject('transaction',$row->id);if($visible($s))$rows[$s['key']]=$s;}
+  // Pass the loaded rows to subject() so it does not re-read every record one at a time.
+  foreach(DB::table('shared_appointments')->get() as $row){$s=$this->subject('appointment',$row->id,false,$row);if($visible($s))$rows[$s['key']]=$s;}
+  foreach(DB::table('queues')->whereNotNull('portal_payload')->get() as $row){$s=$this->subject('queue',$row->id,false,$row);if(empty($s['queue']['pickupTransactionId'])&&$visible($s))$rows[$s['key']]=$s;}
+  foreach(DB::table('shared_transactions')->get() as $row){$s=$this->subject('transaction',$row->id,false,$row);if($visible($s))$rows[$s['key']]=$s;}
   $items=[];foreach($rows as $key=>$s){$entry=$this->present($s,$assignments->get($key));$items[]=$entry;}
   $staff=$u->role==='SUPER_ADMIN'?DB::table('staff_users')->where('role','ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name','confidential_access']):[];
   $heads=DB::table('staff_users')->where('role','SUPER_ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name']);

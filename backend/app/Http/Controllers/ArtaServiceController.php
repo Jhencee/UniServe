@@ -173,7 +173,7 @@ class ArtaServiceController extends Controller {
    foreach($data as $field=>$value)if(($old[$field]??null)!==$value)$changes[]=['field'=>$labels[$field]??$field,'from'=>is_array($old[$field]??null)?json_encode($old[$field]):(string)($old[$field]??''),'to'=>is_array($value)?json_encode($value):(string)$value];
    if(!$changes)return;
    $payload['arta']=array_merge($old,$data);
-   DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);
+   DB::table('service_catalog')->where('key',$key)->update(['payload'=>json_encode($payload)]);\App\Support\ServiceCatalog::flush();
    SystemAudit::record($user,'Settings',$hasStandards?'Updated Citizen’s Charter service standards':'Updated ARTA service configuration',$key,$changes);
   });
   $comparison=$hasStandards&&$verificationRequested?\App\Support\ArtaReadiness::statutoryLimitStatus($data['classification'],$data['processingDuration']??null):null;
