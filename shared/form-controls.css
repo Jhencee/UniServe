@@ -158,3 +158,6 @@ html:not([data-theme="dark"]) { --warn:#8a5a0b; --info:#4b5563; }
 body #activeModal .checkbox-row { display:flex; align-items:flex-start; gap:8px; margin:4px 0 0; cursor:pointer; color:var(--text); font-size:.8rem; font-weight:400; line-height:1.5; }
 body #activeModal .checkbox-row > input[type="checkbox"] { flex:0 0 16px; width:16px; height:16px; min-height:0; margin:2px 0 0; padding:0; accent-color:var(--accent); }
 body #activeModal .checkbox-row > span { flex:1 1 auto; min-width:0; }
+
+/* Dialog field errors: red and smaller than body text, matching the visitor portal (visibility is left to each page). */
+#activeModal .field-error:not(:empty) { margin: 6px 0 0; color: var(--danger, #c62828); font-size: .76rem; font-weight: 500; line-height: 1.4; }
