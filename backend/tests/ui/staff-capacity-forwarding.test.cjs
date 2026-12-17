@@ -4,39 +4,47 @@ const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 
 function capacityContext(responses){
  const elements=new Map(),requests=[],toasts=[];let modal=null;
- const el=(id,value='')=>{const listeners={};const node={id,value,disabled:false,textContent:'',title:'',isConnected:true,listeners,attrs:{},classList:{set:new Set(),toggle(c,on){on?this.set.add(c):this.set.delete(c);},contains(c){return this.set.has(c);}},
+ const el=(id,value='')=>{const listeners={};const node={id,value,checked:false,disabled:false,textContent:'',isConnected:true,listeners,attrs:{},classList:{set:new Set(),toggle(c,on){on?this.set.add(c):this.set.delete(c);},contains(c){return this.set.has(c);}},
   setAttribute(k,v){this.attrs[k]=v;},addEventListener(type,fn){listeners[type]=fn;},querySelector:()=>node.errorNode||(node.errorNode={textContent:''})};elements.set(id,node);return node;};
  const c={escapeHtml:String,toast:(m,t)=>toasts.push([m,t]),closeModal:()=>{modal=null;},CustomEvent:class{constructor(n){this.type=n;}},
-  openModal:(title,body,buttons)=>{modal={title,body,buttons};const limits=(/id="capacityWalkIn"[^>]*value="([^"]*)"/.exec(body)||[])[1]||'',appt=(/id="capacityAppointment"[^>]*value="([^"]*)"/.exec(body)||[])[1]||'';
-   el('capacityWalkIn',limits);el('capacityAppointment',appt);el('fwCapacityWalkIn');el('fwCapacityAppointment');el('capacityDate');el('capacitySummary');el('modalBtn1');},
-  document:{getElementById:id=>elements.get(id)},
+  openModal:(title,body,buttons)=>{modal={title,body,buttons};elements.clear();
+   for(const [,id,attrs] of body.matchAll(/<(?:input|select|button|div)\b[^>]*\bid="([^"]+)"([^>]*)>/g)){const value=(/value="([^"]*)"/.exec(attrs)||[])[1]||'';const node=el(id,value);node.checked=/\bchecked\b/.test(attrs);}},
+  document:{getElementById:id=>elements.get(id),querySelector:()=>null},
   UniServeUX:{request:async(p,m='GET',body)=>{requests.push([p,m,body]);const r=responses.shift();if(r instanceof Error)throw r;return r;}}};
  c.window=c;c.dispatchEvent=()=>{};vm.createContext(c);vm.runInContext(read('shared/daily-capacity.js'),c);
  return {c,elements,requests,toasts,get modal(){return modal;}};
 }
-const summary={limits:{walkIn:40,appointment:null},walkIn:{limit:40,registered:38,remaining:2,full:false,day:'2026-12-14'},appointment:{limit:null,booked:3,remaining:null,full:false,date:'2026-12-14'},revision:7};
+const walkIn={configured:true,officeOpenDay:true,registered:38,limit:40,remaining:2,calculated:48,override:40,overrideSource:'every',mode:'manual',counters:2,countersSource:'default',openMinutes:480,serviceMinutes:20,full:false};
+const appointment={configured:true,slots:16,booked:3,limit:16,remaining:13,calculated:16,override:null,mode:'automatic',slotMinutes:30,perSlot:1,full:false};
+const summary={date:'2026-12-14',today:'2026-12-14',revision:7,canConfigure:false,limits:{walkIn:40,appointment:null},config:{appointmentBookingPaused:false,walkInCounters:2},day:{revision:3},details:{walkIn,appointment}};
 
-test('capacity dialog shows totals, registered visitors and remaining places for both limits',async()=>{
+test('capacity dialog shows registered, booked and remaining places for walk-ins and appointments',async()=>{
  const t=capacityContext([summary]);await t.c.DailyCapacityUI.open();
  assert.equal(t.modal.title,'Daily intake capacity');
- assert.match(t.modal.body,/38 registered/);assert.match(t.modal.body,/Limit: 40 &middot; Remaining: 2/);
- assert.match(t.modal.body,/3 booked/);assert.match(t.modal.body,/Limit: No daily limit &middot; Remaining: Unlimited/);
- const full=t.c.DailyCapacityUI.summaryHtml({walkIn:{limit:5,registered:5,remaining:0,full:true},appointment:{limit:2,booked:2,remaining:0,full:true,date:'2026-12-15'}});
- assert.match(full,/new walk-ins are blocked/);assert.match(full,/closed to new requests/);
+ assert.match(t.modal.body,/<h4>Walk-ins<\/h4><span class="capacity-state">Accepting<\/span>[\s\S]*<strong>2<\/strong><span>of 40 places left[\s\S]*Registered<\/span><strong>38/);
+ assert.match(t.modal.body,/<h4>Appointments<\/h4>[\s\S]*<strong>13<\/strong><span>of 16 slots left[\s\S]*Booked<\/span><strong>3/);
+ assert.match(t.modal.body,/Standing manual limit \(every day\): walk-ins 40/);
+ const full=t.c.DailyCapacityUI.summaryHtml({date:'2026-12-15',details:{walkIn:{...walkIn,remaining:0,full:true},appointment:{configured:false,missing:['Appointment slot minutes']}}});
+ assert.match(full,/capacity-card is-full[\s\S]*>Full</);assert.match(full,/Not configured[\s\S]*Missing: Appointment slot minutes/);
 });
 
-test('capacity limits are validated inline and Save stays disabled until a valid change',async()=>{
- const t=capacityContext([summary,{...summary,revision:8}]);await t.c.DailyCapacityUI.open();
- const save=t.elements.get('modalBtn1'),walk=t.elements.get('capacityWalkIn'),appt=t.elements.get('capacityAppointment');
- assert.equal(save.disabled,true,'unchanged values cannot be saved');
- // The shared modal drops a plain "Close" button (it has its own close icon), which would renumber Save away from modalBtn1.
- assert.ok(!/^close$/i.test(String(t.modal.buttons[0].label).trim()),'the dismiss button keeps Save at modalBtn1');assert.equal(t.modal.buttons[1].label,'Save limits');
- walk.value='0';walk.listeners.input();assert.equal(save.disabled,true);assert.match(t.elements.get('fwCapacityWalkIn').errorNode.textContent,/from 1 to 5000/);
- walk.value='2.5';walk.listeners.input();assert.match(t.elements.get('fwCapacityWalkIn').errorNode.textContent,/whole number/);
- walk.value='60';appt.value='25';walk.listeners.input();assert.equal(save.disabled,false);assert.equal(t.elements.get('fwCapacityWalkIn').errorNode.textContent,'');
+test('date capacity settings are validated inline and saved for the selected date',async()=>{
+ const t=capacityContext([summary,{saved:true},{...summary,revision:8}]);await t.c.DailyCapacityUI.open();
+ assert.deepEqual(JSON.parse(JSON.stringify(t.modal.buttons.map(b=>b.label))),['Cancel','Save date settings']);
+ const walk=t.elements.get('capacityWalkIn'),appt=t.elements.get('capacityAppointment');
+ walk.value='0';walk.listeners.input();assert.match(t.elements.get('fw_capacityWalkIn').errorNode.textContent,/from 1 to 5000/);
+ await t.modal.buttons[1].action();assert.equal(t.requests.length,1,'an invalid value is not saved');
+ walk.value='2.5';walk.listeners.input();assert.match(t.elements.get('fw_capacityWalkIn').errorNode.textContent,/whole number/);
+ walk.value='30';appt.value='';walk.listeners.input();assert.equal(t.elements.get('fw_capacityWalkIn').errorNode.textContent,'');
+ t.elements.get('capacityPauseAppointment').checked=true;
  await t.modal.buttons[1].action();
- assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1])),['/capacity-limits','PUT',{walkInDailyLimit:60,appointmentDailyLimit:25,revision:7}]);
- assert.deepEqual(t.toasts.at(-1),['Daily intake capacity updated.','ok']);
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1])),['/capacity-day','PUT',{date:'2026-12-14',revision:3,walkInCounters:null,walkInLimit:30,appointmentLimit:null,walkInPaused:false,appointmentPaused:true}]);
+ assert.deepEqual(t.toasts.at(-1),['Capacity settings for this date saved.','ok']);
+});
+
+test('past dates are view only',async()=>{
+ const t=capacityContext([{...summary,date:'2026-12-10'}]);await t.c.DailyCapacityUI.open();
+ assert.deepEqual(JSON.parse(JSON.stringify(t.modal.buttons.map(b=>b.label))),['Done']);assert.match(t.modal.body,/<fieldset class="capacity-day" disabled>/);
 });
 
 test('a blank limit means no daily limit',()=>{

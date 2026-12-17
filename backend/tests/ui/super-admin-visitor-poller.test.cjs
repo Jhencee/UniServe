@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const source=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8');
+// Normalized: a Windows checkout (core.autocrlf) has CRLF line endings, and the markers below use LF.
+const source=fs.readFileSync(path.resolve(__dirname,'../../../shared/appointment-api.js'),'utf8').replace(/\r\n/g,'\n');
 
 // The portal-specific block: Admin branch, then the visitor-only branch.
 const start=source.indexOf("  if(document.body?.dataset.portal==='admin') {");
