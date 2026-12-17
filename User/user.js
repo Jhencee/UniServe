@@ -1410,10 +1410,8 @@ function processingDeadlineHtml(record) {
   if(!timing)return '';
   const rows=[];
   if(timing?.status==='calculated'&&timing.deadline){
-    const operational=timing.deadlineBasis==='office_operational_policy';
     const label=timing.extended?'Updated processing status':'Processing status';
     rows.push(`<p class="processing-deadline"><strong>${label}:</strong> ${escapeHtml(String(fmtDateTime(timing.deadline)).replace(/&middot;/g,' '+String.fromCharCode(183)+' '))}</p>`);
-    if(operational)rows.push('<p class="field-hint">Calculated from the office working calendar for operational monitoring; this is not an official ARTA interpretation or statutory compliance decision.</p>');
   } else {
     const reasons={not_started:'Waiting for document checking. Processing starts once the office confirms that all required documents and payments have been submitted.',under_review:'The office is verifying the processing timeline.',ended:'Not applicable. This request is no longer being processed.',not_available:'Not available for this service yet. Contact the office for timing information.'};
     rows.push(`<p class="processing-deadline"><strong>Processing status:</strong> ${escapeHtml(reasons[timing.unavailableReason]||reasons.not_available)}</p>`);
