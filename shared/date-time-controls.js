@@ -92,15 +92,26 @@
     // Mirrors the Schedule Appointment calendar toolbar; year buttons support historical dates.
     return `<div class="ux-date-picker-calendar"><div class="ux-date-picker-month">${chevron('m11 17-5-5 5-5M18 17l-5-5 5-5', 'Previous year', 'moveYear(-1)')}${chevron('m15 18-6-6 6-6', 'Previous month', 'moveMonth(-1)')}<strong aria-live="polite">${esc(first.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' }))}</strong>${chevron('m9 18 6-6-6-6', 'Next month', 'moveMonth(1)')}${chevron('m13 17 5-5-5-5M6 17l5-5-5-5', 'Next year', 'moveYear(1)')}</div><div class="ux-date-picker-grid">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => `<span class="ux-date-picker-weekday" aria-hidden="true">${day}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(first.getDay())}${days}</div></div>`;
   }
+  const to24 = (hour, period) => (Number(hour) % 12) + (period === 'PM' ? 12 : 0);
+  const hhmm = (hour24, minute) => `${String(hour24).padStart(2, '0')}:${minute}`;
   function timeControls(state) {
     const current = String(state.time || '').match(/^(\d{2}):(\d{2})$/);
     const hour24 = current ? Number(current[1]) : null;
-    const hour = hour24 === null ? '' : String(hour24 % 12 || 12);
-    const minute = current ? current[2] : '';
-    const period = hour24 === null ? '' : hour24 >= 12 ? 'PM' : 'AM';
+    // A partly chosen time (draft) survives repaints, so earlier choices are kept while the lists narrow.
+    const draft = state.draft || {};
+    const hour = draft.hour ?? (hour24 === null ? '' : String(hour24 % 12 || 12));
+    const minute = draft.minute ?? (current ? current[2] : '');
+    const period = draft.period ?? (hour24 === null ? '' : hour24 >= 12 ? 'PM' : 'AM');
+    // For a time field with min/max, times outside the bounds are listed but cannot be chosen.
+    const { min, max } = state.kind === 'time' ? bounds(state) : { min: '', max: '' };
+    const lo = boundValue(min, 'time'), hi = boundValue(max, 'time');
+    const outside = value => (lo && value < lo) || (hi && value > hi);
+    const periodDisabled = p => !!(lo || hi) && Array.from({ length: 12 }, (_, i) => hhmm(to24(i + 1, p), '00')).every((start, i) => outside(start) && outside(hhmm(to24(i + 1, p), '59')));
+    const hourDisabled = h => !!(lo || hi) && !!period && outside(hhmm(to24(h, period), '00')) && outside(hhmm(to24(h, period), '59'));
+    const minuteDisabled = m => !!(lo || hi) && !!hour && !!period && outside(hhmm(to24(hour, period), m));
     const prefix = `uxTime${state.id}`;
-    const options = (items, selected, placeholder) => `<option value="">${placeholder}</option>${items.map(value => `<option value="${value}" ${value === selected ? 'selected' : ''}>${value}</option>`).join('')}`;
-    return `<div class="ux-date-picker-time">${state.kind === 'time' ? '' : '<span class="ux-date-picker-time-label">Time</span>'}<div class="ux-date-picker-time-fields"><select id="${prefix}Hour" aria-label="Hour">${options(Array.from({ length: 12 }, (_, i) => String(i + 1)), hour, 'Hour')}</select><span aria-hidden="true">:</span><select id="${prefix}Minute" aria-label="Minute">${options(Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')), minute, 'Minute')}</select><select id="${prefix}Period" aria-label="AM or PM">${options(['AM', 'PM'], period, 'AM/PM')}</select></div></div>`;
+    const options = (items, selected, placeholder, disabled = () => false) => `<option value="">${placeholder}</option>${items.map(value => `<option value="${value}" ${value === selected ? 'selected' : ''} ${disabled(value) ? 'disabled' : ''}>${value}</option>`).join('')}`;
+    return `<div class="ux-date-picker-time">${state.kind === 'time' ? '' : '<span class="ux-date-picker-time-label">Time</span>'}<div class="ux-date-picker-time-fields"><select id="${prefix}Hour" aria-label="Hour">${options(Array.from({ length: 12 }, (_, i) => String(i + 1)), hour, 'Hour', hourDisabled)}</select><span aria-hidden="true">:</span><select id="${prefix}Minute" aria-label="Minute">${options(Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')), minute, 'Minute', minuteDisabled)}</select><select id="${prefix}Period" aria-label="AM or PM">${options(['AM', 'PM'], period, 'AM/PM', periodDisabled)}</select></div></div>`;
   }
   function position(state) {
     const rect = state.button.getBoundingClientRect();
@@ -142,7 +153,13 @@
     state.popover.innerHTML = `${state.kind === 'time' ? '' : calendar(state)}${state.kind === 'date' ? '' : timeControls(state)}`;
     position(state);
     root.UniServeUX.enhanceSelects?.(state.popover);
-    state.popover.querySelectorAll('select').forEach(select => select.addEventListener('change', () => updateTime(state)));
+    state.popover.querySelectorAll('select').forEach(select => select.addEventListener('change', () => {
+      const prefix = `uxTime${state.id}`, read = part => document.getElementById(prefix + part)?.value ?? '';
+      state.draft = { hour: read('Hour'), minute: read('Minute'), period: read('Period') };
+      updateTime(state);
+      // With a minimum or maximum time, repaint so the hour and minute lists only offer allowed times.
+      if (active === state && state.kind === 'time' && (state.input.min || state.input.max)) paint(state, `#${select.id}`);
+    }));
     if (focusSelector) state.popover.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
   // Host the popover inside the surface that owns the field so existing
@@ -155,6 +172,7 @@
     close();
     state.date = getDate(input);
     state.time = getTime(input);
+    state.draft = null;
     state.month = (state.date || todayValue()).slice(0, 7);
     state.popover = document.createElement('div');
     state.popover.id = `uxDateTimePopover${state.id}`;
