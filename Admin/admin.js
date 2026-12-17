@@ -1190,7 +1190,7 @@ function queueArrivalRowHtml(r) {
     <td>${escapeHtml(r.service||'')}</td>
     <td><span class="muted">&mdash;</span></td>
     <td><span class="pill ${late?'pill-danger':upcoming?'pill-info':'pill-warn'}">${late?'Late, not checked in':upcoming?'Later today':'Not checked in'}</span></td>
-    <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="btn btn-primary btn-sm" data-appointment-id="${escapeHtml(r.id)}" onclick="adminCheckInAppointment(this.dataset.appointmentId)">Check in</button></td>
+    <td class="act-cell appointment-action-cell queue-arrival-actions"><button type="button" class="icon-btn kebab-btn" data-appointment-id="${escapeHtml(r.id)}" aria-label="Actions for ${escapeHtml(r.queueNumber||r.visitId||'appointment')}" title="Appointment actions" aria-haspopup="true" onclick="toggleKebab(event,'arrival_'+this.dataset.appointmentId)">${icon('dots',16)}</button><div class="kebab-menu" id="kebab_arrival_${escapeHtml(r.id)}" hidden><button type="button" class="kebab-item" data-appointment-id="${escapeHtml(r.id)}" onclick="closeKebabs();adminCheckInAppointment(this.dataset.appointmentId)">${icon('check',14)} Check in</button>${r.permissions?.editAppointment!==false?`<button type="button" class="kebab-item" data-appointment-id="${escapeHtml(r.id)}" onclick="closeKebabs();recordCanonicalReceipt('appointment',this.dataset.appointmentId)">${icon('log',14)} Receipt records</button>`:''}</div></td>
   </tr>`;
 }
 let queueAppointmentsFetchedAt=0;

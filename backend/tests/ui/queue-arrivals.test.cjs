@@ -16,7 +16,7 @@ test('all of today\'s booked appointments appear in the queue Waiting table, lat
  vm.createContext(prepareContext(c));vm.runInContext(appHelpers("Admin/admin.js",["visitorCategoryLabel","guestClassLabel"]),c);vm.runInContext(source.slice(source.indexOf('async function renderQueueDashboard('),source.indexOf('function renderMyQueueCard(')),c);
  await c.renderQueueDashboard();
  assert.match(el.innerHTML,/2 appointments today not checked in/);
- assert.match(el.innerHTML,/<tr class="queue-arrival-row">[\s\S]*A-001[\s\S]*Due Visitor[\s\S]*Not checked in[\s\S]*onclick="adminCheckInAppointment\(this\.dataset\.appointmentId\)">Check in<\/button>/);
+ assert.match(el.innerHTML,/<tr class="queue-arrival-row">[\s\S]*A-001[\s\S]*Due Visitor[\s\S]*Not checked in[\s\S]*toggleKebab\(event,'arrival_'\+this\.dataset\.appointmentId\)[\s\S]*id="kebab_arrival_due" hidden>[\s\S]*adminCheckInAppointment\(this\.dataset\.appointmentId\)">[\s\S]*Check in<\/button>[\s\S]*recordCanonicalReceipt\('appointment',this\.dataset\.appointmentId\)">[\s\S]*Receipt records<\/button>/);
  assert.match(el.innerHTML,/Due Visitor[\s\S]*Later Visitor[\s\S]*Later today/);
  assert.doesNotMatch(el.innerHTML,/Already In|Hidden/);
  assert.doesNotMatch(el.innerHTML,/Queue is empty/);
