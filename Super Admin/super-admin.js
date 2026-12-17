@@ -679,7 +679,7 @@ function systemReportModel(db){
   add('Period summary',['Measure','Total'],[['Audit events',entries.length],['Sign-ins',entries.filter(e=>/^(logged in|signed in)\b/i.test(auditActionLabel(e.action))).length],['Account changes',count('Accounts')],['Access events',count('Confidential')],['Configuration changes',count('Settings')]]);
   add('Activity by category',['Category','Events'],AUDIT_CATEGORIES.map(c=>[c,count(c)]).filter(row=>row[1]));
   const daily=new Map();for(const e of entries){const key=reportDateKey(e.ts);daily.set(key,(daily.get(key)||0)+1);}
-  add('Daily activity trend',['Date','Events'],[...daily].sort((a,b)=>a[0].localeCompare(b[0])),'Counts represent recorded system activity, not completed visits.');
+  add('Daily activity trend',['Date','Events'],[...daily].sort((a,b)=>b[0].localeCompare(a[0])),'Counts represent recorded system activity, not completed visits.');
  }else if(systemReportType==='accounts'){
   add('Account snapshot',['Measure','Total'],[['Accounts',users.length],['Active',users.filter(u=>u.active).length],['Disabled',users.filter(u=>!u.active).length]],'Current accounts at generation time; date filters apply to activity summaries below.');
   add('Staff accounts',['Name','Role','Status','Access'],users.map(u=>[u.fullName,ROLES[u.role]?.label||u.role,u.active?'Active':'Disabled',u.role==='ADMIN'?(u.confidentialAccess?'Intake access':'No confidential access'):'System administration']));

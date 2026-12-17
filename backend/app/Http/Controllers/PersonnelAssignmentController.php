@@ -51,7 +51,8 @@ class PersonnelAssignmentController extends Controller {
  private function present(array $s,?object $assignment): array {
   $snapshot=$s['snapshot'];
   return ['key'=>$s['key'],'kind'=>$s['kind'],'id'=>$s['id'],'reference'=>$s['reference'],'service'=>$s['service'],'serviceKey'=>$s['serviceKey'],'source'=>$s['source'],'status'=>$s['status'],'transactionStatus'=>$s['transactionStatus'],'artaSnapshot'=>is_array($snapshot)&&($snapshot['serviceKey']??null)===$s['serviceKey']?$snapshot:null,'assignedId'=>$assignment?->staff_id,'assignedName'=>$assignment?->staff_name,'revision'=>$assignment?->revision??0,'history'=>$assignment?json_decode($assignment->history,true):[],'confidential'=>ServicePrivacy::confidential($s['serviceKey']),'active'=>$this->operationallyActive($s),
-   'assignedRole'=>$assignment?->staff_id?($assignment->staff_role??'ADMIN'):null,'assignmentStatus'=>$assignment?->staff_id?($assignment->assignment_status??'Assigned'):'Unassigned'];
+   'assignedRole'=>$assignment?->staff_id?($assignment->staff_role??'ADMIN'):null,'assignmentStatus'=>$assignment?->staff_id?($assignment->assignment_status??'Assigned'):'Unassigned',
+   'createdAt'=>!empty($s['row']->created_at)?\Carbon\CarbonImmutable::parse($s['row']->created_at)->toIso8601String():null];
  }
  private function evidenceSubject(object $actor,string $kind,string $id,bool $lock=false,bool $trustedEvent=false): array {
   abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_payload') && \Illuminate\Support\Facades\Schema::hasColumn('personnel_assignments','receipt_evidence_revision'),503,'Receipt evidence storage is not available.');
@@ -1000,6 +1001,8 @@ class PersonnelAssignmentController extends Controller {
   $items=[];foreach($rows as $key=>$s){$entry=$this->present($s,$assignments->get($key));$items[]=$entry;}
   $staff=$u->role==='SUPER_ADMIN'?DB::table('staff_users')->where('role','ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name','confidential_access']):[];
   $heads=DB::table('staff_users')->where('role','SUPER_ADMIN')->where('is_active',true)->orderBy('full_name')->get(['id','full_name']);
+  // Newest first, like the other staff tables.
+  usort($items,fn($a,$b)=>strcmp((string)$b['createdAt'],(string)$a['createdAt'])?:strcmp($b['key'],$a['key']));
   return response()->json(['transactions'=>$items,'personnel'=>$staff,'superAdmins'=>$heads]);
  }
  /** Whether this Admin handed the transaction to the Super Admin (forwarded it, or held it when it was taken over). */

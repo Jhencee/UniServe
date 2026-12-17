@@ -99,3 +99,11 @@ it('limits assignment to operationally active transactions and keeps assignment 
  $this->postJson($url,['personnelId'=>'two','revision'=>1,'reason'=>'Workload reassigned'],$h)->assertOk()->assertJsonPath('transaction.active',true);
  expect(DB::table('system_audit')->where('action','Personnel reassigned')->count())->toBe(1);
 });
+it('lists personnel records newest first',function(){
+ foreach(['Qolder'=>now()->subDays(2),'Qnewer'=>now()->addMinute()] as $id=>$at){
+  $q=['id'=>$id,'visitId'=>'VIS-'.$id,'assignmentKey'=>'queue:'.$id,'serviceKey'=>'good_moral','serviceLabel'=>'Good Moral','source'=>'Walk-in','status'=>'Waiting','visitorType'=>'Student'];
+  DB::table('queues')->insert(['id'=>$id,'source'=>'Walk-in','status'=>'Waiting','portal_payload'=>QueueData::write($q),'created_at'=>$at,'updated_at'=>$at]);
+ }
+ $ids=collect($this->getJson('/api/personnel-assignments',assignHeaders('head'))->assertOk()->json('transactions'))->pluck('id')->all();
+ expect($ids)->toBe(['Qnewer','Qassignment','Qolder']);
+});

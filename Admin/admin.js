@@ -1508,7 +1508,7 @@ function renderApptTable() {
   const approvalSelectionEnabled=!!approvalDate&&apptFilter==='Requested';
   const selectAll=document.getElementById('selectAllAppointments');
   if(selectAll)selectAll.hidden=!approvalSelectionEnabled;
-  let rows = [...db.appointments].sort((a,b)=>apptFilter==='Requested'?(new Date(a.createdAt).getTime()||0)-(new Date(b.createdAt).getTime()||0):(new Date(b.createdAt).getTime()||0)-(new Date(a.createdAt).getTime()||0));
+  let rows = [...db.appointments].sort((a,b)=>(new Date(b.createdAt).getTime()||0)-(new Date(a.createdAt).getTime()||0));
   if (apptFilter !== 'all') rows = rows.filter(r => apptFilter === 'Needs rescheduling' ? !['Cancelled','Declined'].includes(r.status) && !!(UniServeUX.conflict(r)||r.rescheduleRequested||r.calendarReview) : apptFilter==='Rescheduled' ? UniServeUX.appointmentStatus(r)==='Rescheduled' : r.status === apptFilter);
   if (apptFilter === 'Requested' && approvalDate) rows = rows.filter(r => r.date === approvalDate);
   // Keep unresolved requests visible across dates; the date range narrows scheduled/history rows without hiding pending work.
@@ -1911,7 +1911,7 @@ function renderLogbookTable() {
 }
 async function downloadLogbook() {
   if (!reportOutputActive) return authorizedReportOutput({kind:'logbook',includeConf:false},downloadLogbook);
-  const db = loadDB(), sourceRows = logbookRows(db, true);
+  const db = loadDB(), sourceRows = logbookRows(db, false);
   const entries = sourceRows.map(r=>r.confidentialCaseId?{id:r.id,timeIn:r.timeIn,timeOut:r.timeOut,name:'Restricted record',type:'',restricted:true}:r);
   const total=entries.length,inside=entries.filter(r=>!r.timeOut).length,appts=entries.filter(r=>r.source==='Appointment').length;
   const rows=[
@@ -1932,7 +1932,7 @@ function printVisitorLog(includeConf=false) {
 }
 function printVisitorLogSnapshot(includeConf=false) {
   const auditDb=loadDB();logActivity(auditDb,currentUser,'Opened visitor log print report',{category:'Data'});saveDB(auditDb);
-  const db = loadDB(), sourceRows = logbookRows(db, true), rows=sourceRows.map(r=>r.confidentialCaseId&&!includeConf?{id:r.id,timeIn:r.timeIn,timeOut:r.timeOut,name:'Restricted record',type:'',restricted:true}:r);
+  const db = loadDB(), sourceRows = logbookRows(db, false), rows=sourceRows.map(r=>r.confidentialCaseId&&!includeConf?{id:r.id,timeIn:r.timeIn,timeOut:r.timeOut,name:'Restricted record',type:'',restricted:true}:r);
   const period = escapeHtml(rangeLabel(RANGES.log));
   printInjected(`${reportLetterhead()}
     <div class="report-title-block"><h2>Visitor Logbook Report</h2><div class="report-meta"><span>Period: ${period}</span><span>Generated: ${fmtDateTime(new Date())} by ${escapeHtml(currentUser.fullName)}</span></div></div>
@@ -2613,7 +2613,7 @@ function printTxnReport(serviceKey, which, includeConf) {
     askIncludeConf(n, inc => printTxnReport(serviceKey, which, inc), gated ? {id:'svc:'+serviceKey,code:title,service:serviceKey} : undefined); return;
   }
   if (!reportOutputActive) return authorizedReportOutput({kind:serviceKey?'service':'combined',serviceKey:serviceKey||null,includeConf:!!includeConf},()=>printTxnReport(serviceKey,which,includeConf));
-  const all = db.transactions.filter(t => (!serviceKey || t.service === serviceKey) && inRange(t.createdAt, range)).sort((a, b) => a.createdAt - b.createdAt);
+  const all = db.transactions.filter(t => (!serviceKey || t.service === serviceKey) && inRange(t.createdAt, range)).sort((a, b) => b.createdAt - a.createdAt);
   const listAll = !!includeConf, confCount = listAll ? 0 : all.filter(isConfidentialTxn).length, rows = listAll ? all : all.filter(t => !isConfidentialTxn(t)), total = all.length;
   const cg = '<colgroup>'+Array.from({length:13},()=>'<col>').join('')+'</colgroup>';
   printInjected(`${reportLetterhead()}
