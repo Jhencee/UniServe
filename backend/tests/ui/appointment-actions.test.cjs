@@ -18,7 +18,7 @@ test('cancelled appointments offer only details', () => {
   assert.doesNotMatch(html,/kebab-item|Follow-up tasks|Review requirements|Cancel appointment/);
 });
 test('requested and booked actions reflect scheduling and uploaded requirements', () => {
-  assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Follow-up tasks','Update service request','Review requirements','Review request','Decline','Email details']);
+  assert.deepEqual(labels('Requested', {attachments:[{}]}), ['View details','Review requirements','Review request','Decline','Email details']);
   assert.deepEqual(labels('Booked'), ['View details','Follow-up tasks','Update service request','View requirements','Check in','Reschedule','Email details','Cancel appointment']);
 });
 test('reviewed files show View requirements while a pending file still needs review', () => {
@@ -52,4 +52,9 @@ test('Check in is a row action only for a booked visit today during office hours
   for (const status of ['Requested','Checked-in','Completed','Cancelled']) assert.ok(!labels(status).includes('Check in'), status);
   context.OfficeCalendar.status = () => ({ open: false });
   try { assert.ok(!labels('Booked').includes('Check in')); } finally { context.OfficeCalendar.status = () => ({ open: true }); }
+});
+test('ended appointments offer no follow-up, service-request or scheduling actions they cannot use', () => {
+  for (const status of ['Declined','Expired']) assert.deepEqual(labels(status), ['View details','Email details'], status);
+  assert.deepEqual(labels('No-show'), ['View details','Reschedule','Email details','Cancel appointment']);
+  assert.deepEqual(labels('Unfinished'), ['View details','Follow-up tasks','Reschedule','Email details','Cancel appointment']);
 });
