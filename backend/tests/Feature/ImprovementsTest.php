@@ -187,3 +187,17 @@ it('allows scoped notification cancellation tokens but rejects forged tokens',fu
     $this->postJson('/api/notifications/cancel-token',['token'=>'forged'])->assertForbidden();
     $this->postJson('/api/notifications/cancel-token',['token'=>$token])->assertOk()->assertJsonPath('cancelled',2);
 });
+it('sends the verification code directly when the queue store rejects the job',function(){
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test','queue.default'=>'database','queue.connections.database.table'=>'missing_jobs_table']);
+ \Illuminate\Support\Facades\Cache::flush();$code=null;
+ Mail::shouldReceive('html')->once()->withArgs(function($body,$callback)use(&$code){preg_match('/>(\d{6})<\//',$body,$m);$code=$m[1];return true;})->andReturn(null);
+ $result=$this->postJson('/api/history/code',['email'=>'visitor@gmail.com'])->assertOk()->assertJsonPath('queued',false)->json();
+ $this->postJson('/api/history/verify',['challengeId'=>$result['challengeId'],'code'=>$code])->assertOk();
+});
+it('reports a send failure and allows a retry when neither the queue nor SMTP works',function(){
+ config(['mail.default'=>'smtp','mail.mailers.smtp.username'=>'test','mail.mailers.smtp.password'=>'test','queue.default'=>'database','queue.connections.database.table'=>'missing_jobs_table']);
+ \Illuminate\Support\Facades\Cache::flush();
+ Mail::shouldReceive('html')->once()->andThrow(new \RuntimeException('smtp down'));
+ $this->postJson('/api/history/code',['email'=>'visitor@gmail.com'])->assertStatus(503)->assertJsonPath('message','Could not send the code. Please try again later.');
+ expect(\Illuminate\Support\Facades\Cache::has('history-cooldown:'.hash('sha256','visitor@gmail.com')))->toBeFalse();
+});

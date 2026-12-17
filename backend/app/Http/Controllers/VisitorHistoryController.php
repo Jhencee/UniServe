@@ -32,7 +32,18 @@ class VisitorHistoryController extends Controller
         $previous=Cache::get('history-latest:'.$emailKey);if($previous&&$previous!==$id)Cache::forget('history-code:'.$previous);
         Cache::put('history-latest:'.$emailKey,$id,300);
         try { \App\Jobs\SendVerificationCode::dispatch($id,$email,$code); }
-        catch(\Throwable $e){Cache::forget('history-code:'.$id);Cache::forget($cooldown);return response()->json(['message'=>'Could not queue the code. Please try again later.'],503);}
+        catch(\Throwable $queueError){
+            // The queue store is unavailable: record why (exception type and code only, no addresses or payload),
+            // then send the code directly so visitors are not blocked by a queue outage.
+            \Illuminate\Support\Facades\Log::error('Verification code could not be queued; sending directly',['exception'=>get_class($queueError),'code'=>$queueError->getCode()]);
+            try { \App\Jobs\SendVerificationCode::dispatchSync($id,$email,$code); }
+            catch(\Throwable $sendError){
+                \Illuminate\Support\Facades\Log::error('Verification code direct send failed',['exception'=>get_class($sendError),'code'=>$sendError->getCode()]);
+                Cache::forget('history-code:'.$id);Cache::forget($cooldown);
+                return response()->json(['message'=>'Could not send the code. Please try again later.'],503);
+            }
+            return response()->json(['challengeId'=>$id,'expiresIn'=>300,'queued'=>false]);
+        }
         return response()->json(['challengeId'=>$id,'expiresIn'=>300,'queued'=>true]);
     }
     public function records(Request $request)

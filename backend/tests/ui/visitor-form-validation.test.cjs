@@ -175,3 +175,19 @@ test('Back/Forward restore and idle timeout discard unsubmitted details',()=>{
  assert.equal(storage.has('ossuniserve_visitor_token'),false);assert.match(fetched[0][0],/\/visitor\/logout$/);assert.equal(fetched[0][1].headers['X-Visitor-Token'],'tok');
  assert.equal(hub,1);assert.match(toasts[0],/inactive for 30 minutes/);
 });
+
+test('contact input keeps one +63 prefix when a full number is typed, pasted or autofilled',()=>{
+ const start=userSource.indexOf('function formatContactInput'),end=userSource.indexOf('const PH_CONTACT_RE');
+ const c=vm.createContext({});vm.runInContext(userSource.slice(start,end),c);
+ const run=value=>{const el={value,selectionStart:null,setSelectionRange(){}};c.formatContactInput(el);return el.value;};
+ for(const [input,expected] of [
+  ['+630917','+63 917'],
+  ['+6309171234567','+63 917 123 4567'],
+  ['+63+639171234567','+63 917 123 4567'],
+  ['+63+63 917 123 4567','+63 917 123 4567'],
+  ['+63639171234567','+63 917 123 4567'],
+  ['+639171234567','+63 917 123 4567'],
+  ['09171234567','+63 917 123 4567'],
+  ['+63','+63'],
+ ]) assert.equal(run(input),expected,input);
+});
