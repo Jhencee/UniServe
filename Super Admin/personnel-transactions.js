@@ -53,6 +53,9 @@ function renderPersonnelRows(){
   (timingFilter==='all'||((monitor?.state||'unavailable')===timingFilter&&!(['approaching','due_today','overdue'].includes(timingFilter)&&monitor?.current===false)))&&
   UniServeUX.matchesSearch([t.reference,t.service,t.assignedName],query)
  );
+ // Transactions forwarded to this Super Admin need action, so they come first; the stable sort keeps newest first within each group.
+ const forwardedToMe=t=>t.assignmentStatus==='Forwarded to Super Admin'&&t.assignedId===personnelSelfId();
+ rows.sort((a,b)=>Number(forwardedToMe(b.t))-Number(forwardedToMe(a.t)));
  const count=rows.length,pages=Math.max(1,Math.ceil(count/PERSONNEL_TXN_PAGE_SIZE));personnelTxnPage=Math.min(personnelTxnPage,pages);const start=(personnelTxnPage-1)*PERSONNEL_TXN_PAGE_SIZE,visible=rows.slice(start,start+PERSONNEL_TXN_PAGE_SIZE);
  const body=document.getElementById('assignmentRows');if(body)body.innerHTML=visible.map(({t,i,monitor:m})=>{
   const status=String(t.transactionStatus||'Not recorded'),statusClass=/complete/i.test(status)?'pill-ok':/declin|disapprov|cancel/i.test(status)?'pill-danger':/review|require/i.test(status)?'pill-info':/pending|progress|approved/i.test(status)?'pill-warn':'pill-info';
