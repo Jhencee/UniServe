@@ -144,3 +144,13 @@ it('tells staff the request submission time when a receipt time is too early',fu
   ->assertUnprocessable()->assertJsonPath('message','The receipt time cannot be earlier than when the request was submitted (Oct 12, 2026 · 10:00 AM). Enter that time or later.');
  $this->postJson($url,['kind'=>'payment','eventAt'=>'2026-10-12T10:00:00+08:00','evidence'=>'Official receipt number 11111','revision'=>0],$h)->assertOk();
 });
+
+it('accepts a receipt in the same minute the request was submitted, though the picker has no seconds',function(){
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:00:37','Asia/Manila'));
+ paymentTimingService(['Identity document'],['Identity document'],'required');$h=paymentTimingHeaders();
+ $q=$this->verifiedPostJson('/api/visits',paymentTimingWalkIn())->assertCreated()->json('queue');$url='/api/receipt-evidence/queue/'.$q['id'];
+ \Carbon\CarbonImmutable::setTestNow(\Carbon\CarbonImmutable::parse('2026-10-12 10:05','Asia/Manila'));
+ $this->postJson($url,['kind'=>'payment','eventAt'=>'2026-10-12T09:59:00+08:00','evidence'=>'Official receipt number 22222','revision'=>0],$h)->assertUnprocessable();
+ $this->postJson($url,['kind'=>'payment','eventAt'=>'2026-10-12T10:00:00+08:00','evidence'=>'Official receipt number 22222','revision'=>0],$h)->assertOk();
+ expect(manilaTime(collect(paymentTimingEvidence($q['assignmentKey'])['history'])->last()['eventAt']))->toBe('2026-10-12T10:00:37+08:00');
+});
