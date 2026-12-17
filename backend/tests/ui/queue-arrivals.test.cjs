@@ -30,3 +30,8 @@ test('queue display lists today\'s appointments by number and time only',()=>{
  assert.match(html,/Today's appointments[\s\S]*A-002[\s\S]*2:30 PM[\s\S]*is-id">VIS-3[\s\S]*9:00 AM/);
  c.window.UniServePublicAppointments=[];assert.equal(c.pdAppointmentsHtml(),'');
 });
+
+test('waiting queue rows offer Receipt records for shared visits, not pickups',()=>{
+ const row=source.slice(source.indexOf('waiting.map((q, i) =>'),source.indexOf("`<tr class=\"empty-row\"><td colspan=\"7\">Queue is empty."));
+ assert.match(row,/q\.shared&&!q\.pickupTransactionId\?`<button type="button" class="kebab-item" data-queue-id="\$\{escapeHtml\(q\.id\)\}" onclick="closeKebabs\(\);recordCanonicalReceipt\('queue',this\.dataset\.queueId\)">\$\{icon\('log',14\)\} Receipt records<\/button>`/);
+});
