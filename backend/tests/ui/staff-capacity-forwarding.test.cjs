@@ -53,7 +53,7 @@ test('a blank limit means no daily limit',()=>{
 
 test('Admin appointments page no longer shows the Check in today card',()=>{
  const source=read('Admin/admin.js'),start=source.indexOf('function renderAppointments(keep)'),end=source.indexOf('function arrivalVisitorHtml(');
- const page=source.slice(start,end);assert.doesNotMatch(page,/Check in today/);assert.doesNotMatch(page,/arrival-checkin/);assert.match(page,/DailyCapacityUI\.open\(\)/);
+ const page=source.slice(start,end);assert.doesNotMatch(page,/Check in today/);assert.doesNotMatch(page,/arrival-checkin/);assert.doesNotMatch(page,/DailyCapacityUI\.open\(\)/,'daily capacity is managed from the Queue page');
  assert.match(source,/label:'Check in',cls:'btn-primary',action:\(\)=>adminCheckInAppointment/,'check-in stays available from the appointment details');
 });
 
