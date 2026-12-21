@@ -28,14 +28,6 @@ php_serve(
         copy("backend/", "/app", ignore = [".env", ".env.*", "vendor", "node_modules", "storage/logs/*"]),
         # Anybuild 0.34 invokes the PHP installer through mise's retired ubi backend.
         # Rewrite only that PHP tool request to the supported GitHub release backend.
-        run("""mv /usr/local/bin/mise /usr/local/bin/mise-real
-cat > /usr/local/bin/mise <<'EOF'
-#!/bin/sh
-if [ "$#" -eq 3 ] && [ "$1" = "use" ] && [ "$2" = "--global" ] && [ "$3" = "ubi:adwinying/php@8.4" ]; then
-    set -- "$1" "$2" "github:adwinying/php@8.4"
-fi
-exec /usr/local/bin/mise-real "$@"
-EOF
-chmod +x /usr/local/bin/mise"""),
+        run("mv /usr/local/bin/mise /usr/local/bin/mise-real && printf '%s\\n' '#!/bin/sh' 'if [ \"$#\" -eq 3 ] && [ \"$1\" = \"use\" ] && [ \"$2\" = \"--global\" ] && [ \"$3\" = \"ubi:adwinying/php@8.4\" ]; then' '    set -- \"$1\" \"$2\" \"github:adwinying/php@8.4\"' 'fi' 'exec /usr/local/bin/mise-real \"$@\"' > /usr/local/bin/mise && chmod +x /usr/local/bin/mise"),
     ],
 )
