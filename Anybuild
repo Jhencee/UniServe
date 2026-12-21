@@ -9,7 +9,7 @@ config = php_config(
     composer_enable = True,
     php_public_dir = "public",
     commands = {
-        "install": "composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction",
+        "install": "php /usr/bin/composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction",
         "build": "php artisan config:clear",
         # Run migrations from the newly built application package. API requests
         # remain gated by EnsureReleaseSchemaReady until the migration ledger is complete.
