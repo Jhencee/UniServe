@@ -46,12 +46,34 @@ it('keeps appointment numbering independent of walk-in numbering', function () {
     $this->verifiedPostJson('/api/visits', capWalkIn(1))->assertCreated()->assertJsonPath('queue.number', 'W-001');
     $a1 = $this->verifiedPostJson('/api/appointments', capAppointment(1))->assertCreated()->json('appointment');
     $a2 = $this->verifiedPostJson('/api/appointments', capAppointment(2, $a1['date']))->assertCreated()->json('appointment');
-    expect([$a1['queueNumber'], $a2['queueNumber']])->toBe(['A-001', 'A-002']);
+    expect([$a1['queueNumber'], $a2['queueNumber']])->toBe([null, null]);
     $this->verifiedPostJson('/api/visits', capWalkIn(2))->assertCreated()->assertJsonPath('queue.number', 'W-002');
-    // Visitors see their appointment's queue number.
+    expect($a1['ticketHtml'])->not->toContain('Your appointment queue number');
+    // Requests do not reserve numbers. Approval allocates only when this is the operating day.
+    $this->patchJson('/api/appointments/'.$a1['id'], ['date'=>$a1['date'],'time'=>$a1['time'],'revision'=>$a1['revision']], capHeaders())->assertOk()->assertJsonPath('appointment.queueNumber', null);
+    $this->patchJson('/api/appointments/'.$a2['id'], ['date'=>$a2['date'],'time'=>$a2['time'],'revision'=>$a2['revision']], capHeaders())->assertOk()->assertJsonPath('appointment.queueNumber', null);
+    CarbonImmutable::setTestNow(CarbonImmutable::parse($a1['date'].' 08:00', 'Asia/Manila'));
+    QueueNumber::assignAppointmentsForDay($a1['date']);
+    $today = DB::table('shared_appointments')->whereIn('id',[$a1['id'],$a2['id']])->orderBy('time')->pluck('queue_number')->all();
+    expect($today)->toBe(['A-001','A-002']);
     $this->getJson('/api/appointments/visit/'.$a1['requestReference'], ['X-Visitor-Token' => VisitorAccess::token('booker1@gmail.com')])->assertOk()->assertJsonPath('appointment.queueNumber', 'A-001');
-    // The visit pass (and its email copy) shows the number too.
-    expect($a1['ticketHtml'])->toContain('Your appointment queue number is A-001.');
+});
+
+it('releases cancelled and declined appointments from capacity while completed and no-show rows retain their capacity', function () {
+    capLimits(null, 1)->assertOk();
+    $input = capAppointment(1);
+    $a = $this->verifiedPostJson('/api/appointments', $input)->assertCreated()->json('appointment');
+    $row = DB::table('shared_appointments')->where('id',$a['id'])->first();
+    DB::table('shared_appointments')->where('id',$a['id'])->update(['status'=>'Cancelled']);
+    expect(\App\Support\IntakeCapacity::appointmentsHeld($input['date']))->toBe(0);
+    DB::table('shared_appointments')->where('id',$a['id'])->update(['status'=>'Declined']);
+    expect(\App\Support\IntakeCapacity::appointmentsHeld($input['date']))->toBe(0);
+    DB::table('shared_appointments')->where('id',$a['id'])->update(['status'=>'Completed']);
+    expect(\App\Support\IntakeCapacity::appointmentsHeld($input['date']))->toBe(1);
+    DB::table('shared_appointments')->where('id',$a['id'])->update(['status'=>'No-show']);
+    expect(\App\Support\IntakeCapacity::appointmentsHeld($input['date']))->toBe(1);
+    expect(DB::table('shared_appointments')->where('id',$a['id'])->exists())->toBeTrue();
+    expect($row->visit_id)->toBe($a['requestReference']);
 });
 
 it('restarts each sequence on a new operating day without touching earlier records', function () {
@@ -149,8 +171,11 @@ it('frees an appointment place after cancellation and keeps walk-in and appointm
     // A full appointment day does not block walk-ins.
     $this->verifiedPostJson('/api/visits', capWalkIn(1))->assertCreated();
     $this->verifiedPostJson('/api/appointments', ['email' => 'booker2@gmail.com'] + $input)->assertConflict();
-    $this->postJson('/api/appointments/'.$a['id'].'/cancel', ['reason' => 'Schedule conflict today', 'revision' => $a['revision']], ['X-Visitor-Token' => VisitorAccess::token('booker1@gmail.com')])->assertOk();
-    $this->verifiedPostJson('/api/appointments', ['email' => 'booker2@gmail.com'] + $input)->assertCreated()->assertJsonPath('appointment.queueNumber', 'A-002');
+    $booked = $this->patchJson('/api/appointments/'.$a['id'], ['date'=>$a['date'],'time'=>$a['time'],'revision'=>$a['revision']], capHeaders())->assertOk()->json('appointment');
+    expect($booked['status'])->toBe('Booked');
+    $this->postJson('/api/appointments/'.$a['id'].'/cancel', ['reason' => 'Schedule conflict today', 'revision' => $booked['revision']], ['X-Visitor-Token' => VisitorAccess::token('booker1@gmail.com')])->assertOk();
+    $second = $this->verifiedPostJson('/api/appointments', ['email' => 'booker2@gmail.com'] + $input)->assertCreated()->json('appointment');
+    expect($second['queueNumber'])->toBeNull();
 });
 
 it('lets an Admin forward a transaction to the Super Admin and records the history', function () {

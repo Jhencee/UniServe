@@ -1181,11 +1181,12 @@ function queueArrivals(db) {
   return (db.appointments||[]).filter(r=>r.shared&&!r.restricted&&r.status==='Booked'&&r.date===today()&&r.time&&!UniServeUX.conflict(r))
     .sort((a,b)=>String(a.time).localeCompare(String(b.time)));
 }
+function appointmentQueueNumber(r) { return r?.date===today()&&['Booked','Checked-in','Completed','No-show'].includes(r.status)?(r.queueNumber||null):null; }
 function queueArrivalRowHtml(r) {
   const at=new Date(r.date+'T'+r.time+':00+08:00').getTime(),now=Date.now();
   const late=now>=at+(r.arrivalPolicy?.lateMinutes||60)*60000,upcoming=now<at-30*60000;
   return `<tr class="queue-arrival-row"><td class="row-num">&mdash;</td>
-    <td class="mono">${escapeHtml(r.queueNumber||r.visitId||'—')}${r.queueNumber&&r.visitId?`<div class="muted" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>`:''}</td>
+    <td class="mono">${escapeHtml(appointmentQueueNumber(r)||r.visitId||'—')}${appointmentQueueNumber(r)&&r.visitId?`<div class="muted" style="font-size:.68rem;">${escapeHtml(r.visitId)}</div>`:''}</td>
     <td>${escapeHtml(r.name||'—')}<div class="muted" style="font-size:.72rem;">Appointment at ${escapeHtml(UniServeUX.timeLabel(r.time))}</div></td>
     <td>${escapeHtml(r.service||'')}</td>
     <td><span class="muted">&mdash;</span></td>
@@ -1521,7 +1522,7 @@ function renderApptTable() {
     const attentionClass=r.restricted?'':r.status==='Requested'?'appointment-awaiting-review':r.status==='Booked'&&readiness.status!=='READY'?'appointment-requirements-attention':'';
     const rowClasses=[attentionClass,!r.restricted&&isConfidentialService((db.services||[]).find(service=>service.key===(r.serviceKey||r.service))||{key:r.serviceKey||r.service})?'confidential-appointment-row':''].filter(Boolean).join(' ');
     return `<tr${rowClasses ? ' class="'+rowClasses+'"' : ''}><td class="row-num appointment-select-cell">${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'&&r.date===approvalDate?`<input type="checkbox" class="bulk-appointment" data-id="${escapeHtml(r.id)}" data-revision="${Number(r.revision)}" data-date="${escapeHtml(r.date)}" aria-label="Select appointment ${escapeHtml(r.code)}" onchange="syncAppointmentSelection()">`:i+1}</td>
-    <td class="mono">${escapeHtml(r.visitId || '—')}${r.queueNumber ? ` <span class="pill pill-info" title="Appointment queue number">${escapeHtml(r.queueNumber)}</span>` : ''}${r.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${r.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${r.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}<div class="muted" style="font-size:.68rem;">${escapeHtml(r.code)}</div></td>
+    <td class="mono">${escapeHtml(r.visitId || '—')}${appointmentQueueNumber(r) ? ` <span class="pill pill-info" title="Appointment queue number">${escapeHtml(appointmentQueueNumber(r))}</span>` : ''}${r.isSenior ? ' <span class="pill pill-gold">Senior</span>' : ''}${r.isPWD ? ' <span class="pill pill-gold">PWD</span>' : ''}${r.possibleDuplicate ? ' <span class="pill pill-warn">Dup?</span>' : ''}<div class="muted" style="font-size:.68rem;">${escapeHtml(r.code)}</div></td>
     <td>${r.restricted?'&mdash;':`${escapeHtml(r.name)}<div class="muted" style="font-size:.72rem;">${escapeHtml(r.email || '')}</div>`}</td>
     <td>${escapeHtml(r.service)}</td><td class="mono">${r.date ? r.date : '<span class="muted" style="font-size:.76rem;">Not set</span>'}</td><td class="mono">${r.time ? escapeHtml(UniServeUX.timeLabel(r.time)) : '&mdash;'}${approvalSelectionEnabled&&r.shared&&!r.restricted&&r.status==='Requested'?`<div class="field-hint" data-approval-preview="${escapeHtml(r.id)}">Checking automatic time...</div>`:''}</td>
     <td>${r.restricted?'&mdash;':readinessPillHtml(readiness, true)}</td>

@@ -1373,7 +1373,7 @@ function appointmentPassHtml(appt) {
               <div class="ticket-v2-field"><span class="tvf-lbl">${icon('users', 13)} Visitor</span><span class="tvf-val">${escapeHtml(maskedAppointmentName(appt.name))}</span></div>
               <div class="ticket-v2-field"><span class="tvf-lbl">${icon('checkin', 13)} Status</span><span class="tvf-val">${escapeHtml(UniServeUX.appointmentStatus(appt))}</span></div>
             </div>
-            <p class="ticket-v2-fine-print">${appt.queueNumber ? `Your appointment queue number is <b>${escapeHtml(appt.queueNumber)}</b>. ` : ''}Show this Visit ID at the front desk &mdash; you are called when your scheduled time arrives, ahead of walk-ins.</p>
+            <p class="ticket-v2-fine-print">${appt.queueNumber && appt.date===OfficeCalendar.parts().date && ['Booked','Checked-in','Completed','No-show'].includes(appt.status) ? `Your appointment queue number is <b>${escapeHtml(appt.queueNumber)}</b>. ` : ''}Show this Visit ID at the front desk &mdash; you are called when your scheduled time arrives, ahead of walk-ins.</p>
           </div>
         </div>
         <div class="ticket-v2-stub"><div class="ticket-v2-stub-inner"><span class="ticket-v2-stub-lbl">Visit ID</span><span class="ticket-v2-stub-num">${escapeHtml(appt.visitId)}</span><span class="ticket-v2-stub-id">${escapeHtml(appt.code)}</span></div></div>

@@ -53,7 +53,8 @@ async function page(){
  assert.equal(await visitor.run("document.getElementById('visitorContent').hidden"),false);
  assert.equal(await visitor.run("document.getElementById('visitorHub').hidden"),true);
  await visitor.run("pickVisitService('good_moral')");
- assert.equal(await visitor.run("document.getElementById('bkSubmitBtn').disabled"),false);
+ // The form has no chosen date/time or visitor details yet, so review must remain disabled.
+ assert.equal(await visitor.run("document.getElementById('bkSubmitBtn').disabled"),true);
  assert.equal(await visitor.run("document.getElementById('bkSubmitBtn').textContent.trim()"),'Review details');
  await visitor.screenshot('visitor-appointment-desktop');checks.push('Appointment form is reachable with live services/calendar/settings APIs');
  await visitor.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

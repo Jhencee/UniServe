@@ -128,14 +128,14 @@ it('blocks walk-ins at the limit through the API and issues no queue number for 
     expect(DB::table('queues')->count())->toBe(2)->and((int) DB::table('queue_counters')->where('prefix', 'W')->value('last_seq'))->toBe(2);
 });
 
-it('blocks appointments at the date limit, hides the slots and rejects direct submissions', function () {
+it('blocks appointments at the date limit, hides the slots and rejects direct submissions without numbering a future request', function () {
     autoConfig([])->assertOk();
     autoDay(['appointmentLimit' => 1], '2026-10-14')->assertOk();
-    $this->verifiedPostJson('/api/appointments', autoAppointment(1))->assertCreated()->assertJsonPath('appointment.queueNumber', 'A-001');
+    $this->verifiedPostJson('/api/appointments', autoAppointment(1))->assertCreated()->assertJsonPath('appointment.queueNumber', null);
     $this->getJson('/api/appointment-slots?'.http_build_query(['office' => 'Office of Student Services', 'date' => '2026-10-14']))->assertOk()->assertJsonPath('slots', [])->assertJsonPath('dailyCapacity.full', true);
     $this->verifiedPostJson('/api/appointments', autoAppointment(2, '2026-10-14', '15:00'))->assertConflict();
     $this->getJson('/api/appointment-dates?from=2026-10-13&days=3')->assertOk()->assertJsonPath('dates.2026-10-14', 'full')->assertJsonPath('dates.2026-10-15', 'available');
-    expect((int) DB::table('queue_counters')->where('prefix', 'A')->where('day_key', '2026-10-14')->value('last_seq'))->toBe(1);
+    expect((int) DB::table('queue_counters')->where('prefix', 'A')->where('day_key', '2026-10-14')->value('last_seq'))->toBe(0);
 });
 
 // 8, 9, 10: overrides

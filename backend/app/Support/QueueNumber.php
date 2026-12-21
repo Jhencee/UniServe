@@ -62,6 +62,27 @@ final class QueueNumber
         return ['number' => $number, 'day' => $day];
     }
 
+    /** Issue numbers only when the operating day arrives, in scheduled-time order. */
+    public static function assignAppointmentsForDay(string $day): void
+    {
+        DB::transaction(function () use ($day) {
+            $rows = DB::table('shared_appointments')->where('date', $day)
+                ->whereIn('status', ['Booked', 'Checked-in'])->orderBy('time')->orderBy('created_at')->orderBy('id')
+                ->lockForUpdate()->get();
+            foreach ($rows as $row) {
+                $payload = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->payload), true) ?? [];
+                $current = self::forAppointment($row, $payload);
+                if ($current['number'] && $current['day'] === $day) continue;
+                $issued = self::issue('Appointment', $day);
+                $payload['queueNumber'] = $issued['number'];
+                $payload['queueDay'] = $day;
+                DB::table('shared_appointments')->where('id', $row->id)->update(
+                    self::appointmentColumns($issued) + ['payload' => \Illuminate\Support\Facades\Crypt::encryptString(json_encode($payload)), 'updated_at' => now()]
+                );
+            }
+        });
+    }
+
     public static function today(): string
     {
         return now('Asia/Manila')->toDateString();

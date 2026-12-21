@@ -9,6 +9,7 @@ test('all of today\'s booked appointments appear in the queue Waiting table, lat
   {id:'due',shared:true,status:'Booked',date:day,time:hm(now+10*60000),name:'Due Visitor',service:'Good Moral',queueNumber:'A-001',visitId:'VIS-1'},
   {id:'later',shared:true,status:'Booked',date:day,time:hm(now+3*3600000),name:'Later Visitor',service:'Good Moral'},
   {id:'in',shared:true,status:'Checked-in',date:day,time:hm(now),name:'Already In'},
+  ...['Cancelled','Declined','Completed','No-show'].map((status,index)=>({id:'closed-'+index,shared:true,status,date:day,time:hm(now+20*60000),name:status+' Visitor',service:'Good Moral',queueNumber:'A-00'+(index+3)})),
   {id:'secret',shared:true,restricted:true,status:'Booked',date:day,time:hm(now),name:'Hidden'}];
  if(hm(now+3*3600000)<hm(now))return; // near midnight the "later" slot falls on the next day; skip
  const el={innerHTML:''};let checkedIn=null;
@@ -18,7 +19,7 @@ test('all of today\'s booked appointments appear in the queue Waiting table, lat
  assert.match(el.innerHTML,/2 appointments today not checked in/);
  assert.match(el.innerHTML,/<tr class="queue-arrival-row">[\s\S]*A-001[\s\S]*Due Visitor[\s\S]*Not checked in[\s\S]*toggleKebab\(event,'arrival_'\+this\.dataset\.appointmentId\)[\s\S]*id="kebab_arrival_due" hidden>[\s\S]*adminCheckInAppointment\(this\.dataset\.appointmentId\)">[\s\S]*Check in<\/button>[\s\S]*recordCanonicalReceipt\('appointment',this\.dataset\.appointmentId\)">[\s\S]*Receipt records<\/button>/);
  assert.match(el.innerHTML,/Due Visitor[\s\S]*Later Visitor[\s\S]*Later today/);
- assert.doesNotMatch(el.innerHTML,/Already In|Hidden/);
+ assert.doesNotMatch(el.innerHTML,/Already In|Hidden|Cancelled Visitor|Declined Visitor|Completed Visitor|No-show Visitor/);
  assert.doesNotMatch(el.innerHTML,/Queue is empty/);
 });
 
@@ -29,6 +30,15 @@ test('queue display lists today\'s appointments by number and time only',()=>{
  const html=c.pdAppointmentsHtml();
  assert.match(html,/Today's appointments[\s\S]*A-002[\s\S]*2:30 PM[\s\S]*is-id">VIS-3[\s\S]*9:00 AM/);
  c.window.UniServePublicAppointments=[];assert.equal(c.pdAppointmentsHtml(),'');
+});
+
+test('admin appointment lists only expose a queue number on its scheduled day',()=>{
+ const a=source.indexOf('function appointmentQueueNumber('),b=source.indexOf('\nfunction queueArrivalRowHtml',a);
+ const c={today:()=> '2026-10-13'};vm.createContext(c);vm.runInContext(source.slice(a,b),c);
+ assert.equal(c.appointmentQueueNumber({date:'2026-10-14',status:'Booked',queueNumber:'A-001'}),null);
+ assert.equal(c.appointmentQueueNumber({date:'2026-10-13',status:'Booked',queueNumber:'A-001'}),'A-001');
+ assert.equal(c.appointmentQueueNumber({date:'2026-10-12',status:'Completed',queueNumber:'A-001'}),null);
+ assert.equal(c.appointmentQueueNumber({date:'2026-10-13',status:'Cancelled',queueNumber:'A-001'}),null);
 });
 
 test('waiting queue rows offer Receipt records for shared visits, not pickups',()=>{
